@@ -12,10 +12,33 @@
 
 | 状态 | F 编号 | 可观测结果（主体在触发条件下产生） | design |
 |---|---|---|---|
-| × | F-TL-001 | 模型同批发出两个可并行的同插件调用时，后发调用可以在前一个完成前推进 | D-TL-001 |
-| × | F-TL-002 | 同批工具乱序完成时，模型收到的结果仍按原调用顺序排列 | D-TL-001 |
-| × | F-TL-003 | 用户取消尚在排队的工具所属轮次时，该工具不开始执行 | D-TL-001 |
+| ✓ | F-TL-001 | 模型同批发出两个可并行的同插件调用时，后发调用可以在前一个完成前推进 | D-TL-001 |
+| ✓ | F-TL-002 | 同批工具乱序完成时，模型收到的结果仍按原调用顺序排列 | D-TL-001 |
+| ✓ | F-TL-003 | 用户取消尚在排队的工具所属轮次时，该工具不开始执行 | D-TL-001 |
 | × | F-TL-004 | 用户取消已启动的工具所属轮次时，每个未结算调用只有一个最终结果 | D-TL-001 |
+| ✓ | F-TL-005 | 插件可查找本服务域内已激活的工具；同名注册不覆盖、声明不被调用方改写 | D-TL-001 |
+| ✓ | F-TL-006 | 插件撤销注册、激活失败或退场后，其他插件不再发现对应工具 | D-TL-001 |
+| ✓ | F-TL-007 | 模型可读取工作区根目录普通文本文件的完整正文与内容摘要，不被预览长度截断 | D-TL-001 |
+| ✓ | F-TL-008 | 在工作区写权限下，模型可按读取摘要和唯一原文替换编辑已有文件；原文歧义、内容已变化或权限不足时原文件保持不变 | D-TL-001 |
+| ✓ | F-TL-009 | 模型可调用 `read_image` 读取获准工作区图片并在下一次请求实际看到图像，公开结果只显示与调用关联的摘要 | D-CL-003 |
+
+## DSH 对照
+
+- [@deepseek-ai/dsh-tools](../../../deepseek-harness/packages/core/tools/package.json)：对照工具注册、调度与结算
+- [@deepseek-ai/dsh-tool-executor-native](../../../deepseek-harness/packages/core/tool-executor-native/package.json)：参考执行器接线，不等同于本地隔离 Lua worker
+- [@deepseek-ai/dsh-tool-fs](../../../deepseek-harness/packages/fs/tool-fs/package.json)：参考文本读取与唯一匹配编辑；本地工具名、摘要前置条件与根目录边界独立定义，不宣称完整等价
+
+### 精简组合：默认工具集（部分实现）
+
+对照上游 [`@deepseek-ai/dsh-sdk-minimal`](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/bundle/sdk-minimal/cordis.patch.yml)，参考提交为 `4b399c39a6d1479cd84ca591b4d7c88e24d38a96`。默认只暴露当前平台的一种持久 Shell 和 `read_image`，不单独暴露文本读取、写入、编辑或补丁工具。
+
+| 模型工具 | 上游装配条目 | 上游实现包 | 本地目标 |
+|---|---|---|---|
+| `bash` | `persistent-bash` | [`@deepseek-ai/dsh-tool-bash-persistent`](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/shell/tool-bash-persistent/package.json) | macOS／Linux 下保留 Shell 状态；经宿主授权在工作区创建待办网页等文件，不把写操作纳入并行批次 |
+| `pwsh` | `persistent-pwsh` | [`@deepseek-ai/dsh-tool-pwsh-persistent`](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/shell/tool-pwsh-persistent/package.json) | Windows 下替代 `bash`，两者不同时暴露；当前 CLI 未支持 Windows |
+| `read_image` | `tool-fs` | [`@deepseek-ai/dsh-tool-fs`](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/fs/tool-fs/package.json) | 本地已提供 JPEG／PNG 内存图片工具，不承诺持久附件；上游依赖附件服务，默认由 [`@deepseek-ai/dsh-attachment-local`](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/attachment/attachment-local/package.json) 提供；不是写网页的前置条件 |
+
+对齐工具集合，不照搬上游 `danger-full-access` 默认权限。同步时同时核对组合条目的启用条件、实现包的工具注册与可见行为、依赖及权限变化，并将差异记入[上游移植映射](../upstream/dsh-port-map.md)。参考提交不代表已通过双端行为验收。
 
 ## 阻塞延后
 
@@ -28,3 +51,4 @@
 | 排除事项 | 排除原因 |
 |---|---|
 | 自动推断工具调用依赖 | 模型给出的顺序不是可靠依赖关系 |
+| 无通用 Shell 时提供 `danger-full-access` | 本地没有绕过工作区 `dir_fd` 的可观测差异；完整权限预设未承诺 |

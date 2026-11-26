@@ -1,0 +1,69 @@
+# DSH Lua 能力与核心服务
+
+下图按实际装配展示 Lua 插件提供的服务、直接消费者及 Python 宿主边界。实线表示提供服务，虚线表示装配、消费或调用。
+
+```mermaid
+flowchart LR
+  subgraph Core["Lua Cordis 运行时（冻结，不是扩展点）"]
+    context["Context<br/>服务作用域 · 依赖注入"]
+    fiber["Fiber<br/>依赖就绪后激活 · 有序卸载"]
+    events["事件分派<br/>emit · bail · serial · parallel · waterfall"]
+    loader["Loader<br/>profile／bundle／overlay · 排空后更新"]
+    loader -.-> fiber
+    fiber -.-> context
+    events -.-> context
+  end
+
+  subgraph Plugins["backend 组合：Lua 插件与可替换服务"]
+    bundle["backend profile 与 bundle"]
+    session["session 插件"] --> sessionSvc["ctx.session<br/>内存会话 · 历史 · 同会话忙碌检查"]
+    model["llm 插件"] --> modelSvc["ctx.llm<br/>流式调用 · 无瀑布改写"]
+    tools["tools 插件"] --> toolsSvc["ctx.tools<br/>按域注册与发现"]
+    workspaceTools["workspace-tools 插件<br/>文本与图片读取 · 新建与编辑"] -.-> toolsSvc
+    policy["permission-policy 插件"] --> policySvc["ctx.permission_policy<br/>模型与工具许可 · 拒绝 · 要求审批"]
+    loop["agent-loop 插件"] --> loopSvc["ctx.agent_loop<br/>轮次 · 审批查询与答复 · 取消"]
+    loop -.-> sessionSvc
+    loop -.-> modelSvc
+    loop -.-> policySvc
+    loop -.-> toolsSvc
+    app["application 插件"] --> appSvc["ctx.application<br/>统一应用服务"]
+    app -.-> loopSvc
+  end
+
+  subgraph Entry["调用入口与宿主"]
+    cli["dsh-lua run（POSIX）<br/>文本／JSONL · SIGINT · 写出超时"]
+    python["Python 嵌入<br/>提交轮次 · 观察流 · 独立等待终态"]
+    bridge["Lua 5.4 协程桥<br/>结构化数据 · 异步宿主调用"]
+    transport["模型传输<br/>文本与工具调用 · HTTP SSE"]
+    worker["独立 Lua worker<br/>同批只读并行 · 工作区文件原语"]
+    cli -.-> python
+    python -.-> bridge
+    bridge -.-> transport
+    bridge -.-> worker
+  end
+
+  loader -.-> bundle
+  bundle -.-> session
+  bundle -.-> model
+  bundle -.-> tools
+  bundle -.-> workspaceTools
+  bundle -.-> policy
+  bundle -.-> loop
+  bundle -.-> app
+  bridge -.-> appSvc
+  model -.-> bridge
+```
+
+| 已支持 | 当前边界 |
+|---|---|
+| Cordis 装配与有序更新 | 更新由 Lua Loader 显式驱动，不等于自动热重载 |
+| Lua 轮次、内存会话、模型流与人工审批 | 嵌入方可答复审批；非交互 CLI 拒绝待审请求；不支持跨进程恢复 |
+| 安装版 POSIX CLI | 已通过真实管道首帧、中断与写出超时的切片验收，未通过首版全量验收 |
+| [行为与耗时轨迹](designs/D-CL-002-time-trace.md) | 从会话事实投影步骤、文件目标、许可、结果和耗时，按 seq／调用 ID 核对；不含供应商首 token、历史存储或界面 |
+| [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码，图片只在实例内保存 |
+| Lua 工具注册与执行 | 按服务域发现工具；同批至多两个只读调用并行，模型按原调用顺序收到结果 |
+| 工作区文件工具 | 完整读取根目录文本与摘要；`workspace-write` 可新建及按摘要编辑，不执行 Shell。权限仅两档，第三档等 Shell |
+| 可配置模型步数 | `--max-steps`／`DSH_MAX_STEPS`／`ApplicationSpec.max_steps`；省略不限制 |
+| 本地上游对账 | 单轮文本已通过双端发布入口对照；不代表完整行为等价 |
+
+尚未交付：上游精简组合的持久 Shell、本地子代理、项目持久化与附件、TUI、CLI `--config`。llm 尚未分发瀑布，不能在发送前改写请求。工具取消已验证进程回收与实例内结算，尚未验证持久日志。任务状态以[任务队列](task.md)为准。

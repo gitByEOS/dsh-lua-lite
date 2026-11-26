@@ -7,7 +7,8 @@
 | TASK-001 | [D-PL-001](designs/D-PL-001-lua-cordis-parity.md)、上游 `vendor/cordis/src/context.ts` 的作用域规则 | `lua/cordis/` 内的 Context 和依赖解析；真实 Lua 5.4 验证继承只读查询、按服务隔离、同名同标签共享、缺失必需依赖及可选依赖。只验解析，不声称 Fiber 或发布装配已完成 |
 | TASK-002 | TASK-001 的 Context 与注入解析接口 | 实现 Fiber、effect 与有序卸载；覆盖相关 `AC-PL-*`，补失败回收与依赖释放时序的真实 Lua 测试 |
 | TASK-003 | TASK-002 的 listener 所有权；上游 `vendor/cordis/src/events.ts` | 实现五种分派，覆盖 `AC-PL-008` 至 `AC-PL-013` 及作用域、前插与聚合失败 |
-| TASK-004／005 | 已验收的 Lua 装配内核、[上游映射](upstream/dsh-port-map.md) | 分别完成配置覆盖和同步门禁；实际两端发布入口的行为对照在两端可用时验收，不以静态夹具冒充 |
+| TASK-004 | 已验收的 Lua Context、Fiber 与事件分派 | 完成配置覆盖、旧代排空和有序更新，用 Lua 单测复验 |
+| TASK-005 | [上游映射](upstream/dsh-port-map.md)、TASK-008 的发布 CLI | 校验本地对账后，再运行两端真实发布入口的行为对照；缺入口或证据时不放行，不以静态夹具冒充 |
 | TASK-006 至 TASK-012 | 对应模块 D、F、AC 与前置任务接口 | 以最小垂直切片交付；先定义输入输出与失败边界，再补测试及实现；逐项以真实入口复核 |
 | TASK-013 | [首版规划](../README.md)及所有已纳入契约 | 先跑全量锚点检查，再执行首版全部验收，记录未通过项，不自动发布 |
 

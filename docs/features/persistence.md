@@ -21,6 +21,13 @@
 | × | F-PS-007 | 用户重放历史时，可以重建已提交的模型输入快照，不重新执行模型、工具或插件 | D-PS-001 |
 | × | F-PS-008 | 宿主恢复同一次中断后，再次重开不会重复写入结算 | D-PS-001 |
 
+## DSH 对照
+
+- [@deepseek-ai/dsh-session-persistence-sqlite](../../../deepseek-harness/packages/session/session-persistence-sqlite/package.json)：参考 SQLite 会话持久化
+- [@deepseek-ai/dsh-session-persistence-jsonl](../../../deepseek-harness/packages/session/session-persistence-jsonl/package.json)：参考 JSONL 会话记录，不承诺格式兼容
+- [@deepseek-ai/dsh-session-projection](../../../deepseek-harness/packages/session/session-projection/package.json)：参考从事件构建会话视图
+- [@deepseek-ai/dsh-attachment-local](../../../deepseek-harness/packages/attachment/attachment-local/package.json)：参考本地附件存储
+
 ## 阻塞延后
 
 | 功能或依赖 | 阻塞原因 | 解除条件 |

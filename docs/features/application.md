@@ -12,13 +12,19 @@
 
 | 状态 | F 编号 | 可观测结果（主体在触发条件下产生） | design |
 |---|---|---|---|
-| × | F-AP-001 | 外部 Python 项目无需 TUI 依赖，即可嵌入 Lua 插件组合、提交输入并取得轮次结果 | D-AP-001 |
+| ✓ | F-AP-001 | 外部 Python 项目无需 TUI 依赖，即可嵌入 Lua 插件组合、提交输入并取得轮次结果 | D-AP-001 |
 | × | F-AP-002 | 调用方为不同应用实例选装不同模型和工具插件时，各实例只使用各自的组合 | D-AP-001 |
-| × | F-AP-003 | 调用方先停止观察或从未消费轮次流，仍可独立等待轮次结算 | D-AP-001 |
-| × | F-AP-004 | 同一会话有活跃轮次时，第二次提交返回忙碌，不启动第二轮 | D-AP-001 |
+| ✓ | F-AP-003 | 调用方先停止观察或从未消费轮次流，仍可独立等待轮次结算 | D-AP-001 |
+| ✓ | F-AP-004 | 同一会话有活跃轮次时，第二次提交返回忙碌，不启动第二轮 | D-AP-001 |
 | × | F-AP-005 | 调用方关闭应用后，不能再接纳新轮次，并能观察到在途工作的收尾结果 | D-AP-001 |
-| × | F-AP-006 | 调用方重新查询交互请求时，仍能找到该轮尚未答复的审批 | D-AP-001 |
+| ✓ | F-AP-006 | 调用方重新查询交互请求时，仍能找到该轮尚未答复的审批 | D-AP-001 |
 | × | F-AP-007 | 调用方延迟消费轮次流时，仍能收到该轮及后代的公开持久事实，不混入下一轮事件 | D-AP-001 |
+
+## DSH 对照
+
+- [@deepseek-ai/dsh-sdk-client](../../../deepseek-harness/packages/sdk/client/package.json)：参考轮次提交与结果观察；本地不采用 SDK 的子进程协议
+- [@deepseek-ai/dsh-sdk-minimal](../../../deepseek-harness/packages/bundle/sdk-minimal/package.json)：参考精简后端的独立装配
+- [@deepseek-ai/dsh-user-approval](../../../deepseek-harness/packages/interaction/user-approval/package.json)：参考结构化审批请求与答复
 
 ## 阻塞延后
 
@@ -32,3 +38,4 @@
 |---|---|
 | 应用服务器或远程协议 | 外部 Python 项目直接导入；CLI 只提供单轮进程入口 |
 | 工作区自动加载 Python 代码 | 只有可信宿主可以注入 Python 实现 |
+| 为加插件改 Cordis | 扩展只改组合条目；`lua/cordis/` 复刻运行时，不是业务面 |

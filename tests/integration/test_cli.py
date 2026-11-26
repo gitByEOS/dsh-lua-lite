@@ -1,0 +1,683 @@
+import asyncio
+import base64
+import hashlib
+import json
+import os
+import shutil
+import signal
+from contextlib import asynccontextmanager
+from functools import wraps
+from pathlib import Path
+from time import monotonic_ns
+from urllib.parse import urlsplit, urlunsplit
+
+
+def bounded(test):
+    @wraps(test)
+    def run(*args, **kwargs):
+        return asyncio.run(asyncio.wait_for(test(*args, **kwargs), 10))
+    return run
+
+
+def chunk(text):
+    return json.dumps({"type": "response.output_text.delta", "delta": text})
+
+
+def complete(text=None, output=None):
+    if output is None:
+        output = [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}]
+    return json.dumps({"type": "response.completed", "response": {"status": "completed", "output": output}})
+
+
+async def send(writer, event):
+    writer.write(f"data: {event}\r\n\r\n".encode())
+    await writer.drain()
+
+
+@asynccontextmanager
+async def endpoint(respond, *, path="/v1/responses", host="127.0.0.1", authorization=None):
+    requests, errors, handlers = [], [], set()
+
+    async def handle(reader, writer):
+        task = asyncio.current_task()
+        handlers.add(task)
+        try:
+            headers = (await reader.readuntil(b"\r\n\r\n")).decode().splitlines()
+            assert headers[0] == f"POST {path} HTTP/1.1"
+            if authorization is not None:
+                assert f"authorization: {authorization}" in [line.lower() for line in headers[1:]]
+            length = next(int(line.split(":", 1)[1]) for line in headers if line.lower().startswith("content-length:"))
+            requests.append(json.loads(await reader.readexactly(length)))
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            await respond(writer)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as error:
+            errors.append(error)
+        finally:
+            handlers.discard(task)
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    async with await asyncio.start_server(handle, host, 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        authority = f"[{host}]" if ":" in host else host
+        try:
+            yield f"http://{authority}:{port}{path}", requests
+        finally:
+            for task in tuple(handlers):
+                task.cancel()
+            await asyncio.gather(*handlers, return_exceptions=True)
+    assert not errors, errors
+
+
+@asynccontextmanager
+async def launch(workspace, url=None, *, format="jsonl", extra=(), output=None, prompt="你好", gateway=None):
+    executable = os.environ.get("DSH_LUA_EXECUTABLE") or shutil.which("dsh-lua")
+    assert executable and Path(executable).is_file(), "请先安装 dsh-lua 发布命令"
+    env = {key: value for key, value in os.environ.items()
+           if key not in {"DSH_API_KEY", "DSH_BASE_URL", "MODEL", "EFFORT", "DSH_MAX_STEPS"}}
+    extra_env = dict(gateway or {})
+    if url is not None:
+        parsed = urlsplit(url)
+        extra_env.setdefault("DSH_BASE_URL", urlunsplit((parsed.scheme, parsed.netloc, "", "", "")))
+        extra_env.setdefault("MODEL", "回环模型")
+    process = await asyncio.create_subprocess_exec(
+        executable, "run", "--workspace", str(workspace), "--format", format,
+        *extra, "--", prompt,
+        stdin=asyncio.subprocess.PIPE, stdout=output if output is not None else asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE, cwd=workspace, env=env | extra_env,
+    )
+    try:
+        yield process
+    finally:
+        if process.returncode is None:
+            process.kill()
+        await process.communicate()
+
+
+async def read_until(process, kind):
+    async for line in process.stdout:
+        frame = json.loads(line)
+        assert frame["version"] == 1
+        if frame["kind"] == kind:
+            return frame
+    raise AssertionError(f"缺少帧：{kind}")
+
+
+def frames_from(raw):
+    frames = [json.loads(line) for line in raw.splitlines()]
+    assert all(frame["version"] == 1 for frame in frames)
+    assert [index for index, frame in enumerate(frames) if frame["kind"] == "result"] == [len(frames) - 1]
+    return frames
+
+
+def test_ac_cl_019(tmp_path):
+    async def run():
+        image = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/WuoAAAAASUVORK5CYII=')
+        reference = tmp_path / 'reference.png'
+        reference.write_bytes(image)
+        other = b'\xff\xd8\xfftest-image\xff\xd9'
+        detail = tmp_path / 'detail.jpg'
+        detail.write_bytes(other)
+        images = [image, other, image]
+        expected = [{"media_type": kind, "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                    for data, kind in ((image, 'image/png'), (other, 'image/jpeg'), (image, 'image/png'))]
+        requests = []
+
+        async def model(writer):
+            request = requests[-1]
+            content = request['input'][0]['content']
+            assert content[0]['text'] == '识别原图'
+            received = [base64.b64decode(block['image_url'].split(',', 1)[1], validate=True) for block in content[1:]]
+            assert received == images
+            if len(requests) == 1:
+                call = {"type": "function_call", "call_id": "image_probe", "name": "preview_text",
+                        "arguments": '{"name":"missing.txt"}'}
+                await send(writer, complete(output=[call]))
+            else:
+                assert len(requests) == 2
+                await send(writer, complete('已识别'))
+
+        async with endpoint(model) as (url, recorded):
+            requests = recorded
+            async with launch(tmp_path, url, prompt='识别原图', extra=('--image', str(reference), '--image', str(detail), '--image', str(reference))) as process:
+                stdout, stderr = await process.communicate()
+                assert process.returncode == 0, stderr.decode()
+                frames = frames_from(stdout)
+                assert frames[-1]['text'] == '已识别'
+                inputs = [frame['event'] for frame in frames if frame.get('event', {}).get('kind') == 'input']
+                assert inputs[0]['images'] == expected
+                model_inputs = [frame['event'] for frame in frames if frame.get('event', {}).get('kind') == 'model_input']
+                assert len(model_inputs) == 2 and all(event['messages'][0]['images'] == expected for event in model_inputs)
+                assert all(base64.b64encode(data) not in stdout for data in images)
+                assert str(reference).encode() not in stdout and str(detail).encode() not in stdout
+            assert len(requests) == 2
+
+    asyncio.run(asyncio.wait_for(run(), 25))
+
+
+def test_ac_cl_020(tmp_path):
+    async def run():
+        empty, text, large, link, pipe = (tmp_path / name for name in ('empty', 'text.jpg', 'large.jpg', 'link.png', 'pipe'))
+        empty.touch()
+        text.write_text('不是图片')
+        with large.open('wb') as file:
+            file.truncate(5 * 1024 * 1024 + 1)
+        link.symlink_to(text)
+        os.mkfifo(pipe)
+
+        async def unexpected(_writer):
+            raise AssertionError('无效图片不应触发请求')
+
+        async with endpoint(unexpected) as (url, requests):
+            for path in (empty, text, large, link, pipe, tmp_path):
+                async with launch(tmp_path, url, extra=('--image', str(path))) as process:
+                    stdout, _ = await process.communicate()
+                    frames = frames_from(stdout)
+                    assert process.returncode == 2, path
+                    assert len(frames) == 1 and frames[0]['code'] == 'invalid_image'
+            valid = tmp_path / 'valid.jpg'
+            valid.write_bytes(b'\xff\xd8\xffvalid\xff\xd9')
+            image_flags = tuple(value for _ in range(9) for value in ('--image', str(valid)))
+            async with launch(tmp_path, url, extra=image_flags) as process:
+                stdout, _ = await process.communicate()
+                assert process.returncode == 2 and frames_from(stdout)[-1]['code'] == 'image_budget_exceeded'
+            large_valid = tmp_path / 'large-valid.jpg'
+            large_valid.write_bytes(b'\xff\xd8\xff' + b'x' * (5 * 1024 * 1024 - 5) + b'\xff\xd9')
+            total_flags = tuple(value for _ in range(5) for value in ('--image', str(large_valid)))
+            async with launch(tmp_path, url, extra=total_flags) as process:
+                stdout, _ = await process.communicate()
+                assert process.returncode == 2 and frames_from(stdout)[-1]['code'] == 'image_budget_exceeded'
+            assert not requests
+
+    asyncio.run(asyncio.wait_for(run(), 25))
+
+
+def test_ac_tl_012(tmp_path):
+    async def run():
+        image = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/WuoAAAAASUVORK5CYII=')
+        (tmp_path / 'tool.png').write_bytes(image)
+        requests = []
+        async def reply(writer):
+            request = requests[-1]
+            if len(requests) == 1:
+                assert any(tool['name'] == 'read_image' for tool in request['tools'])
+                call = {'type': 'function_call', 'call_id': 'look_image', 'name': 'read_image',
+                        'arguments': '{"file_path":"tool.png"}'}
+                await send(writer, complete(output=[call]))
+            else:
+                result = next(item for item in request['input'] if item.get('type') == 'function_call_output')
+                assert result['call_id'] == 'look_image'
+                picture = request['input'][-1]['content'][1]['image_url']
+                assert base64.b64decode(picture.split(',', 1)[1]) == image
+                assert 'base64,' not in result['output']
+                await send(writer, complete('已看到图片'))
+        async with endpoint(reply) as (url, recorded):
+            requests = recorded
+            async with launch(tmp_path, url, prompt='用工具读取 tool.png') as process:
+                stdout, stderr = await process.communicate()
+                assert process.returncode == 0, stderr.decode()
+                frames = frames_from(stdout)
+                assert frames[-1]['text'] == '已看到图片'
+                results = [frame['event'] for frame in frames if frame.get('event', {}).get('kind') == 'tool_result']
+                assert results[0]['call_id'] == 'look_image' and results[0]['result']['state'] == 'succeeded'
+                assert results[0]['result']['value']['images'][0]['sha256'] == hashlib.sha256(image).hexdigest()
+                assert base64.b64encode(image) not in stdout
+            assert len(requests) == 2
+    asyncio.run(asyncio.wait_for(run(), 25))
+
+
+def test_ac_cl_013(tmp_path):
+    async def run():
+        cases = (
+            ("模型[1m]", (), 1_000_000),
+            ("忽略的环境模型[1m]", ("--model", "模型[2048]"), 2048),
+            ("模型[128K]", (), 128_000),
+            ("模型[2M]", (), 2_000_000),
+            ("模型", (), None),
+        )
+
+        async def reply(writer):
+            block = {"type": "output_text", "text": "完成"}
+            message = {"type": "message", "role": "assistant", "content": [block]}
+            await send(writer, json.dumps({"type": "response.completed", "response": {
+                "status": "completed", "output": [message],
+            }}))
+
+        async with endpoint(reply, path="/v1/responses") as (url, requests):
+            base_url = url.removesuffix("/v1/responses")
+            for model, extra, limit in cases:
+                async with launch(tmp_path, gateway={"DSH_BASE_URL": base_url, "MODEL": model}, extra=extra) as process:
+                    stdout, stderr = await process.communicate()
+                    assert process.returncode == 0, stderr.decode()
+                    inputs = [frame["event"] for frame in frames_from(stdout)
+                              if frame.get("event", {}).get("kind") == "model_input"]
+                    assert len(inputs) == 1
+                    if limit is None:
+                        assert "max_context" not in inputs[0]
+                    else:
+                        assert inputs[0]["max_context"] == limit
+            assert len(requests) == len(cases)
+            for request in requests:
+                assert request["model"] == "模型"
+                assert not {"max_context", "max_output_tokens"} & request.keys()
+
+    asyncio.run(asyncio.wait_for(run(), 25))
+
+
+def test_ac_cl_014(tmp_path):
+    async def run():
+        async def unexpected_request(_writer):
+            raise AssertionError("非法配置不应触发模型请求")
+
+        async with endpoint(unexpected_request) as (url, requests):
+            for model in ("model[0]", "model[-2k]", "model[1.5m]", "model[1g]", "model[1m",
+                          "[1m]", "model[1k][2m]", "model[9223372036854775808]", "model[9223372036855m]"):
+                async with launch(tmp_path, url, extra=("--model", model)) as process:
+                    stdout, _ = await process.communicate()
+                    frames = frames_from(stdout)
+                    assert process.returncode == 2, model
+                    assert len(frames) == 1 and frames[0]["code"] == "invalid_max_context", model
+            assert not requests
+
+    asyncio.run(asyncio.wait_for(run(), 25))
+
+
+@bounded
+async def test_ac_cl_023(tmp_path):
+    async def model(writer):
+        call = {"type": "function_call", "call_id": "call_limit", "name": "preview_text",
+                "arguments": '{"name":"x.txt"}'}
+        await send(writer, complete(output=[call]))
+
+    async with endpoint(model) as (url, requests):
+        async with launch(tmp_path, url, extra=("--max-steps", "1")) as process:
+            stdout, stderr = await process.communicate()
+            frames = frames_from(stdout)
+            assert process.returncode == 1
+            assert frames[-1]["code"] == "model_step_limit"
+            assert "已达到本轮模型步骤上限" in stderr.decode()
+        assert len(requests) == 1
+        async with launch(tmp_path, url, gateway={"DSH_MAX_STEPS": "0"}) as process:
+            stdout, _ = await process.communicate()
+            frames = frames_from(stdout)
+            assert process.returncode == 2 and frames[-1]["code"] == "invalid_max_steps"
+        assert len(requests) == 1
+
+
+@bounded
+async def test_responses_gateway_tool_round_trip(tmp_path):
+    requests = []
+    call = {"type": "function_call", "id": "fc_fixture", "call_id": "call_fixture", "name": "create_file",
+            "arguments": '{"name":"from-gateway.txt","text":"网关"}', "status": "completed"}
+    reasoning = {"type": "reasoning", "id": "rs_fixture", "summary": [], "encrypted_content": "opaque-fixture"}
+
+    async def model(writer):
+        request = requests[-1]
+        assert request["model"] == "网关模型"
+        assert request["reasoning"] == {"effort": "high", "context": "all_turns"}
+        assert request["parallel_tool_calls"] is False and request["store"] is False
+        assert request["include"] == ["reasoning.encrypted_content"]
+        assert any(tool["type"] == "function" and tool["name"] == "create_file" for tool in request["tools"])
+        if len(requests) == 1:
+            assert request["input"] == [{"role": "user", "content": "创建文本"}]
+            items = [reasoning, call]
+            await send(writer, json.dumps({"type": "response.function_call_arguments.delta", "delta": "{"}))
+        else:
+            assert len(requests) == 2
+            assert request["input"][1:3] == [reasoning, call]
+            output = request["input"][-1]
+            assert output["type"] == "function_call_output" and output["call_id"] == "call_fixture"
+            assert json.loads(output["output"]) == {"state": "succeeded", "value": {"name": "from-gateway.txt"}}
+            await send(writer, json.dumps({"type": "response.output_text.delta", "delta": "已创建"}))
+            items = [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "已创建"}]}]
+        await send(writer, json.dumps({"type": "response.completed", "response": {"status": "completed", "output": items}}))
+
+    async with endpoint(model, path="/v1/responses", authorization="bearer fixture-token") as (url, recorded):
+        requests = recorded
+        config = {"DSH_BASE_URL": url.rsplit("/v1/", 1)[0].replace("127.0.0.1", "localhost"),
+                  "MODEL": "网关模型", "EFFORT": "high", "DSH_API_KEY": "fixture-token"}
+        async with launch(tmp_path, prompt="创建文本", gateway=config,
+                          extra=("--permission-mode", "workspace-write")) as process:
+            stdout, stderr = await process.communicate()
+            assert process.returncode == 0, stderr.decode()
+            assert frames_from(stdout)[-1]["text"] == "已创建"
+            assert b"opaque-fixture" not in stdout and b"fixture-token" not in stdout + stderr
+    assert (tmp_path / "from-gateway.txt").read_text(encoding="utf-8") == "网关"
+
+
+@bounded
+async def test_responses_incomplete_does_not_execute_tools(tmp_path):
+    async def model(writer):
+        call = {"type": "function_call", "call_id": "call_incomplete", "name": "create_file",
+                "arguments": '{"name":"forbidden.txt","text":"不得落盘"}'}
+        await send(writer, json.dumps({"type": "response.output_item.done", "item": call}))
+        await send(writer, json.dumps({"type": "response.incomplete", "response": {"status": "incomplete"}}))
+
+    async with endpoint(model, path="/v1/responses") as (url, requests):
+        async with launch(tmp_path, url, extra=("--permission-mode", "workspace-write")) as process:
+            stdout, _ = await process.communicate()
+            frames = frames_from(stdout)
+            assert process.returncode == 1
+            assert frames[-1]["code"] == "model_response_incomplete"
+            assert not any(frame.get("event", {}).get("kind") == "tool_started" for frame in frames)
+        assert len(requests) == 1
+    assert not (tmp_path / "forbidden.txt").exists()
+
+
+@bounded
+async def test_prompt_creates_todo_html(tmp_path):
+    from html.parser import HTMLParser
+
+    prompt = "创建待办网页 todo.html，包含标题、输入框、添加按钮与待办列表"
+    html = ('<!doctype html><html lang="zh-CN"><meta charset="UTF-8">'
+            '<title>待办清单</title><h1>待办清单</h1><input id="task">'
+            '<button id="add">添加</button><ul id="items"></ul>'
+            '<script>document.querySelector("#add").onclick=()=>{const i=document.querySelector("#task");'
+            'if(i.value.trim()){const li=document.createElement("li");li.textContent=i.value;'
+            'document.querySelector("#items").append(li);i.value="";}}</script></html>')
+    arguments = json.dumps({"name": "todo.html", "text": html}, ensure_ascii=False)
+    requests = []
+
+    async def model(writer):
+        request = requests[-1]
+        if len(requests) == 1:
+            assert request["input"] == [{"role": "user", "content": prompt}]
+            assert any(tool["name"] == "create_file" for tool in request["tools"])
+            call = {"type": "function_call", "call_id": "call_todo", "name": "create_file", "arguments": arguments}
+            await send(writer, complete(output=[call]))
+        else:
+            assert len(requests) == 2
+            tool = next(item for item in request["input"] if item.get("type") == "function_call_output")
+            assert tool["call_id"] == "call_todo"
+            assert json.loads(tool["output"]) == {"state": "succeeded", "value": {"name": "todo.html"}}
+            await send(writer, complete("已创建待办网页"))
+
+    class Elements(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.tags = set()
+
+        def handle_starttag(self, tag, attrs):
+            self.tags.add(tag)
+
+    async with endpoint(model) as (url, recorded):
+        requests = recorded
+        async with launch(tmp_path, url, prompt=prompt, extra=("--permission-mode", "workspace-write")) as process:
+            stdout, stderr = await process.communicate()
+            assert process.returncode == 0, stderr.decode()
+            frames = frames_from(stdout)
+            assert frames[-1]["text"] == "已创建待办网页"
+            assert [f["event"]["call_id"] for f in frames if f.get("event", {}).get("kind") == "tool_result"] == ["call_todo"]
+    page = (tmp_path / "todo.html").read_text(encoding="utf-8")
+    assert page == html
+    elements = Elements()
+    elements.feed(page)
+    assert {"h1", "input", "button", "ul", "script"} <= elements.tags
+
+
+@bounded
+async def test_installed_cli_extra_completes_turn(tmp_path):
+    async def model(writer):
+        await send(writer, chunk("回复"))
+        await send(writer, complete("回复"))
+
+    async with endpoint(model) as (url, requests), launch(tmp_path, url) as process:
+        stdout, stderr = await process.communicate()
+        frames = frames_from(stdout)
+        assert frames[0]["kind"] == "accepted"
+        assert frames[-1]["state"] == "succeeded" and frames[-1]["text"] == "回复"
+        assert frames[-1]["session_id"] == frames[0]["session_id"]
+        assert process.returncode == 0 and not stderr
+        assert len(requests) == 1
+        assert requests[0]["input"] == [{"role": "user", "content": "你好"}]
+        assert requests[0]["stream"] is True and requests[0]["model"] == "回环模型"
+
+
+@bounded
+async def test_ac_cl_003(tmp_path):
+    finish = asyncio.Event()
+
+    async def model(writer):
+        await send(writer, chunk("首段"))
+        await finish.wait()
+        await send(writer, chunk("末段"))
+        await send(writer, complete("首段末段"))
+
+    async with endpoint(model) as (url, _), launch(tmp_path, url) as process:
+        frame = await read_until(process, "preview")
+        assert frame["text"] == "首段" and frame["revision"] == 1
+        finish.set()
+        stdout, _ = await process.communicate()
+        assert frames_from(stdout)[-1]["text"] == "首段末段"
+        assert process.returncode == 0
+
+
+@bounded
+async def test_ac_cl_004(tmp_path):
+    finish = asyncio.Event()
+    first = "首段".encode()
+
+    async def model(writer):
+        await send(writer, chunk("首段"))
+        await finish.wait()
+        await send(writer, chunk("末段"))
+        await send(writer, complete("首段末段"))
+
+    async with endpoint(model) as (url, _), launch(tmp_path, url, format="text") as process:
+        assert await process.stdout.readexactly(len(first)) == first
+        finish.set()
+        stdout, _ = await process.communicate()
+        assert stdout.decode() == "末段\n"
+        assert process.returncode == 0
+
+
+@bounded
+async def test_ac_cl_005(tmp_path):
+    async def model(writer):
+        await send(writer, chunk("首段"))
+        # 保留首帧后断开，缺少结束标记应产生独立诊断。
+        await finish.wait()
+
+    finish = asyncio.Event()
+    async with endpoint(model) as (url, _), launch(tmp_path, url) as process:
+        first = json.loads(await process.stdout.readline())
+        assert first["kind"] == "accepted" and first["version"] == 1
+        preview = await read_until(process, "preview")
+        assert preview["text"] == "首段"
+        finish.set()
+        stdout, stderr = await process.communicate()
+        frames = frames_from(stdout)
+        assert all(frame["kind"] in {"event", "preview", "result"} for frame in frames)
+        assert frames[-1]["state"] == "failed" and process.returncode == 1
+        assert "模型响应未正常完成" in stderr.decode()
+
+
+@bounded
+async def test_ac_cl_006(tmp_path):
+    async def model(writer):
+        await send(writer, chunk("预览"))
+        await send(writer, '{"error":{"message":"私有诊断"}}')
+
+    async with endpoint(model) as (url, _), launch(tmp_path, url) as process:
+        stdout, stderr = await process.communicate()
+        frames = frames_from(stdout)
+        assert frames[0]["kind"] == "accepted"
+        assert frames[-1]["state"] == "failed" and process.returncode == 1
+        assert frames[-1]["code"] == "host_operation_failed"
+        trace = frames[-1]["trace"]
+        assert trace["model_steps"][0]["duration_ms"] <= trace["duration_ms"]
+        assert "first_text_ms" in trace["model_steps"][0]
+        assert "私有诊断" not in (stdout + stderr).decode()
+
+
+@bounded
+async def test_ac_cl_009(tmp_path):
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def model(writer):
+        entered.set()
+        await finish.wait()
+
+    async with endpoint(model) as (url, _), launch(tmp_path, url) as process:
+        try:
+            accepted = await read_until(process, "accepted")
+            await entered.wait()
+            process.send_signal(signal.SIGINT)
+            stdout, _ = await process.communicate()
+            result = frames_from(stdout)[-1]
+            assert result["state"] == "cancelled" and result["turn_id"] == accepted["turn_id"]
+            step, = result["trace"]["model_steps"]
+            assert "first_text_ms" not in step
+            assert step["duration_ms"] <= result["trace"]["duration_ms"]
+            assert process.returncode == 130
+        finally:
+            finish.set()
+
+
+@bounded
+async def test_ac_cl_012(tmp_path):
+    async def model(writer):
+        await send(writer, chunk("a" * 262144))
+        await send(writer, complete("a" * 262144))
+
+    read_fd, write_fd = os.pipe()
+    try:
+        async with endpoint(model) as (url, _), launch(
+            tmp_path, url, extra=("--write-timeout", "0.1"), output=write_fd,
+        ) as process:
+            _, stderr = await asyncio.wait_for(process.communicate(), 4)
+            assert process.returncode == 1
+            assert "输出超时" in stderr.decode()
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+@bounded
+async def test_ac_cl_015(tmp_path):
+    interval = []
+
+    async def model(writer):
+        interval.append(monotonic_ns())
+        await asyncio.sleep(0.04)
+        interval.append(monotonic_ns())
+        await send(writer, chunk("回复"))
+        await send(writer, complete("回复"))
+
+    async with endpoint(model) as (url, _), launch(tmp_path, url) as process:
+        stdout, stderr = await process.communicate()
+        assert process.returncode == 0, stderr.decode()
+        trace = frames_from(stdout)[-1]["trace"]
+        assert {"version", "duration_ms", "model_steps", "tool_calls", "records", "start_seq", "end_seq"} <= set(trace)
+        assert trace["version"] == 2 and trace["tool_calls"] == []
+        assert trace["duration_ms"] >= (interval[1] - interval[0]) // 1_000_000
+
+
+@bounded
+async def test_ac_cl_016(tmp_path):
+    entered, finish = asyncio.Event(), asyncio.Event()
+    first_text_wait = 0
+
+    async def model(writer):
+        nonlocal first_text_wait
+        start = monotonic_ns()
+        await asyncio.sleep(0.04)
+        first_text_wait = monotonic_ns() - start
+        await send(writer, chunk("首正文"))
+        entered.set()
+        await finish.wait()
+        await send(writer, chunk("末段"))
+        await send(writer, complete("首正文末段"))
+
+    async with endpoint(model) as (url, _), launch(tmp_path, url, prompt="不进入轨迹的提示词") as process:
+        try:
+            await entered.wait()
+            assert (await read_until(process, "preview"))["text"] == "首正文"
+            start = monotonic_ns()
+            await asyncio.sleep(0.04)
+            finish_wait = monotonic_ns() - start
+        finally:
+            finish.set()
+        stdout, stderr = await process.communicate()
+        assert process.returncode == 0, stderr.decode()
+        trace = frames_from(stdout)[-1]["trace"]
+        step, = trace["model_steps"]
+        assert {"step", "start_ms", "first_text_ms", "duration_ms", "start_seq", "input_seq", "output_seq", "end_seq"} <= set(step)
+        assert step["step"] == 1 and step["start_ms"] >= 0
+        assert step["first_text_ms"] >= first_text_wait // 1_000_000
+        # 两段耗时分别取整，比较差值时容许一毫秒误差。
+        assert step["duration_ms"] - step["first_text_ms"] + 1 >= finish_wait // 1_000_000
+        assert step["start_ms"] + step["duration_ms"] <= trace["duration_ms"]
+        assert "不进入轨迹的提示词" not in json.dumps(trace, ensure_ascii=False)
+
+
+def test_ac_cl_021(tmp_path):
+    async def run():
+        original = '<h1>secret-original</h1>'
+        updated = '<h1>secret-updated</h1>'
+        (tmp_path / 'todo.html').write_text(original)
+        requests = []
+
+        async def reply(writer):
+            if len(requests) <= 2:
+                name = 'read_file' if len(requests) == 1 else 'edit_file'
+                arguments = {'name': 'todo.html'}
+                if name == 'edit_file':
+                    output = next(item for item in requests[-1]['input'] if item.get('type') == 'function_call_output')
+                    read = json.loads(output['output'])['value']
+                    arguments.update(old_text=original, new_text=updated, expected_sha256=read['sha256'])
+                call = {'type': 'function_call', 'call_id': 'call_' + str(len(requests)),
+                        'name': name, 'arguments': json.dumps(arguments)}
+                await send(writer, complete(output=[call]))
+            else:
+                await send(writer, complete('修改完成'))
+
+        async with endpoint(reply) as (url, recorded):
+            requests = recorded
+            async with launch(tmp_path, url, extra=('--permission-mode', 'workspace-write')) as process:
+                stdout, stderr = await process.communicate()
+                assert process.returncode == 0, stderr.decode()
+                frames = frames_from(stdout)
+        events = [frame['event'] if frame['kind'] == 'event' else frame for frame in frames if frame['kind'] not in ('preview', 'result')]
+        trace = frames[-1]['trace']
+        assert trace['version'] == 2 and 'actions' not in trace
+        assert [record['seq'] for record in trace['records']] == [event['seq'] for event in events]
+        assert all(isinstance(event['time'], int) and event['time'] > 0 for event in events)
+        assert [event['seq'] for event in events] == list(range(1, len(events) + 1))
+        by_seq = {event['seq']: event for event in events}
+        for record in trace['records']:
+            assert record['kind'] == by_seq[record['seq']]['kind']
+            assert record['time'] == by_seq[record['seq']]['time']
+            assert record['elapsed_ms'] == by_seq[record['seq']]['elapsed_ms']
+        for step in trace['model_steps']:
+            assert by_seq[step['input_seq']]['source_event_seqs'] == [step['start_seq']]
+            assert by_seq[step['output_seq']]['source_event_seqs'] == [step['input_seq']]
+            assert by_seq[step['end_seq']]['source_event_seqs'] == [step['start_seq']]
+        assert [call['step'] for call in trace['tool_calls']] == [1, 2]
+        assert [call['target'] for call in trace['tool_calls']] == ['todo.html', 'todo.html']
+        for call in trace['tool_calls']:
+            output = trace['model_steps'][call['step'] - 1]['output_seq']
+            assert by_seq[call['call_seq']]['source_event_seqs'] == [output]
+            assert by_seq[call['result_seq']]['source_event_seqs'] == [call['call_seq']]
+            assert call['state'] == 'succeeded'
+        assert original not in json.dumps(trace) and updated not in json.dumps(trace)
+        assert (tmp_path / 'todo.html').read_text() == updated
+
+    asyncio.run(asyncio.wait_for(run(), 25))
+
+
+@bounded
+async def test_rejected_endpoint_emits_only_final_frame(tmp_path):
+    async with launch(tmp_path, "http://example.invalid/v1/responses") as process:
+        stdout, stderr = await process.communicate()
+        frames = frames_from(stdout)
+        assert len(frames) == 1 and "turn_id" not in frames[0]
+        assert "trace" not in frames[0]
+        assert frames[0]["code"] == "invalid_endpoint" and process.returncode == 2
+        assert stderr

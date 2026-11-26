@@ -1,0 +1,15 @@
+# 本地构建、测试缓存和系统文件不进入交付
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+build/
+dist/
+*.egg-info/
+.claude/
+
+# 凭据只从环境注入
+.env
+.env.*
+!.env.example

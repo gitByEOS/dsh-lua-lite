@@ -1,7 +1,7 @@
 # 验收契约：命令行
 
-> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)
-> 先运行 `feat-verify check`；通过后，在项目根目录执行 `python -m pytest` 加表中 `文件::测试名`。全部用例启动已安装的 `dsh-lua` 发布命令；模型请求只发往回环夹具，不需要真实凭据。
+> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)
+> 先运行 `feat-verify check`；通过后，在项目根目录执行 `python -m pytest` 加表中 `文件::测试名`。进程用例启动已安装的 `dsh-lua`；工具计时用例通过安装包嵌入后端运行真实 worker。模型请求只发往回环夹具，不需要真实凭据。
 
 ## 验收清单
 
@@ -19,9 +19,29 @@
 | AC-CL-010 | F-CL-005 | stdin 保持打开且不发送数据时，需审批的工具仍以拒绝结算 | 进程：通过普通配置启用要求审批的只读工具，保持 stdin 不关闭，用限时读取看到拒绝 | `tests/integration/test_cli.py` | `test_ac_cl_010` |
 | AC-CL-011 | F-CL-006 | 同批 Lua 调用与委派结果可按原调用 ID 关联，子工具结果带子会话来源 | 进程：用真实 Lua worker；由回环模型发出根工具与委派，再令子代理调用 Lua 工具，对照 JSONL 中的来源与调用键 | `tests/integration/test_cli.py` | `test_ac_cl_011` |
 | AC-CL-012 | F-CL-007 | 消费方停止读取且管道写满后，CLI 在写出期限和收尾预算内以 `1` 退出 | 进程：保留但不读取 stdout，在常规配置设置短写出期限，通过假模型产生大于管道容量的合法输出；不依赖终帧 | `tests/integration/test_cli.py` | `test_ac_cl_012` |
+| AC-CL-013 | F-CL-008 | 带上限的模型配置只向网关发送裸模型名，并在 JSONL 报告换算后的 `max_context` | 进程：在安装版 CLI 验证环境和参数入口、单位换算与无后缀行为 | `tests/integration/test_cli.py` | `test_ac_cl_013` |
+| AC-CL-014 | F-CL-008 | 非法上限在模型请求前被拒绝 | 进程：向安装版 CLI 传入非法后缀，断言退出码 2、结构化错误及网关零请求 | `tests/integration/test_cli.py` | `test_ac_cl_014` |
+| AC-CL-015 | F-CL-009 | JSONL 终帧可查看已接纳轮次总耗时 | 安装版 CLI：在回环服务端记录同一轮次的请求处理区间，核对总耗时覆盖该区间 | `tests/integration/test_cli.py` | `test_ac_cl_015` |
+| AC-CL-016 | F-CL-009 | 模型轨迹区分首正文等待与流结束 | 安装版 CLI：分别阻塞首正文与结束，核对模型计时覆盖两段等待 | `tests/integration/test_cli.py` | `test_ac_cl_016` |
+| AC-CL-017 | F-CL-009 | 两个并行工具各有按调用 ID 关联的排队与执行时间 | 安装版嵌入：使用两个真实 worker 和可控屏障，检查计时区间重叠、结束顺序与调用关联 | `tests/integration/test_tools.py` | `test_ac_cl_017` |
+| AC-CL-018 | F-CL-009 | 取消后的轨迹不伪造未派发调用的执行耗时 | 安装版嵌入：占用两个执行槽并取消轮次，检查已启动和排队未启动调用的轨迹字段 | `tests/integration/test_tools.py` | `test_ac_cl_018` |
+| AC-CL-019 | F-CL-010 | 多图在 Responses 请求中保持原始字节、顺序及重复项，公开事件不含图片载荷 | 安装版 CLI：核对模型图像列表、工具往返后的图片保留与 JSONL 摘要 | `tests/integration/test_cli.py` | `test_ac_cl_019` |
+| AC-CL-020 | F-CL-010 | 图片不合法时，CLI 在模型请求前拒绝 | 安装版 CLI：空文件、未知格式、超限、目录、符号链接与 FIFO 均失败，断言网关零请求 | `tests/integration/test_cli.py` | `test_ac_cl_020` |
+| AC-CL-021 | F-CL-009 | 读后编辑轨迹可追溯到同一组原始会话事实 | 安装版 CLI：回环模型触发读取及编辑，逐项比对 step、seq、time、调用来源、目标和终态；轨迹不含正文 | `tests/integration/test_cli.py` | `test_ac_cl_021` |
+| AC-CL-022 | F-CL-009 | 同一事实重放得到同一投影，拒绝、取消和并发不混淆来源 | 安装版嵌入：重放原始事件生成轨迹，验证跨轮次序号、并发结果及未启动阶段，关闭观察不改变投影 | `tests/integration/test_tools.py` | `test_ac_cl_022` |
+| AC-CL-023 | F-CL-011 | `--max-steps 1` 时工具调用不得进入下一批，非法 `DSH_MAX_STEPS` 在请求前拒绝 | 安装版 CLI：回环模型第一步返回工具调用，断言 `model_step_limit` 且仅一次请求；环境 `0` 退出码 2 | `tests/integration/test_cli.py` | `test_ac_cl_023` |
 
 ## 执行记录
 
 | 日期 | AC 编号 | 结果 | 证据 |
 |---|---|---|---|
 | 2026-11-24 | 本模块全部 | 未执行 | 规划阶段，尚无发布命令及测试锚点 |
+| 2026-11-25 | AC-CL-003–006、AC-CL-009、AC-CL-012 | 单任务切片通过 | 安装版 `dsh-lua` 子进程与回环 SSE；真实 stdout 管道验证首帧、失败末帧、中断及写超时 |
+| 2026-11-25 | AC-CL-001–002、AC-CL-007–008、AC-CL-010–011 | 未执行 | 缺基础包验收、跨进程存储、父子轮次及工具契约；全量门禁不放行 |
+| 2026-11-25 | AC-CL-013–014 | 切片通过 | 安装版 CLI 与回环网关验证后缀换算、参数覆盖、无后缀行为及非法配置零请求 |
+| 2026-11-26 | AC-CL-015–018 | 切片通过 | 安装版 CLI 验证模型等待与轮次计时；两个真实 Lua worker 验证重叠与取消；相关回归 50 项、12 个子测试通过，五组 Lua 回归通过；首版全量门禁仍有 61 项锚点缺失 |
+| 2026-11-26 | AC-CL-019–020 | 切片通过 | 两种协议验证原图字节、工具往返保留及公开摘要；无效图片零请求。相关安装包回归 52 项、12 个子测试通过 |
+| 2026-11-26 | 参考图网页 E2E | 真实网关通过 | 图片 SHA-256 摘要随两次模型输入保留；模型识别双面板、淡紫配色与选中状态，通过工具创建网页。离线浏览器验证增删、完成、过滤、刷新存储与桌面／手机无水平溢出；不宣称像素级相似度 |
+| 2026-11-26 | AC-CL-019–020 多图 | 切片通过 | 顺序与重复项、数量／总量、两种协议及零载荷公开验证；相关安装包回归 58 项、12 个子测试通过 |
+| 2026-11-26 | AC-CL-015–018、AC-CL-021–022 事实轨迹 | 切片通过 | 会话时间／seq、来源关系、纯投影重放、并发取消和隐私通过。安装版回归 60 项、12 个子测试；五组 Lua 回归与双端文本对照通过。真实模型先读后编辑保留 27 项原始事实，未改旧轨迹 |
+| 2026-11-27 | AC-CL-023 | 切片通过 | 安装版 CLI：`--max-steps 1` 工具调用不得进入下一批，`DSH_MAX_STEPS=0` 退出码 2。全量 CLI 套件当时 20 项通过 |

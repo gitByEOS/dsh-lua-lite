@@ -1,0 +1,95 @@
+local host = require("bridge.host")
+local Values = require("cordis.values")
+
+local Batch = {}
+
+local function fail(code)
+    error({ code = code }, 0)
+end
+
+local function is_identifier(value)
+    return type(value) == "string" and #value <= 128 and value:match("^[A-Za-z0-9_-]+$") ~= nil
+end
+
+local function is_arguments(value)
+    return type(value) == "table" and getmetatable(value) == nil and Values.table_kind(value) == "record"
+end
+
+function Batch.prepare(calls, seen)
+    if type(calls) ~= "table" or getmetatable(calls) ~= nil or Values.table_kind(calls) ~= "array"
+        or #calls == 0 or #calls > 8 then fail("invalid_tool_batch") end
+    for _, call in ipairs(calls) do
+        if type(call) ~= "table" or not is_identifier(call.id) or not is_identifier(call.name)
+            or seen[call.id] then fail("invalid_tool_call") end
+        if call.raw ~= nil and not Values.is_text(call.raw) then fail("invalid_tool_call") end
+        seen[call.id] = true
+    end
+    return calls
+end
+
+local function failed(code)
+    return { state = "failed", code = code }
+end
+
+local file_tools = { preview_text = "name", read_file = "name", create_file = "name", edit_file = "name", read_image = "file_path" }
+
+local function target(call)
+    local field = file_tools[call.name]
+    local value = field and type(call.arguments) == "table" and call.arguments[field]
+    if type(value) ~= "string" or #value > 255 or value:match("^[.]") or value:find("[/\\\\%c]") then return nil end
+    return value
+end
+
+local function start(call, options, source_seq)
+    local descriptor, access = options.registry:get(options.context, call.name), options.capabilities[call.name]
+    if not descriptor then return failed("unknown_tool") end
+    if not access then return failed("permission_denied") end
+    if not is_arguments(call.arguments) then return failed("invalid_tool_arguments") end
+    local is_allowed = options.authorize(call, access)
+    if not options.is_running() then return nil end
+    if not is_allowed then return failed("permission_denied") end
+    host.await("turn.tool_start", { id = call.id, name = call.name, executor = descriptor.executor, arguments = call.arguments })
+    options.record("tool_started", { call_id = call.id, name = call.name,
+        source_event_seqs = host.array({ source_seq }) })
+end
+
+function Batch.run(calls, options)
+    local waiting, results, pending = {}, host.array(), 0
+    local images, sources = {}, {}
+    local function finish(index, result, measured)
+        results[index] = result
+        options.record("tool_result", { call_id = calls[index].id, name = calls[index].name, result = result,
+            timing = options.timing(measured), source_event_seqs = host.array({ sources[index] }) })
+    end
+    local function receive()
+        local outcome = host.await("turn.tool_next")
+        local index = waiting[outcome.id]
+        if not index then fail("tool_result_unexpected") end
+        waiting[outcome.id], pending = nil, pending - 1
+        images[index] = outcome.images
+        finish(index, outcome.result, outcome.timing)
+    end
+    for index, call in ipairs(calls) do
+        sources[index] = options.record("tool_queued", { call_id = call.id, name = call.name, target = target(call),
+            source_event_seqs = host.array({ options.source_seq() }) }).seq
+    end
+    for index, call in ipairs(calls) do
+        local is_read = options.capabilities[call.name] == "read"
+        while pending >= 2 or (pending > 0 and not is_read) do receive() end
+        if not options.is_running() then break end
+        local result = start(call, options, sources[index])
+        if result then
+            finish(index, result)
+        elseif options.is_running() then
+            waiting[call.id], pending = index, pending + 1
+            if not is_read then receive() end
+        end
+    end
+    while pending > 0 do receive() end
+    for index in ipairs(calls) do
+        if results[index] == nil then finish(index, { state = "cancelled", code = "turn_cancelled" }) end
+    end
+    return results, images
+end
+
+return Batch

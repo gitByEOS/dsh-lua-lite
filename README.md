@@ -1,12 +1,38 @@
 # DSH Lua
 
-DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 Lua 5.4 替代 JS／TS 插件层，Python 只负责嵌入与平台原语。项目先交付可定制后端，再交付独立渠道。目前只有规划，没有可运行程序。
+DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 Lua 5.4 替代 JS／TS 插件层，Python 只负责嵌入与平台原语。项目先交付可定制后端，再交付独立渠道。当前可[嵌入执行 Lua 轮次](docs/designs/D-AP-001-embeddable-application.md#轮次接口用法)，也可安装构建包使用[单轮流式命令](docs/designs/D-CL-001-standalone-streaming-cli.md#用法与接口)。会话仍在实例内，不支持跨进程恢复。
 
 ## 核心诉求
 
 [四项核心诉求与验收边界](docs/core-requirements.md)独立维护。优先级：Lua Cordis 与上游同步 → 可嵌入后端 → Cursor 式会话结构 → 独立 TUI／CLI。
 
-## 首版门槛
+## 当前交付：无持久化后端预览版
+
+当前构建包版本为 `0.1.0`，本次交付是可嵌入后端与 POSIX CLI 的初始实现，不是下方原规划首版的完整发布。已提供 Lua 插件装配、轮次与流式模型、工作区文件和图片工具、同批只读并行、取消、会话事实轨迹，以及可配置的模型步数上限。会话和图片只保存在应用实例内，进程退出后不能恢复；本地子代理、项目持久化、持久 Shell、TUI 仍未交付。权限只有 `read-only` 与 `workspace-write`；第三档等 Shell。任务状态以[任务队列](docs/task.md)为准。
+
+### 本地安装与运行
+
+需要 Python 3.12 及以上；模型网关必须提供 OpenAI Responses SSE。示例里的 `localhost:11434` 仅当该服务实际暴露 `/v1/responses` 时可用，不是 Chat Completions。令牌只通过环境注入，不写入源码或工作区。
+
+```sh
+python3 -m pip wheel . --no-deps --wheel-dir dist
+python3 -m pip install 'dist/dsh_lua-0.1.0-py3-none-any.whl[cli]'
+
+export DSH_BASE_URL=http://localhost:11434
+export MODEL='gpt-6.1-terra[1m]'
+export EFFORT=high
+# 在当前环境设置 DSH_API_KEY，若网关不需要认证则省略
+mkdir -p /tmp/dsh-lua-workspace
+dsh-lua run --workspace /tmp/dsh-lua-workspace --format jsonl \
+  --permission-mode workspace-write -- '用工具创建一个离线待办网页 todo.html' > run.jsonl
+jq 'select(.kind == "result") | .trace' run.jsonl
+```
+
+默认权限为只读；`workspace-write` 允许新建和按读取摘要编辑根目录文本，不授权 Shell。`--max-steps` 或 `DSH_MAX_STEPS` 可限制本轮模型往返，省略则不限制。多图可重复指定 `--image /path/reference.jpg`；模型也可调用 `read_image`。网关必须实际支持所选模型与图片输入；`[1m]` 只声明本地上下文上限，不向网关请求扩容。
+
+预览版已验证的切片和证据见[CLI 契约](tests/contracts/cli_contract.md)、[工具契约](tests/contracts/tools_contract.md)。首版全量门禁仍有未实现的验收锚点，不能以预览提交代替发布验收。
+
+## 原规划首版门槛
 
 由 Lua 插件提供轮次、模型、工具、权限、会话与委派，移除必需提供方时拒绝启动。首版保持本地子代理、同批工具并行、同一 Lua 插件的独立调用可重叠，以及指定轮次及其后代取消。发布 CLI 支持流式验收；后端不依赖 CLI 或 TUI，但必须运行 Lua。上游变更按[移植映射](docs/upstream/dsh-port-map.md)对账，未移植或有意不同的行为明确记录。
 
@@ -42,7 +68,7 @@ tests/
 |---|---|---|---|
 | Lua Cordis 与上游同步 | [D-PL-001](docs/designs/D-PL-001-lua-cordis-parity.md) | [插件移植](docs/features/plugins.md) | [插件契约](tests/contracts/plugins_contract.md) |
 | 应用接口 | [D-AP-001](docs/designs/D-AP-001-embeddable-application.md) | [嵌入与定制](docs/features/application.md) | [应用契约](tests/contracts/application_contract.md) |
-| 命令行 | [D-CL-001](docs/designs/D-CL-001-standalone-streaming-cli.md) | [命令行](docs/features/cli.md) | [CLI 契约](tests/contracts/cli_contract.md) |
+| 命令行 | [D-CL-001](docs/designs/D-CL-001-standalone-streaming-cli.md)、[耗时轨迹 D-CL-002](docs/designs/D-CL-002-time-trace.md)、[图片输入 D-CL-003](docs/designs/D-CL-003-image-input.md) | [命令行](docs/features/cli.md) | [CLI 契约](tests/contracts/cli_contract.md) |
 | 运行时 | [D-RT-001](docs/designs/D-RT-001-host-and-lua.md) | [运行时](docs/features/runtime.md) | [运行时契约](tests/contracts/runtime_contract.md) |
 | 持久化 | [D-PS-001](docs/designs/D-PS-001-project-storage.md) | [持久化](docs/features/persistence.md) | [持久化契约](tests/contracts/persistence_contract.md) |
 | 并行工具 | [D-TL-001](docs/designs/D-TL-001-parallel-tools.md) | [并行工具](docs/features/tools.md) | [工具契约](tests/contracts/tools_contract.md) |
@@ -66,4 +92,4 @@ Lua Cordis 语义与上游对照 → Lua 后端切片与 Python 嵌入 → 项�
 bash "$HOME/.claude/skills/feat-verify/scripts/feat_check.sh" .
 ```
 
-当前只有规划，所有 F 标 `×`；验收缺少测试锚点，不进入功能测试。不能以空测试或跳过测试替代证据。
+首版产品验收仍未完成；缺少实际锚点的功能不进入产品测试。嵌入桥和 Cordis 的实现单测单独运行，不以空测试或跳过测试替代证据。

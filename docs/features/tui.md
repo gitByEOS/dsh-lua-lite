@@ -19,6 +19,11 @@
 | × | F-UI-005 | 工具等待授权时，用户可以从界面提交决定 | D-UI-001 |
 | × | F-UI-006 | 用户可在独立 TUI 入口输入提示词、启动轮次并看到该轮回复，无需启动 CLI | D-UI-001 |
 
+## DSH 对照
+
+- [@deepseek-ai/dsh-client-ui-chat](../../../deepseek-harness/packages/client/ui-chat/package.json)：参考会话历史、流式消息与工具状态
+- [@deepseek-ai/dsh-client-ui-approval](../../../deepseek-harness/packages/client/ui-approval/package.json)：参考审批状态呈现与用户答复
+
 ## 阻塞延后
 
 | 功能或依赖 | 阻塞原因 | 解除条件 |

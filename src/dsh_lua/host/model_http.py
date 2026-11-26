@@ -1,0 +1,259 @@
+"""可取消的模型 HTTP 传输；Lua 决定何时调用和如何结算。"""
+
+import json
+from contextlib import AsyncExitStack, asynccontextmanager
+from ipaddress import ip_address
+from urllib.parse import urlsplit, urlunsplit
+
+from dsh_lua.api import ApplicationError, Value
+
+
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
+
+
+class ModelGatewayError(Exception):
+    """只携带本地定义的安全错误码。"""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def validate_endpoint(endpoint: str | None) -> None:
+    if not endpoint or any(ord(char) <= 32 or char == "\\" for char in endpoint):
+        raise ApplicationError("invalid_endpoint")
+    try:
+        url = urlsplit(endpoint)
+        hostname = url.hostname
+        port = url.port
+    except ValueError:
+        raise ApplicationError("invalid_endpoint") from None
+    if not hostname or url.username is not None or url.password is not None or url.fragment or port == 0:
+        raise ApplicationError("invalid_endpoint")
+    if url.scheme == "http" and hostname == "localhost":
+        return
+    if url.scheme == "https":
+        return
+    try:
+        if url.scheme == "http" and ip_address(hostname).is_loopback:
+            return
+    except ValueError:
+        pass
+    raise ApplicationError("invalid_endpoint")
+
+
+def responses_endpoint(base_url):
+    validate_endpoint(base_url)
+    url = urlsplit(base_url)
+    if url.query:
+        raise ApplicationError("invalid_endpoint")
+    path = url.path.rstrip("/")
+    root = path if path.endswith("/v1") else f"{path}/v1" if path else "/v1"
+    return urlunsplit(url._replace(path=f"{root}/responses", query=""))
+
+
+@asynccontextmanager
+async def _post(client, endpoint, headers, payload):
+    from httpx import ConnectError, ConnectTimeout
+
+    url = urlsplit(endpoint)
+    targets = [endpoint]
+    if url.scheme == "http" and url.hostname == "localhost":
+        port = f":{url.port}" if url.port is not None else ""
+        targets = [urlunsplit(url._replace(netloc=host + port)) for host in ("[::1]", "127.0.0.1")]
+    async with AsyncExitStack() as stack:
+        for index, target in enumerate(targets):
+            try:
+                response = await stack.enter_async_context(client.stream(
+                    "POST", target, headers=headers, json=payload, follow_redirects=False,
+                ))
+                break
+            except (ConnectError, ConnectTimeout):
+                if index == len(targets) - 1:
+                    raise
+        yield response
+
+
+async def _check_response(response):
+    if response.status_code == 400 or response.status_code == 404:
+        raw = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(raw) + len(chunk) > 8192:
+                break
+            raw.extend(chunk)
+        else:
+            try:
+                if json.loads(raw)["error"]["code"] == "model_not_found":
+                    raise ModelGatewayError("model_not_found")
+            except (ValueError, KeyError, TypeError):
+                pass
+    response.raise_for_status()
+    content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "text/event-stream" or response.headers.get("content-encoding", "identity") != "identity":
+        raise ValueError("模型响应不是未压缩的事件流")
+
+
+async def _server_events(response):
+    buffer = bytearray()
+    data = []
+    size = 0
+    async for block in response.aiter_bytes(chunk_size=None):
+        for index, line in enumerate(block.split(b"\n")):
+            if index:
+                if buffer.endswith(b"\r"):
+                    del buffer[-1:]
+                if not buffer:
+                    if data:
+                        yield b"\n".join(data).decode("utf-8")
+                        data.clear()
+                        size = 0
+                elif buffer.startswith(b"data:"):
+                    value = bytes(buffer[5:])
+                    if value.startswith(b" "):
+                        value = value[1:]
+                    size += len(value) + 1
+                    if size > 2 * 1024 * 1024:
+                        raise ValueError("模型事件超出限制")
+                    data.append(value)
+                buffer.clear()
+            if len(buffer) + len(line) > 2 * 1024 * 1024:
+                raise ValueError("模型事件超出限制")
+            buffer.extend(line)
+
+
+def _message_content(item):
+    images = item.get("images")
+    if not images:
+        return item.get("text")
+    content = [{"type": "input_text", "text": item.get("text") or "图片工具结果"}]
+    for image in images:
+        content.append({"type": "input_image", "image_url": f"data:{image['media_type']};base64,{image['data']}"})
+    return content
+
+
+def _function(item):
+    return {"name": item["name"], "description": item["description"], "parameters": item["input_schema"]}
+
+
+def _with_tool_images(messages):
+    pictures = []
+    for item in messages:
+        if item["role"] != "tool" and pictures:
+            yield from pictures
+            pictures = []
+        yield item
+        if item["role"] == "tool" and item.get("images"):
+            pictures.append({"role": "user", "text": "图片工具结果：" + item["tool_call_id"], "images": item["images"]})
+    yield from pictures
+
+
+def _response_input(messages):
+    for item in _with_tool_images(messages):
+        if item["role"] == "tool":
+            yield {"type": "function_call_output", "call_id": item["tool_call_id"],
+                   "output": json.dumps(item["result"], ensure_ascii=False, allow_nan=False)}
+        elif "provider_items" in item:
+            yield from item["provider_items"]
+        elif "tool_calls" in item:
+            if item["text"]:
+                yield {"role": "assistant", "content": item["text"]}
+            for call in item["tool_calls"]:
+                yield {"type": "function_call", "call_id": call["id"], "name": call["name"], "arguments": call["raw"]}
+        else:
+            yield {"role": item["role"], "content": _message_content(item)}
+
+
+def _responses_request(request, model, effort):
+    reasoning = {"context": "all_turns"}
+    if effort is not None:
+        reasoning["effort"] = effort
+    payload = {"model": model, "input": list(_response_input(request["messages"])), "stream": True,
+               "store": False, "parallel_tool_calls": False, "reasoning": reasoning,
+               "include": ["reasoning.encrypted_content"]}
+    if request.get("tools"):
+        payload["tools"] = [{"type": "function", **_function(item), "strict": False} for item in request["tools"]]
+    return payload
+
+
+def _response_completion(response):
+    if response["status"] != "completed":
+        raise ModelGatewayError("model_response_incomplete")
+    items = response["output"]
+    if not isinstance(items, list) or len(items) > 64:
+        raise ValueError("模型输出项超限")
+    calls, text = [], []
+    for item in items:
+        match item["type"]:
+            case "function_call":
+                raw = item["arguments"]
+                if type(raw) is not str or item.get("status", "completed") != "completed":
+                    raise ValueError("模型工具参数未完整结束")
+                try:
+                    arguments = json.loads(raw)
+                except (ValueError, RecursionError):
+                    arguments = None
+                calls.append({"id": item["call_id"], "name": item["name"], "arguments": arguments, "raw": raw})
+            case "message":
+                for part in item["content"]:
+                    if part["type"] != "output_text" or type(part["text"]) is not str:
+                        raise ModelGatewayError("model_response_incomplete")
+                    text.append(part["text"])
+            case "reasoning":
+                pass
+            case _:
+                raise ValueError("模型返回了未支持的输出项")
+    if len(calls) > 8:
+        raise ValueError("模型工具调用超限")
+    batch = {"kind": "tool_calls", "calls": calls, "provider_items": items} if calls else None
+    return "".join(text), batch
+
+
+async def _stream_responses(response):
+    deltas, size = [], 0
+    async for event in _server_events(response):
+        if event == "[DONE]":
+            break
+        packet = json.loads(event)
+        kind = packet["type"]
+        if kind == "response.output_text.delta":
+            text = packet["delta"]
+            if type(text) is not str:
+                raise ValueError("模型正文必须是文本")
+            if text:
+                size += len(text.encode("utf-8"))
+                if size > 1024 * 1024 or len(deltas) == 4096:
+                    raise ValueError("模型正文增量超限")
+                deltas.append(text)
+                yield text
+        elif kind == "response.completed":
+            text, batch = _response_completion(packet["response"])
+            prefix = "".join(deltas)
+            if not text.startswith(prefix):
+                raise ModelGatewayError("model_response_incomplete")
+            if suffix := text[len(prefix):]:
+                yield suffix
+            if batch is not None:
+                yield batch
+            return
+        elif kind in ("response.failed", "response.incomplete", "error"):
+            raise ModelGatewayError("model_response_incomplete")
+    raise ModelGatewayError("model_response_incomplete")
+
+
+def make_transport(client, endpoint: str, model: str, api_key: str | None, *, effort: str | None = None):
+    validate_endpoint(endpoint)
+    if effort is not None and effort not in EFFORTS:
+        raise ApplicationError("invalid_effort")
+    headers = {"Accept": "text/event-stream", "Accept-Encoding": "identity"}
+    if api_key:
+        if not api_key.isascii() or not api_key.isprintable() or any(char.isspace() for char in api_key):
+            raise ApplicationError("invalid_auth_token")
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    async def transport(request: dict[str, Value]):
+        async with _post(client, endpoint, headers, _responses_request(request, model, effort)) as response:
+            await _check_response(response)
+            async for event in _stream_responses(response):
+                yield event
+
+    return transport

@@ -13,12 +13,22 @@
 | 状态 | F 编号 | 可观测结果（主体在触发条件下产生） | design |
 |---|---|---|
 | × | F-CL-001 | 用户可从发布 CLI 提交提示词，新建会话或继续指定会话，无需启动 TUI | D-CL-001 |
-| × | F-CL-002 | 轮次尚未结束时，CLI 调用方即可从管道读取文本或 JSONL 预览 | D-CL-001 |
+| ✓ | F-CL-002 | 轮次尚未结束时，CLI 调用方即可从管道读取文本或 JSONL 预览 | D-CL-001 |
 | × | F-CL-003 | 在 stdout 可写时，JSONL 调用方可解析版本化帧，收到唯一且位于最后的结果帧；诊断不污染 stdout | D-CL-001 |
 | × | F-CL-004 | 调用方中断已启动的轮次时，命令收尾其后代并按取消结果退出 | D-CL-001 |
 | × | F-CL-005 | 非交互运行遇到需人工确认的请求时，CLI 拒绝并继续收尾，不等待终端输入 | D-CL-001 |
 | × | F-CL-006 | 发布命令可运行同批 Lua 工具和本地委派，并输出可归属到对应调用的结算 | D-CL-001 |
-| × | F-CL-007 | 输出管道阻塞超过写出期限时，CLI 以输出失败结束，不无限等待读者 | D-CL-001 |
+| ✓ | F-CL-007 | 输出管道阻塞超过写出期限时，CLI 以输出失败结束，不无限等待读者 | D-CL-001 |
+| ✓ | F-CL-008 | 用户可通过 `模型名[上限]` 声明本地上下文窗口；JSONL 显示换算后的 `max_context`，网关只收到模型名，无效配置不发请求 | D-CL-001 |
+| ✓ | F-CL-009 | 用户可从同一会话事实查看模型步骤、文件操作、许可与结果及其耗时，按序号和调用 ID 核对来源；未发生阶段不伪造执行时间 | D-CL-002 |
+| ✓ | F-CL-010 | 用户显式附带多张本地图片时，模型按顺序接收原图且保留重复项；公开输出仅展示图片摘要，无效输入不发模型请求 | D-CL-003 |
+| ✓ | F-CL-011 | 用户可通过 `--max-steps` 或 `DSH_MAX_STEPS` 限制本轮模型往返；省略则不限制，非法值不发请求 | D-CL-001 |
+
+## DSH 对照
+
+- [@deepseek-ai/dsh](../../../deepseek-harness/apps/cli/package.json)：参考命令入口与 profile 选择
+- [@deepseek-ai/dsh-headless](../../../deepseek-harness/packages/bundle/headless/package.json)：参考非交互运行；本地 JSONL 帧以自身契约为准
+- [@deepseek-ai/dsh-client-ui-trajectory](../../../deepseek-harness/packages/client/ui-trajectory/package.json)：参考模型与工具的计时口径，不移植界面
 
 ## 阻塞延后
 
@@ -32,3 +42,4 @@
 |---|---|
 | 双工审批协议、长期应用服务器 | 交互走 TUI 或嵌入式接口，无需另建会话传输 |
 | 测试专用生产参数 | 进程验收必须覆盖用户实际发布入口 |
+| 无通用 Shell 时提供 `danger-full-access` | 与 `workspace-write` 无行为差异；等 Shell 再按上游沙箱三态对齐 |

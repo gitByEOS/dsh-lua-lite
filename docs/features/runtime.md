@@ -17,6 +17,13 @@
 | × | F-RT-003 | 用户重开已提交的会话时，可以读取先前轮次的结果 | D-RT-001 |
 | × | F-RT-004 | 需要审批的能力请求收到拒绝时，工具调用以拒绝结算 | D-RT-001 |
 
+## DSH 对照
+
+- [@deepseek-ai/dsh-agent-loop](../../../deepseek-harness/packages/core/agent-loop/package.json)：对照轮次、模型步骤与结算
+- [@deepseek-ai/dsh-llm](../../../deepseek-harness/packages/llm/llm/package.json)：参考模型提供方注册
+- [@deepseek-ai/dsh-sandbox-policy](../../../deepseek-harness/packages/sandbox/sandbox-policy/package.json)：参考按能力执行的权限策略，不照搬默认权限
+- [@deepseek-ai/dsh-fs-local](../../../deepseek-harness/packages/fs/fs-local/package.json)：参考受策略约束的本地文件访问
+
 ## 阻塞延后
 
 | 功能或依赖 | 阻塞原因 | 解除条件 |
@@ -30,3 +37,5 @@
 |---|---|
 | 共享上游会话库并双写 | 两个运行时不能同时拥有同一会话状态 |
 | 兼容 Cordis 插件 ABI | 新宿主不接受 Node 内部对象和生命周期约定 |
+| Lua FFI 或把系统接口交还控制面 | 平台原语只经已登记的宿主操作；控制面不是沙箱 |
+| 在出站模型请求上脱敏、入站再还原 | 模型可见输入必须能从会话记录重建；当前 llm 也不分发瀑布事件 |

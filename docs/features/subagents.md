@@ -19,6 +19,11 @@
 | × | F-SA-005 | 子代理请求超出获准委派范围的能力时，宿主拒绝执行 | D-SA-001 |
 | × | F-SA-006 | 恢复含中断委派的会话时，宿主结算未完成的委派，不重新发起该子任务 | D-SA-001 |
 
+## DSH 对照
+
+- [@deepseek-ai/dsh-subagent](../../../deepseek-harness/packages/subagent/subagent/package.json)：参考子代理生命周期与父子协作
+- [@deepseek-ai/dsh-tool-subagent](../../../deepseek-harness/packages/subagent/tool-subagent/package.json)：参考模型可见的委派工具
+
 ## 阻塞延后
 
 | 功能或依赖 | 阻塞原因 | 解除条件 |

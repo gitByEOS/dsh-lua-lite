@@ -17,7 +17,13 @@
 | × | F-PL-003 | 插件激活失败或退出后，其注册项不可再调用；依赖者收尾时仍可使用尚未释放的提供方 | D-PL-001 |
 | × | F-PL-004 | 调用方通过五种事件分派方式取得对应的顺序、短路、返回或错误结果 | D-PL-001 |
 | × | F-PL-005 | 调用方应用配置覆盖后，新轮次使用更新后的插件实现；已经接纳的轮次不跨代使用插件 | D-PL-001 |
-| × | F-PL-006 | 上游新增、修改、移除都有处置记录；遗漏变更时不能推进审计水位，已承诺行为未移植或对照失败时不能推进发布水位 | D-PL-001 |
+| ✓ | F-PL-006 | 上游新增、修改、移除都有处置记录；遗漏变更时不能推进审计水位，已承诺行为未移植或对照失败时不能推进发布水位 | D-PL-001 |
+
+## DSH 对照
+
+- [@deepseek-ai/cordis](../../../deepseek-harness/vendor/cordis/package.json)：对照 Context、Fiber 与事件分派
+- [@deepseek-ai/cordis-plugin-loader](../../../deepseek-harness/vendor/loader/package.json)：对照插件装配与配置覆盖
+- [@deepseek-ai/dsh-sdk-minimal](../../../deepseek-harness/packages/bundle/sdk-minimal/package.json)：参考独立 profile 的组合边界
 
 ## 阻塞延后
 
@@ -32,3 +38,4 @@
 |---|---|
 | 核心服务缺失时自动使用 Python 兜底实现 | 同一行为只能由显式装配的插件提供 |
 | 运行 JS 配置表达式或直接加载 npm 插件 | 迁移的是行为与服务语义，脚本层统一为 Lua |
+| 为新增业务改 `lua/cordis/` | Cordis 是运行时；扩展只加插件条目。改 Loader 会使全部对照失效 |

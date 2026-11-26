@@ -17,10 +17,30 @@
 ### 用法与接口
 
 ```sh
-dsh-lua run --workspace /path/to/workspace --format jsonl -- '总结项目结构'
+python -m pip install 'dsh-lua[cli]'
+dsh-lua run --workspace /path/to/workspace --format jsonl -- '你好'
 ```
 
-这是接口草图。`--session` 可指定已有会话；不指定时创建新会话。`--format text` 只显示根轮次的文本，按累积预览追加尚未输出的后缀；若没有预览则显示已提交正文。重试或正文替换时另起一段并标明状态，不能撤回已打印文本。`--format jsonl` 逐行输出版本化结构帧，适合自动化。日志和诊断只写 `stderr`。不从文本输出反推状态。
+当前命令支持 POSIX、单轮输出和 OpenAI Responses SSE。从环境读取 `DSH_BASE_URL`、`DSH_API_KEY`、`MODEL`、`EFFORT`；`--model`、`--effort` 可覆盖同名配置。`DSH_BASE_URL` 是网关根地址，不是完整操作路径：去掉尾斜线后，若路径已以 `/v1` 结尾则复用，否则追加 `/v1`，再追加 `/responses`。令牌只读 `DSH_API_KEY`，不在命令行传入。`MODEL` 与 `--model` 接受 `模型名[上限]`，例如 `gpt-6.1-terra[1m]`。上限为正整数 token 数，`k`、`m` 分别按 1,000、1,000,000 倍换算，大小写等价。非法或超过有符号 64 位整数范围的上限在发请求前拒绝。只有模型名发往网关；`max_context` 作为本地配置进入 Lua 模型输入，并出现在每个 JSONL `model_input` 事件中。省略后缀时不附带该字段。本切片不计数、截断或压缩上下文，也不改变输出 token 上限或承诺网关实际容量。
+
+```sh
+# 先通过环境注入 DSH_API_KEY，不在命令行传入令牌
+DSH_BASE_URL=http://localhost:11434 MODEL=gpt-6.1-terra EFFORT=high \
+  dsh-lua run --workspace /path/to/workspace --permission-mode workspace-write \
+  -- '用工具创建离线待办清单 todo.html'
+```
+
+远程端点只允许 HTTPS；HTTP 仅允许数字回环地址或严格映射到回环的 `localhost`，不跟随重定向。令牌不进入模型参数、Lua 轮次或输出。Responses 的工具调用只在成功终态后交给 Lua；后续请求按原调用 ID 发送结果，网关续接材料不进入公开帧。传输使用 `parallel_tool_calls=false` 满足当前网关协议，不改变 Lua 对收到的批次的调度规则。
+
+`--max-steps` 限制本轮模型往返次数；省略或未设 `DSH_MAX_STEPS` 时不限制。达到上限时若模型仍要调工具，轮次以 `model_step_limit` 失败。`--write-timeout` 限制单次写出等待。当前 profile 的会话仍存于进程内，`--session` 不支持跨进程恢复；项目存储和 `--config` 装配入口仍待交付。
+
+`--permission-mode` 默认为 `read-only`，可通过 `read_file` 完整读取工作区根目录文本。显式选择 `workspace-write` 后，模型可通过 `create_file` 新建文件或用 `edit_file` 按读取摘要和唯一原文修改已有文件；摘要不符时拒绝写入。许可不按文件类型划分，也不授权通用 Shell。文件边界和冲突语义见 [D-TL-001](D-TL-001-parallel-tools.md#完整读取与前置条件编辑)。
+
+`--format text` 只显示根轮次文本，按累积预览追加尚未输出的后缀；若没有预览则显示已提交正文。正文替换时另起一段并标明状态，不能撤回已打印文本。`--format jsonl` 逐行输出版本化结构帧。诊断只写 `stderr`。以帧和退出码判定结果，不从文本输出反推。
+
+已接纳轮次的 JSONL 终帧附带 `trace`；计时口径、字段和查看方式见 [D-CL-002 耗时轨迹](D-CL-002-time-trace.md)。
+
+`--image /path/reference.jpg --image /path/detail.png` 可有序提交多张本地图片；模型也可用 `read_image(file_path)` 读取工作区根图片，两者共用图片校验与视觉编码。文件限制、预算及公开摘要见 [D-CL-003 图片输入](D-CL-003-image-input.md)。
 
 ### 核心思路
 
@@ -42,7 +62,7 @@ SIGINT → CLI 请求取消指定轮次 → 等待持久终态 → 退出码
 | 帧语义 | 每行一个 UTF-8 JSON 对象，包含 `version`、`kind` 和对应负载。接纳后的首帧为 `accepted`，中间为公开持久事实 `event` 和累积预览 `preview`；正常写完时 `result` 唯一且在最后。已选定 JSONL 模式后的输入或启动拒绝只输出 `result`，不虚构轮次 ID；无法解析命令行语法时只输出 `stderr` 诊断 | 消费方能增量解析；临时预览不是历史，内部记录和凭据不直接出现在通道 |
 | 标识与顺序 | 已接纳帧绑定 `session_id`、`turn_id`；持久帧带 `event_id` 与来源会话，预览带 `stream_id` 和 `revision`；子代理事件保留来源会话；终态与预览冲突时以已提交消息为准 | 并行时可关联父子、工具与流；项目序号跳跃不代表丢事件 |
 | 实时输出 | JSONL 每帧一行并刷新，文本模式每段刷新；为慢读者合并临时预览，持久帧由游标读取；输出写入必须可中止，不允许阻塞写线程无限阻挡进程退出 | CLI 隔着真实管道也能验证首帧，慢消费者不能拖住持久写入 |
-| CLI 装配 | 加载与嵌入入口相同的 `backend` profile。`--config` 传入显式覆盖，参数只覆盖其负责的字段；模型、存储及审批均由已装配的 Lua 插件提供。Python 宿主从指定来源读取凭据，不写入项目、命令行或事件 | 假模型通过公开装配接入；CLI 不私建业务循环或替换默认 provider |
+| CLI 装配 | 加载与嵌入入口相同的 `backend` profile。命令行目前没有 `--config`；覆盖只存在于嵌入 `ApplicationSpec` 的调用方条目。参数只覆盖其负责的字段；模型、存储及审批均由已装配的 Lua 插件提供。Python 宿主从指定来源读取凭据，不写入项目、命令行或事件 | 假模型通过公开装配接入；CLI 不私建业务循环或替换默认 provider |
 | 审批与取消 | CLI 无交互时，默认拒绝需人工确认的调用并记录决定；`SIGINT` 转为指定轮次取消，等待终态与收尾。TUI 与嵌入宿主可交互审批，不通过 CLI 的 stdin 引入第二套交互协议 | 自动化不会卡在无人回答的审批；管道关闭与轮次取消有不同原因 |
 | 退出语义 | 成功 `0`，轮次或输出失败 `1`，输入或启动配置拒绝 `2`，用户中断 `130`；stdout 关闭或超出写出期限时停止输出，并收尾本命令拥有的未完成轮次；不保证下游已收到终帧 | 进程状态与结果帧交叉验证；不能把管道失败当业务成功 |
 | 测试职责 | CLI 子进程覆盖实际装配、跨组件成功路径、时序与退出；嵌入 API 的隔离、事务故障注入、TUI 屏幕和交互仍在各自测试中验证 | 让 CLI 验证整条路径，不把所有内部断言挤进黑盒进程测试 |
@@ -56,6 +76,7 @@ SIGINT → CLI 请求取消指定轮次 → 等待持久终态 → 退出码
 | 使用 TUI 截屏验收内核 | 很难可靠检查事务、输出顺序和中断结果 |
 | 写另一个测试专用 CLI | 无法验证安装入口、真实参数解析和实际输出约定 |
 | 增设长期双工服务 | 单轮脚本和嵌入调用不需要此服务，且会引入连接、订阅与认证责任 |
+| 无通用 Shell 时增加第三档权限名 | 与 `workspace-write` 无行为差异；上游 `danger-full-access` 绑定绕过隔离与原样 spawn，等 Shell 再对齐 |
 
 ## 不变量与约束
 
@@ -70,3 +91,4 @@ SIGINT → CLI 请求取消指定轮次 → 等待持久终态 → 退出码
 | 日期 | 评审结论 | 备注 |
 |---|---|---|
 | 2026-11-24 | 首版规划 | 必须从真实 CLI 子进程读到中间帧；仅在 Python 中遍历迭代器不算通过 |
+| 2026-11-27 | 按现码复核 | 固定 Responses 拼路径；`--config` 未交付；权限两档；`max_steps` 可配、默认不限制 |

@@ -1,0 +1,13 @@
+return {
+    plugins = {
+        session = require("plugins.session"),
+        llm = require("plugins.llm"),
+        tools = require("plugins.tools"),
+        ["workspace-tools"] = require("plugins.workspace_tools"),
+        ["permission-policy"] = require("plugins.permission_policy"),
+        ["agent-loop"] = require("plugins.agent_loop"),
+        application = require("plugins.application"),
+    },
+    bundles = { backend = require("bundles.backend") },
+    profiles = { backend = { bundles = { "backend" } } },
+}

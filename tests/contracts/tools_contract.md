@@ -11,9 +11,27 @@
 | AC-TL-002 | F-TL-002 | 强制乙先结算后，下一次模型请求仍按甲、乙排列工具结果 | 集成：用可控屏障强制完成顺序，检查假模型收到的工具调用 ID 顺序 | `tests/integration/test_tools.py` | `test_ac_tl_002` |
 | AC-TL-003 | F-TL-003 | 释放被占 worker 后，已取消的排队调用没有启动 | 集成：占满 worker 并等待排队确认，取消所属轮次，释放 worker 后检查执行入口记录 | `tests/integration/test_tools.py` | `test_ac_tl_003` |
 | AC-TL-004 | F-TL-004 | 取消结算后送达迟到结果，调用在持久日志仍只有一个终态 | 集成：挂起活跃调用，触发取消，再从测试 worker 传送迟到结果，按调用 ID 计数 | `tests/integration/test_tools.py` | `test_ac_tl_004` |
+| AC-TL-005 | F-TL-005 | 安装版后端可按名发现注册声明，拒绝同域重名并返回有序独立副本 | 用安装版 wheel 装配 Lua 探针；写入原声明及查询结果后再次查询，核对副本和重名错误 | `tests/integration/test_tools.py` | `test_ac_tl_005` |
+| AC-TL-006 | F-TL-005 | 隔离域不回落到根域，同名工具可各自注册 | 真实 Lua 5.4：为隔离域装配独立注册服务，与根域注册同名工具并核对可见范围 | `tests/integration/test_tools.py` | `test_ac_tl_006` |
+| AC-TL-007 | F-TL-006 | 撤销、激活失败和退场的注册不再可发现 | 真实 Lua 5.4：在启动、失败回收和挂起的清理过程中查询注册表，验证幂等撤销及重注册 | `tests/integration/test_tools.py` | `test_ac_tl_007` |
+| AC-TL-008 | F-TL-007 | 模型收到完整 UTF-8 正文与精确 SHA-256 | 安装版嵌入与真实 worker：读取超过预览长度的 Unicode 文件，核对模型收到的原文、摘要、零字节文件及只读范围 | `tests/integration/test_tools.py` | `test_ac_tl_008` |
+| AC-TL-009 | F-TL-008 | 先读后编辑仅替换唯一原文并原子保存 | 安装版嵌入与真实 worker：按读取摘要编辑已有文件，核对新内容、摘要、权限保留和无暂存残留 | `tests/integration/test_tools.py` | `test_ac_tl_009` |
+| AC-TL-010 | F-TL-008 | 无匹配、重复匹配、旧摘要和只读编辑不改原文件 | 安装版 worker：逐项注入失败条件及路径／链接对象，比较编辑前后字节 | `tests/integration/test_tools.py` | `test_ac_tl_010` |
+| AC-TL-011 | F-TL-008 | 同应用并发编辑及可检测外部变化不覆盖新内容 | 安装版 worker：两个相同摘要编辑并发、读取后外部改写或替换 inode，核对仅一次提交或冲突拒绝 | `tests/integration/test_tools.py` | `test_ac_tl_011` |
+| AC-TL-012 | F-TL-009 | 下一次 Responses 请求实际包含 read_image 结果图像 | 安装版 CLI：真实 worker 读取图片，核对 call_id、原图字节、公开摘要与后续模型输入 | `tests/integration/test_cli.py` | `test_ac_tl_012` |
+| AC-TL-013 | F-TL-009 | 路径、链接、格式或轮次预算拒绝时不传图像载荷 | 安装版 worker：拒绝越界对象及无效图片；轮次超限不交付图像，不混入其他实例 | `tests/integration/test_tools.py` | `test_ac_tl_013` |
 
 ## 执行记录
 
 | 日期 | AC 编号 | 结果 | 证据 |
 |---|---|---|---|
 | 2026-11-24 | 本模块全部 | 未执行 | 规划阶段，尚无工具调度或测试实现 |
+| 2026-11-25 | AC-TL-005–007 | 注册切片通过 | 安装版 wheel 验证声明、重名拒绝与副本；独立 Lua 5.4 验证服务域隔离及 Fiber 回收 |
+| 2026-11-25 | AC-TL-001–003 | 执行切片通过 | 两个独立 Lua 进程在屏障处重叠，模型按调用顺序收到结果；取消回收两个进程，第三个调用未启动 |
+| 2026-11-25 | AC-TL-004 | 未执行 | 当前只验证实例内唯一终态；待项目持久日志和迟到结果测试，不以实时帧替代 |
+| 2026-11-25 | CLI 网页闭环 | 回环验收通过 | 安装版 CLI 从提示词驱动 `create_file` 写出 `todo.html`，同一调用 ID 的结果回传模型；离线 Chromium 验证添加待办、清空输入和拒绝空白输入 |
+| 2026-11-25 | CLI 真实网关网页闭环 | 通过 | `localhost:11434` 的 Responses 接口以 `gpt-6.1-terra`、`high` 推理，安装版 CLI 调用 `create_file` 写出 `todo.html` 并成功结算；离线 Chromium 验证添加、清空与空白拒绝。带 `[1m]` 后缀的请求被网关以 `model_not_found` 拒绝，未调用工具 |
+| 2026-11-26 | AC-TL-008–011 | 切片通过 | 安装版 worker 验证完整 Unicode 与空文件、唯一替换、摘要冲突、权限／链接拒绝及同文件并发；完整回归 56 项、12 个子测试通过 |
+| 2026-11-26 | 真实模型编辑既有网页 | 通过 | 新会话执行 `read_file → edit_file → read_file → edit_file`，增加清理已完成；原网页未修改，差异与摘要保存，离线浏览器验证清理、计数、刷新及原有交互 |
+| 2026-11-26 | AC-TL-012–013 | 切片通过 | 真实 worker 在两种协议向下一次模型请求提供图片；校验 call_id、原字节、路径拒绝、实例隔离及轮次超量。相关安装版回归 58 项通过 |
+| 2026-11-26 | 多图与工具读图真实网关 | 通过 | `gpt-6.1-terra[1m]` 收到两张用户图片后调用 `read_image`，识别并排／上下布局并判断工具图片对应第一张；原始 JSONL 与摘要保留 |
