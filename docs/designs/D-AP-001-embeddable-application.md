@@ -20,6 +20,14 @@
 
 同一事件循环上可并发调用，一个应用不共享另一应用的 VM 或宿主操作。`aclose()` 一开始就停止接纳，排空已接纳调用后按依赖顺序卸载 Fiber，重复调用观察同一个关闭结果。取消打开、关闭或调用等待时，先等已启动的驱动结算再交还取消；取消打开还会卸载已装配插件。调用失败与卸载失败同时发生时保留两项异常。适配器不能重入自己的应用实例；适配器不返回时不会强停进程内 Lua 或宣称关闭成功。
 
+### 工具容量与可信源码快照
+
+`ApplicationSpec.max_parallel_tool_calls: int = 10` 统一 Lua 调度与宿主池容量，只接受 `type=int` 且 `1 <= value < 2**63`；布尔、浮点、零负数及越界整数以 `invalid_max_parallel_tool_calls` 在任何资源创建前拒绝。该容量不等于每批 64 调用预算。
+
+`ApplicationSpec.tool_modules: Mapping[str, str]` 默认为空映射；调用方提供逻辑名称到非空 UTF-8 源码的映射，在应用打开时与包内 `tools.*` 合并并复制，允许显式替换执行模块。名称必须匹配 `tools.<Lua标识符>[.<标识符>...]`，不接受文件路径、任意根命名空间或非字符串源码；非法输入报 `invalid_tool_modules`。这是可信代码装配而非模型输入，不读取工作区源码、不热换已打开应用的代际。注册非文件工具仍须 Lua 策略显式许可，宿主不向其开放文件能力。
+
+同进程各应用的源码快照、worker 池和 Lua state 独立。关闭应用在排空轮次后 `await ToolProcesses.aclose()`，幂等回收常驻进程与根目录 FD；取消一轮只终止其在途调用，不关闭整个池。验收映射见 [F-TL-010–014](../features/tools.md) 与 [AC-TL-014–025](../../tests/contracts/tools_contract.md)。
+
 ### 轮次切片与发布边界
 
 包内 `backend` profile 使用实例内会话。Lua 在请求模型传输前完成接纳、许可和审批，终态固定公开流的结束边界。调用方可用 `get_approval(request_id)` 查询，用 `respond_approval(request_id, "allow" | "deny")` 响应；重复、越实例或过期答复不生效。默认 Lua 策略只许可模型传输，不授权工具。以 Lua provider 返回 `requires_approval` 可触发人工审批。Python 仅提供异步模型传输、等待、中断、标识生成与帧递送原语，不裁定权限或轮次结果。发布阶段再替换项目存储并接通工具与委派。

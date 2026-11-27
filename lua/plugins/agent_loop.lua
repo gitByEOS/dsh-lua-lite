@@ -135,15 +135,22 @@ return {
 
         local function run_model(turn)
             local registry = ctx.tools
+            local limits = host.await("turn.tool_limits")
             local capabilities, tools, seen = host.await("turn.tool_capabilities"), host.array(), {}
+            local file_tools = { preview_text = true, read_file = true, read_image = true, create_file = true, edit_file = true }
+            local function access(name)
+                if file_tools[name] then return capabilities[name] end
+                return "compute"
+            end
             for _, descriptor in ipairs(registry:list(ctx)) do
-                if capabilities[descriptor.name] then
+                if access(descriptor.name) then
                     tools[#tools + 1] = { name = descriptor.name, description = descriptor.description,
                         input_schema = descriptor.input_schema }
                 end
             end
             local options = {
-                registry = registry, context = ctx, capabilities = capabilities,
+                registry = registry, context = ctx, access = access,
+                max_parallel_tool_calls = limits.max_parallel_tool_calls,
                 record = function(kind, fields) return record(turn, kind, fields) end,
                 source_seq = function() return turn.model_output_seq end,
                 timing = function(measured) return session.timing(turn, measured) end,
@@ -165,7 +172,7 @@ return {
                 end
                 if type(response) ~= "table" or type(response.text) ~= "string" then fail("invalid_model_response") end
                 if type(limit) == "number" and step >= limit then fail("model_step_limit") end
-                local calls = Batch.prepare(response.calls, seen)
+                local calls = Batch.prepare(response.calls, seen, limits.max_batch_tool_calls)
                 local results, images = Batch.run(calls, options)
                 check_running(turn)
                 session.tool_exchange(turn, response.text, calls, results, response.provider_items, images)

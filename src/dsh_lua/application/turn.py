@@ -146,6 +146,8 @@ class TurnDriver:
             return await self._next()
         if operation == "model_close":
             return await self._close()
+        if operation == "tool_limits":
+            return {"max_parallel_tool_calls": self.tools.max_parallel_tool_calls, "max_batch_tool_calls": 64}
         if operation == "tool_capabilities":
             return self.tools.capabilities()
         if operation == "tool_start":

@@ -15,9 +15,10 @@ local function is_arguments(value)
     return type(value) == "table" and getmetatable(value) == nil and Values.table_kind(value) == "record"
 end
 
-function Batch.prepare(calls, seen)
+function Batch.prepare(calls, seen, max_batch_tool_calls)
     if type(calls) ~= "table" or getmetatable(calls) ~= nil or Values.table_kind(calls) ~= "array"
-        or #calls == 0 or #calls > 8 then fail("invalid_tool_batch") end
+        or #calls == 0 then fail("invalid_tool_batch") end
+    if #calls > max_batch_tool_calls then fail("tool_batch_limit") end
     for _, call in ipairs(calls) do
         if type(call) ~= "table" or not is_identifier(call.id) or not is_identifier(call.name)
             or seen[call.id] then fail("invalid_tool_call") end
@@ -41,7 +42,7 @@ local function target(call)
 end
 
 local function start(call, options, source_seq)
-    local descriptor, access = options.registry:get(options.context, call.name), options.capabilities[call.name]
+    local descriptor, access = options.registry:get(options.context, call.name), options.access(call.name)
     if not descriptor then return failed("unknown_tool") end
     if not access then return failed("permission_denied") end
     if not is_arguments(call.arguments) then return failed("invalid_tool_arguments") end
@@ -74,15 +75,16 @@ function Batch.run(calls, options)
             source_event_seqs = host.array({ options.source_seq() }) }).seq
     end
     for index, call in ipairs(calls) do
-        local is_read = options.capabilities[call.name] == "read"
-        while pending >= 2 or (pending > 0 and not is_read) do receive() end
+        local access = options.access(call.name)
+        local is_concurrent = access == "read" or access == "compute"
+        while pending >= options.max_parallel_tool_calls or (pending > 0 and not is_concurrent) do receive() end
         if not options.is_running() then break end
         local result = start(call, options, sources[index])
         if result then
             finish(index, result)
         elseif options.is_running() then
             waiting[call.id], pending = index, pending + 1
-            if not is_read then receive() end
+            if not is_concurrent then receive() end
         end
     end
     while pending > 0 do receive() end

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
@@ -176,8 +176,10 @@ class Application:
                 await asyncio.wait(self._invocations)
             await runtime.close()
         finally:
-            self._tools.close()
-            self._runtime = None
+            try:
+                await self._tools.aclose()
+            finally:
+                self._runtime = None
 
     async def aclose(self) -> None:
         """停止接纳并等待在途调用；重复关闭观察同一个释放结果。"""
@@ -205,8 +207,14 @@ async def open_application(spec: ApplicationSpec):
     steps = spec.max_steps
     if steps is not None and (type(steps) is not int or steps <= 0):
         raise ApplicationError("invalid_max_steps")
+    parallel = spec.max_parallel_tool_calls
+    if type(parallel) is not int or not 1 <= parallel <= MAX_CONTEXT:
+        raise ApplicationError("invalid_max_parallel_tool_calls")
+    if not isinstance(spec.tool_modules, Mapping):
+        raise ApplicationError("invalid_tool_modules")
     runtime = EmbeddedRuntime(spec)
-    tools = ToolProcesses(spec.workspace, spec.permission_mode)
+    tools = ToolProcesses(spec.workspace, spec.permission_mode,
+                          max_parallel_tool_calls=parallel, tool_modules=spec.tool_modules)
     app = Application(runtime, spec, tools)
     try:
         await app._open(spec)

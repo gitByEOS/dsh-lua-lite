@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "upstream_sync.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "upstream" / "upstream_sync.py"
 PACKAGE = "package:@fixture/changed"
 PACKAGE_PATH = "packages/core/changed/src/turn.ts"
 SECOND_PATH = "packages/core/changed/tests/turn.json"

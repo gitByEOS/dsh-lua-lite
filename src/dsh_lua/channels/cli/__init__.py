@@ -23,6 +23,8 @@ _MESSAGES = {
     "invalid_model": "请指定有效的模型名称",
     "invalid_max_context": "上下文上限必须是有效的正整数，例如 [128k] 或 [1m]",
     "invalid_max_steps": "模型步骤上限必须是正整数",
+    "invalid_max_parallel_tool_calls": "工具并发上限必须是正整数",
+    "tool_batch_limit": "本批工具调用超过64项上限",
     "model_step_limit": "已达到本轮模型步骤上限",
     "invalid_effort": "推理档位无效，请检查 EFFORT 或 --effort",
     "invalid_auth_token": "模型访问令牌格式无效",
@@ -76,6 +78,8 @@ def _parser() -> argparse.ArgumentParser:
                      help="工作区权限：只读，或允许新建和按摘要编辑文本文件")
     run.add_argument("--format", choices=("text", "jsonl"), default="text", help="输出格式")
     run.add_argument("--max-steps", type=_positive_int, default=None, help="本轮模型步骤上限；省略则不限制")
+    run.add_argument("--max-parallel-tool-calls", type=_positive_int, default=None,
+                     help="只读工具并发上限，默认10；可通过 DSH_MAX_PARALLEL_TOOL_CALLS 设置")
     run.add_argument("--write-timeout", type=_positive_seconds, default=5.0, help="单次写出期限（秒）")
     run.add_argument("prompt", help="本轮提示词")
     return parser
@@ -110,6 +114,13 @@ def _validate(args) -> None:
             args.max_steps = _positive_int(raw)
         except argparse.ArgumentTypeError as error:
             raise ApplicationError("invalid_max_steps") from error
+    if args.max_parallel_tool_calls is None:
+        try:
+            args.max_parallel_tool_calls = _positive_int(os.environ.get("DSH_MAX_PARALLEL_TOOL_CALLS", "10"))
+        except argparse.ArgumentTypeError as error:
+            raise ApplicationError("invalid_max_parallel_tool_calls") from error
+    if args.max_parallel_tool_calls > MAX_CONTEXT:
+        raise ApplicationError("invalid_max_parallel_tool_calls")
     if args.effort is not None and args.effort not in EFFORTS:
         raise ApplicationError("invalid_effort")
 
@@ -139,7 +150,7 @@ async def _turn(args, client, output, interrupted):
         transport = make_transport(client, args.endpoint, args.model, args.api_key, effort=args.effort)
         spec = ApplicationSpec(model_transport=transport, workspace=args.workspace.resolve(),
                                permission_mode=args.permission_mode, max_context=args.max_context,
-                               max_steps=args.max_steps)
+                               max_steps=args.max_steps, max_parallel_tool_calls=args.max_parallel_tool_calls)
         async with open_application(spec) as app:
             handle = await app.start_turn(RunInput(prompt=args.prompt, session_id=args.session, images=args.image_inputs))
             result = await _observe(app, handle, output, interrupted)
@@ -152,7 +163,7 @@ async def _turn(args, client, output, interrupted):
 
 
 _INPUT_ERRORS = {"invalid_turn_input", "invalid_value", "invalid_workspace", "session_not_found",
-                 "invalid_auth_token", "invalid_max_steps"}
+                 "invalid_auth_token", "invalid_max_steps", "invalid_max_parallel_tool_calls"}
 
 
 async def _run(args, output) -> int:

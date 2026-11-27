@@ -32,6 +32,8 @@ DSH_BASE_URL=http://localhost:11434 MODEL=gpt-6.1-terra EFFORT=high \
 
 远程端点只允许 HTTPS；HTTP 仅允许数字回环地址或严格映射到回环的 `localhost`，不跟随重定向。令牌不进入模型参数、Lua 轮次或输出。Responses 的工具调用只在成功终态后交给 Lua；后续请求按原调用 ID 发送结果，网关续接材料不进入公开帧。传输使用 `parallel_tool_calls=false` 满足当前网关协议，不改变 Lua 对收到的批次的调度规则。
 
+`--max-parallel-tool-calls` 覆盖 `DSH_MAX_PARALLEL_TOOL_CALLS`，两者省略时默认 10；只接受正整数，非法环境值在模型请求前输出 `invalid_max_parallel_tool_calls` 并退出 2；非法参数语法沿用 argparse，只向 stderr 输出诊断并退出 2。参数覆盖非法环境值后可正常运行。该配置同时用于 Lua 滚动调度与应用 worker 池，不改变独立的每批 64 调用预算；Responses 仍限制 64 个输出项，不再另设 8 调用上限。CLI 不提供任意工具源码或模块导入旗标。
+
 `--max-steps` 限制本轮模型往返次数；省略或未设 `DSH_MAX_STEPS` 时不限制。达到上限时若模型仍要调工具，轮次以 `model_step_limit` 失败。`--write-timeout` 限制单次写出等待。当前 profile 的会话仍存于进程内，`--session` 不支持跨进程恢复；项目存储和 `--config` 装配入口仍待交付。
 
 `--permission-mode` 默认为 `read-only`，可通过 `read_file` 完整读取工作区根目录文本。显式选择 `workspace-write` 后，模型可通过 `create_file` 新建文件或用 `edit_file` 按读取摘要和唯一原文修改已有文件；摘要不符时拒绝写入。许可不按文件类型划分，也不授权通用 Shell。文件边界和冲突语义见 [D-TL-001](D-TL-001-parallel-tools.md#完整读取与前置条件编辑)。

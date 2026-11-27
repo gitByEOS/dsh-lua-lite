@@ -80,7 +80,8 @@ async def launch(workspace, url=None, *, format="jsonl", extra=(), output=None, 
     executable = os.environ.get("DSH_LUA_EXECUTABLE") or shutil.which("dsh-lua")
     assert executable and Path(executable).is_file(), "请先安装 dsh-lua 发布命令"
     env = {key: value for key, value in os.environ.items()
-           if key not in {"DSH_API_KEY", "DSH_BASE_URL", "MODEL", "EFFORT", "DSH_MAX_STEPS"}}
+           if key not in {"DSH_API_KEY", "DSH_BASE_URL", "MODEL", "EFFORT", "DSH_MAX_STEPS",
+                          "DSH_MAX_PARALLEL_TOOL_CALLS"}}
     extra_env = dict(gateway or {})
     if url is not None:
         parsed = urlsplit(url)
@@ -681,3 +682,96 @@ async def test_rejected_endpoint_emits_only_final_frame(tmp_path):
         assert "trace" not in frames[0]
         assert frames[0]["code"] == "invalid_endpoint" and process.returncode == 2
         assert stderr
+
+
+def test_ac_cl_024(tmp_path):
+    async def run():
+        requests = []
+        for name in ("first", "second"):
+            (tmp_path / name).write_text(name)
+
+        async def reply(writer):
+            if len(requests) % 2:
+                batch = [{"type": "function_call", "call_id": name, "name": "preview_text",
+                          "arguments": json.dumps({"name": name})} for name in ("first", "second")]
+                await send(writer, complete(output=batch))
+            else:
+                await send(writer, complete("配置有效"))
+
+        cases = (({}, (), 10), ({"DSH_MAX_PARALLEL_TOOL_CALLS": "1"}, (), 1),
+                 ({"DSH_MAX_PARALLEL_TOOL_CALLS": "1"}, ("--max-parallel-tool-calls", "2"), 2),
+                 ({"DSH_MAX_PARALLEL_TOOL_CALLS": "非法"}, ("--max-parallel-tool-calls", "2"), 2))
+        async with endpoint(reply) as (url, recorded):
+            requests = recorded
+            for gateway, extra, capacity in cases:
+                async with launch(tmp_path, url, gateway=gateway, extra=extra) as process:
+                    stdout, stderr = await process.communicate()
+                    assert process.returncode == 0, stderr.decode()
+                    frames = frames_from(stdout)
+                    assert frames[-1]["text"] == "配置有效"
+                    events = [frame["event"] for frame in frames if frame["kind"] == "event"]
+                    second_start = next(index for index, event in enumerate(events)
+                                        if event["kind"] == "tool_started" and event["call_id"] == "second")
+                    first_result = next(index for index, event in enumerate(events)
+                                        if event["kind"] == "tool_result" and event["call_id"] == "first")
+                    assert (first_result < second_start) == (capacity == 1)
+            assert len(requests) == len(cases) * 2
+    asyncio.run(asyncio.wait_for(run(), 25))
+
+
+def test_ac_cl_025(tmp_path):
+    async def run():
+        async def unexpected(_writer):
+            raise AssertionError("非法并发配置不应发模型请求")
+
+        async with endpoint(unexpected) as (url, requests):
+            for value in ("0", "-1", "1.5", "true", "非法", "", str(2**63)):
+                async with launch(tmp_path, url, gateway={"DSH_MAX_PARALLEL_TOOL_CALLS": value}) as process:
+                    stdout, _ = await process.communicate()
+                    assert process.returncode == 2, value
+                    frames = frames_from(stdout)
+                    assert len(frames) == 1 and frames[0]["code"] == "invalid_max_parallel_tool_calls"
+            for value in ("0", "-1", "1.5", "非法"):
+                async with launch(tmp_path, url, gateway={"DSH_MAX_PARALLEL_TOOL_CALLS": "2"},
+                                  extra=("--max-parallel-tool-calls", value)) as process:
+                    stdout, stderr = await process.communicate()
+                    assert process.returncode == 2, value
+                    assert stdout == b"" and "必须是正整数" in stderr.decode()
+            async with launch(tmp_path, url, extra=("--max-parallel-tool-calls", str(2**63))) as process:
+                stdout, _ = await process.communicate()
+                assert process.returncode == 2
+                assert frames_from(stdout)[0]["code"] == "invalid_max_parallel_tool_calls"
+            assert requests == []
+    asyncio.run(asyncio.wait_for(run(), 25))
+
+
+def test_ac_cl_026(tmp_path):
+    async def run():
+        requests = []
+        names = [f"preview_{index}" for index in range(11)]
+        for name in names:
+            (tmp_path / name).write_text(name)
+
+        async def model(writer):
+            if len(requests) == 1:
+                batch = [{"type": "function_call", "call_id": name, "name": "preview_text",
+                          "arguments": json.dumps({"name": name})} for name in names]
+                await send(writer, complete(output=batch))
+            else:
+                assert len(requests) == 2
+                results = [item for item in requests[-1]["input"] if item.get("type") == "function_call_output"]
+                assert [item["call_id"] for item in results] == names
+                assert [json.loads(item["output"])["value"]["text"] for item in results] == names
+                await send(writer, complete("十一项全部完成"))
+
+        async with endpoint(model) as (url, recorded):
+            requests = recorded
+            async with launch(tmp_path, url) as process:
+                stdout, stderr = await process.communicate()
+                assert process.returncode == 0, stderr.decode()
+                frames = frames_from(stdout)
+                assert frames[-1]["text"] == "十一项全部完成"
+                results = [frame["event"] for frame in frames if frame.get("event", {}).get("kind") == "tool_result"]
+                assert len(results) == 11 and {item["call_id"] for item in results} == set(names)
+            assert len(requests) == 2
+    asyncio.run(asyncio.wait_for(run(), 25))

@@ -1,41 +1,46 @@
-"""一次调用进程与宿主文件能力；模型数据不会成为可执行代码。"""
+"""调用级许可和文件事务；常驻进程不拥有宿主能力。"""
 
 import asyncio
-import json
+from contextlib import nullcontext
+from contextvars import ContextVar
 import os
-from pathlib import Path
-import sys
+from uuid import uuid4
 from weakref import WeakValueDictionary
 
-import lupa
-
-from dsh_lua.api import ApplicationError
+from dsh_lua.api import MAX_CONTEXT, ApplicationError
 from dsh_lua.host.image_input import read_image
-from dsh_lua.host.workspace_files import LIMIT, WorkspaceFiles, basename, failure
+from dsh_lua.host.tool_ipc import packet, unpack
+from dsh_lua.host.tool_modules import EXPORT_NAME, module_snapshot
+from dsh_lua.host.tool_pool import ToolPool
+from dsh_lua.host.workspace_files import WorkspaceFiles, basename, failure
 
 
-TARGETS = {
-    ("tools.workspace", "preview"): "preview_text",
-    ("tools.workspace", "create"): "create_file",
-    ("tools.workspace", "read"): "read_file",
-    ("tools.workspace", "edit"): "edit_file",
-    ("tools.workspace", "image"): "read_image",
-}
-ROOT = Path(__file__).resolve().parents[2]
+FILE_TOOLS = {"preview_text", "create_file", "read_file", "edit_file", "read_image"}
+_identity = ContextVar("dsh_lua_file_identity", default=None)
 
 
-def packet(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False).encode() + b"\n"
+class CommittedToolResult(Exception):
+    """已发布结果仍交付，但未完成协议的进程不可复用。"""
+
+    def __init__(self, result):
+        self.result = result
 
 
 class ToolProcesses:
-    def __init__(self, workspace, permission_mode):
+    def __init__(self, workspace, permission_mode, *, max_parallel_tool_calls=10, tool_modules=None):
         if permission_mode not in ("read-only", "workspace-write"):
             raise ApplicationError("invalid_permission_mode")
-        self.slots = asyncio.Semaphore(2)
+        if type(max_parallel_tool_calls) is not int or not 1 <= max_parallel_tool_calls <= MAX_CONTEXT:
+            raise ApplicationError("invalid_max_parallel_tool_calls")
+        self.modules = module_snapshot({} if tool_modules is None else tool_modules)
+        self.max_parallel_tool_calls = max_parallel_tool_calls
+        self.pool = ToolPool(max_parallel_tool_calls, self.modules)
+        self.capability_slots = asyncio.Semaphore(max_parallel_tool_calls)
         self.root = None
         self.permission_mode = permission_mode
         self._locks = WeakValueDictionary()
+        self._jobs = set()
+        self._closing = None
         if workspace is not None:
             try:
                 self.root = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -43,11 +48,24 @@ class ToolProcesses:
                 raise ApplicationError("invalid_workspace") from error
         self.files = WorkspaceFiles(self.root)
 
-    def close(self):
-        if self.root is not None:
-            os.close(self.root)
-            self.root = None
-            self.files.root = None
+    async def _close(self):
+        jobs = tuple(self._jobs)
+        for job in jobs:
+            job.cancel()
+        try:
+            if jobs:
+                await asyncio.gather(*jobs, return_exceptions=True)
+            await self.pool.aclose()
+        finally:
+            if self.root is not None:
+                os.close(self.root)
+                self.root = None
+                self.files.root = None
+
+    async def aclose(self):
+        if self._closing is None:
+            self._closing = asyncio.create_task(self._close())
+        await asyncio.shield(self._closing)
 
     def capabilities(self):
         if self.root is None:
@@ -77,9 +95,24 @@ class ToolProcesses:
             outcome["value"].pop("sha256")
         return outcome
 
+    async def apply(self, operation, arguments):
+        if operation == "replace_file":
+            return self.files.execute(operation, arguments, identity=_identity.get())
+        return self.capability(operation, arguments)
+
+    async def _apply(self, operation, arguments, identity=None):
+        async with self.capability_slots:
+            token = _identity.set(identity)
+            try:
+                return await self.apply(operation, arguments)
+            finally:
+                _identity.reset(token)
+
     async def _worker_operation(self, transaction, call):
         operation, arguments = call["operation"], call["arguments"]
         request = transaction["request"]
+        if request["name"] not in FILE_TOOLS:
+            return failure("permission_denied")
         is_edit = request["name"] == "edit_file"
         field = "file_path" if request["name"] == "read_image" else "name"
         if type(arguments) is not dict or arguments.get(field) != request["arguments"][field]:
@@ -90,7 +123,7 @@ class ToolProcesses:
                 transaction["identity"] = self.files.identity(arguments["name"])
             except OSError:
                 return failure("file_not_available")
-            result = await self.apply(operation, arguments)
+            result = await self._apply(operation, arguments)
             transaction["read"] = result
             return result
         if is_edit and operation == "replace_file" and transaction["phase"] == "read":
@@ -100,35 +133,37 @@ class ToolProcesses:
             if (read.get("state") != "succeeded" or read["value"]["sha256"] != digest
                     or arguments.get("expected_sha256") != digest):
                 return failure("file_changed")
-            return self.files.execute(operation, arguments, identity=transaction["identity"])
+            return await self._apply(operation, arguments, transaction["identity"])
         if not is_edit and operation == request["name"] and transaction["phase"] == "start":
             transaction["phase"] = "done"
-            return await self.apply(operation, arguments)
+            return await self._apply(operation, arguments)
         return failure("invalid_worker_request")
 
     async def _exchange(self, process, request, operation):
-        process.stdin.write(packet(request))
+        call_id = uuid4().hex
+        process.stdin.write(packet({"kind": "call", "call_id": call_id, "request": request}))
         await process.stdin.drain()
         transaction = {"request": request, "phase": "start"}
         committed = None
         try:
             for _ in range(3):
-                call = json.loads(await process.stdout.readline())
-                if type(call) is not dict:
-                    return failure("invalid_worker_request")
-                if set(call) == {"kind", "result"} and call["kind"] == "result":
+                call = unpack(await process.stdout.readline())
+                if call.get("call_id") != call_id:
+                    raise ValueError("工具消息不属于当前调用")
+                if set(call) == {"kind", "call_id", "result"} and call["kind"] == "result":
                     result = call["result"]
-                    process.stdin.close()
-                    if await process.stdout.read(1) or await process.wait():
-                        return failure("worker_failed")
                     if type(result) is not dict or result.get("state") not in ("succeeded", "failed"):
-                        return failure("invalid_worker_result")
+                        raise ValueError("工具结果缺少结算状态")
+                    process.stdin.write(packet({"kind": "acknowledge", "call_id": call_id}))
+                    await process.stdin.drain()
+                    if unpack(await process.stdout.readline()) != {"kind": "settled", "call_id": call_id}:
+                        raise ValueError("工具结算边界无效")
                     images = transaction.get("images")
                     if images is not None and result == transaction.get("public_result"):
                         result = {**result, "images": images}
                     return result
-                if set(call) != {"operation", "arguments"}:
-                    return failure("invalid_worker_request")
+                if set(call) != {"kind", "call_id", "operation", "arguments"} or call["kind"] != "operation":
+                    raise ValueError("工具能力请求无效")
                 response = await self._worker_operation(transaction, call)
                 if operation == "read_image" and response["state"] == "succeeded":
                     transaction["images"] = response["value"]["images"]
@@ -137,56 +172,55 @@ class ToolProcesses:
                     transaction["public_result"] = response
                 if call["operation"] in ("create_file", "replace_file") and response["state"] == "succeeded":
                     committed = response
-                process.stdin.write(packet(response))
+                process.stdin.write(packet({"kind": "response", "call_id": call_id, "result": response}))
                 await process.stdin.drain()
-        except asyncio.CancelledError:
-            # 已发布的写入不因观察或轮次取消而撤回。
+            raise ValueError("工具能力请求超限")
+        except (asyncio.CancelledError, OSError, ValueError, TypeError, KeyError, RecursionError):
+            # 已发布写入交付原结果；异常穿过池租约，确保该进程先被回收。
             if committed is not None:
-                return committed
+                raise CommittedToolResult(committed) from None
             raise
-        return failure("invalid_worker_request")
 
-    async def apply(self, operation, arguments):
-        return self.capability(operation, arguments)
+    def _check_request(self, request):
+        name, executor, arguments = request["name"], request["executor"], request["arguments"]
+        if type(name) is not str or type(executor) is not dict or type(arguments) is not dict:
+            raise ValueError("工具请求必须是记录")
+        module, export = executor["module"], executor["export"]
+        if type(module) is not str or module not in self.modules or type(export) is not str or EXPORT_NAME.fullmatch(export) is None:
+            raise ValueError("工具执行入口无效")
+        if name in FILE_TOOLS and not self.capabilities().get(name):
+            raise ApplicationError("permission_denied")
+        return name
 
-    async def _launch(self, request, operation):
-        # -I 忽略环境导入配置；只装入当前安装及其可信依赖搜索路径。
-        paths = [str(ROOT), str(Path(lupa.__file__).resolve().parents[1])]
-        boot = "import sys; sys.path.extend(sys.argv[1:]); from dsh_lua.host.tool_worker import main; main()"
-        spawning = asyncio.create_task(asyncio.create_subprocess_exec(
-            sys.executable, "-I", "-B", "-c", boot, *paths, env={}, cwd="/",
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL, limit=LIMIT * 5,
-        ))
-        process = None
-        try:
-            process = await asyncio.shield(spawning)
-            return await self._exchange(process, request, operation)
-        finally:
-            if process is None:
-                process = await spawning
-            if process.returncode is None:
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
-                await process.communicate()
-
-    async def run(self, request, timing):
-        try:
-            executor = request["executor"]
-            operation = TARGETS.get((executor["module"], executor["export"]))
-            if not operation or operation != request["name"] or not self.capabilities().get(operation):
-                return failure("permission_denied")
+    async def _run(self, request, timing):
+        operation = self._check_request(request)
+        lock = nullcontext()
+        if operation in FILE_TOOLS:
             arguments = request["arguments"]
             field = "file_path" if operation == "read_image" else "name"
-            if type(arguments) is not dict or not basename(arguments.get(field)):
+            if not basename(arguments.get(field)):
                 return failure("invalid_tool_arguments")
             lock = self._locks.setdefault(arguments[field], asyncio.Lock())
-            async with lock, self.slots, asyncio.timeout(10):
+        async with lock:
+            async with self.pool.lease() as process:
                 with timing:
-                    return await self._launch(request, operation)
+                    async with asyncio.timeout(10):
+                        return await self._exchange(process, request, operation)
+
+    async def run(self, request, timing):
+        if self._closing is not None:
+            return failure("tool_pool_closed")
+        job = asyncio.current_task()
+        self._jobs.add(job)
+        try:
+            return await self._run(request, timing)
+        except CommittedToolResult as outcome:
+            return outcome.result
         except TimeoutError:
             return failure("worker_timeout")
-        except (OSError, ValueError, TypeError, KeyError):
+        except ApplicationError as error:
+            return failure(error.code)
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
             return failure("worker_failed")
+        finally:
+            self._jobs.discard(job)

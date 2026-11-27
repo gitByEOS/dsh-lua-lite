@@ -20,6 +20,18 @@
 | AC-TL-011 | F-TL-008 | 同应用并发编辑及可检测外部变化不覆盖新内容 | 安装版 worker：两个相同摘要编辑并发、读取后外部改写或替换 inode，核对仅一次提交或冲突拒绝 | `tests/integration/test_tools.py` | `test_ac_tl_011` |
 | AC-TL-012 | F-TL-009 | 下一次 Responses 请求实际包含 read_image 结果图像 | 安装版 CLI：真实 worker 读取图片，核对 call_id、原图字节、公开摘要与后续模型输入 | `tests/integration/test_cli.py` | `test_ac_tl_012` |
 | AC-TL-013 | F-TL-009 | 路径、链接、格式或轮次预算拒绝时不传图像载荷 | 安装版 worker：拒绝越界对象及无效图片；轮次超限不交付图像，不混入其他实例 | `tests/integration/test_tools.py` | `test_ac_tl_013` |
+| AC-TL-014 | F-TL-010 | 默认 10 项均到能力屏障，放行一项后第 11 项立即推进且复用原 PID | 安装版真实 worker：占满 10 槽，只释放一项，等待第 11 项到达；核对 PID 数与模型结果原序 | `tests/integration/test_tool_pool.py` | `test_ac_tl_014` |
+| AC-TL-015 | F-TL-010 | 容量 1 时不并行启动第二项，释放后继续完成 | 安装版真实 worker：单槽双调用屏障，核对单 PID 与结果顺序 | `tests/integration/test_tool_pool.py` | `test_ac_tl_015` |
+| AC-TL-016 | F-TL-010 | 写入前排空读取，写结算后才启动后续读取 | 安装版真实 worker：读取、写入、读取三段各有独立屏障，检查执行入口及文件内容 | `tests/integration/test_tool_pool.py` | `test_ac_tl_016` |
+| AC-TL-017 | F-TL-011 | 同 PID 跨调用常驻，Lua 局部状态及 require 缓存不跨调用；异步关闭幂等回收 | 安装版真实 worker：单槽连续调用含局部计数与依赖模块计数，检查每次均为 1、关闭前后进程和根 FD | `tests/integration/test_tool_pool.py` | `test_ac_tl_017` |
+| AC-TL-018 | F-TL-012 | 两应用模块快照独立，修改原映射不改变已打开应用 | 安装版嵌入：同一源码映射装配两应用，修改后交错调用，核对各自代际返回值 | `tests/integration/test_tool_pool.py` | `test_ac_tl_018` |
+| AC-TL-019 | F-TL-013 | 取消一轮不杀死另一轮的在途 worker | 安装版嵌入：两轮占不同 PID，挂起能力后取消一轮，检查被取消 PID 回收、另一 PID 存活并成功结算 | `tests/integration/test_tool_pool.py` | `test_ac_tl_019` |
+| AC-TL-020 | F-TL-013 | worker 单槽无自等死锁；两 worker 共用独立能力单槽，编辑替换也受限流 | 安装版真实 worker：先单槽读后编辑，再双 worker 挤占能力槽 1 的屏障，检查排队、峰值及 read／replace 均持有能力许可 | `tests/integration/test_tool_pool.py` | `test_ac_tl_020` |
+| AC-TL-021 | F-TL-014 | 64 调用可完成，65 调用在派发前整批拒绝 | 安装版嵌入：参数化真实文件 worker，核对调用数量、原序回传及超限零派发 | `tests/integration/test_tool_pool.py` | `test_ac_tl_021` |
+| AC-TL-022 | F-TL-014 | 批末重复 ID 不造成前项提前执行 | 安装版嵌入：首尾 ID 重复，核对 invalid_tool_call 与零派发 | `tests/integration/test_tool_pool.py` | `test_ac_tl_022` |
+| AC-TL-023 | F-TL-014 | 非正整数、布尔、非整数或超过有符号 64 位的容量在资源创建前拒绝 | 安装版公开应用与宿主：非法容量配不存在的工作区，核对 invalid_max_parallel_tool_calls 优先返回 | `tests/integration/test_tool_pool.py` | `test_ac_tl_023` |
+| AC-TL-024 | F-TL-014 | 非映射、路径式模块、非法标识符及非 UTF-8／空源码被拒绝 | 安装版公开应用与宿主：逐项注入非法模块，核对 invalid_tool_modules | `tests/integration/test_tool_pool.py` | `test_ac_tl_024` |
+| AC-TL-025 | F-TL-012 | 默认策略拒绝自定义计算工具；显式授权后可计算，但不能取得文件能力 | 安装版嵌入与真实 worker：注册 compute 模块，核对默认拒绝、自定义许可的计算值及文件请求拒绝 | `tests/integration/test_tool_pool.py` | `test_ac_tl_025` |
 
 ## 执行记录
 
@@ -35,3 +47,6 @@
 | 2026-11-26 | 真实模型编辑既有网页 | 通过 | 新会话执行 `read_file → edit_file → read_file → edit_file`，增加清理已完成；原网页未修改，差异与摘要保存，离线浏览器验证清理、计数、刷新及原有交互 |
 | 2026-11-26 | AC-TL-012–013 | 切片通过 | 真实 worker 在两种协议向下一次模型请求提供图片；校验 call_id、原字节、路径拒绝、实例隔离及轮次超量。相关安装版回归 58 项通过 |
 | 2026-11-26 | 多图与工具读图真实网关 | 通过 | `gpt-6.1-terra[1m]` 收到两张用户图片后调用 `read_image`，识别并排／上下布局并判断工具图片对应第一张；原始 JSONL 与摘要保留 |
+| 2026-11-27 | AC-TL-014–025 | 旧安装红测复现 | `/tmp/dsh-lua-verify`：含 CLI 新验收共 31 项，29 失败、2 通过；旧写屏障与重复 ID 已满足。默认 10 未到屏障；缺公开参数；64 调用失败，65 错误码仍为 invalid_tool_batch；不计新安装通过 |
+| 2026-11-27 | AC-TL-014–025 | 安装包切片通过 | 主代理从隔离候选源码构建安装，验证默认 10／单槽、补位、同批写屏障、PID 复用与调用级 Lua／require 隔离、应用模块快照、取消隔离、独立能力单槽及编辑替换、64／65 和非法配置。完整已实现回归 117 项、41 子测试通过，含双端实际发布入口文本对照；五组 Lua 5.4 回归通过。55 个已实现 AC 匹配，首版全量 116 项仍缺 61；AC-TL-004 不计通过 |
+| 2026-11-27 | worker 故障内部单测 | 5 项通过 | `tests/unit/test_tool_pool.py` 验证异常不重放、失控 Lua 超时、重复取消启动、关闭占用及排队、已发布写入超时后先回收旧 PID 再推进新调用；日志 `/tmp/dsh-lua-task009.iUtrhw/tests.log` |

@@ -8,12 +8,12 @@ import sys
 
 import pytest
 
-from scripts.upstream_live import BEHAVIOR, expected_events
-from scripts.upstream_sync import evaluate
-
-
 ROOT = Path(__file__).resolve().parents[2]
-GATE = ROOT / "scripts/upstream_sync.py"
+GATE = ROOT / "tests/upstream/upstream_sync.py"
+sys.path.insert(0, str(GATE.parent))
+from upstream_live import BEHAVIOR, expected_events
+from upstream_sync import evaluate
+
 UPSTREAM_REVISION = "4b399c39a6d1479cd84ca591b4d7c88e24d38a96"
 PACKAGES = {"added": "new", "modified": "changed", "removed": "old"}
 

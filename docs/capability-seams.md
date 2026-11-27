@@ -61,9 +61,17 @@ flowchart LR
 | 安装版 POSIX CLI | 已通过真实管道首帧、中断与写出超时的切片验收，未通过首版全量验收 |
 | [行为与耗时轨迹](designs/D-CL-002-time-trace.md) | 从会话事实投影步骤、文件目标、许可、结果和耗时，按 seq／调用 ID 核对；不含供应商首 token、历史存储或界面 |
 | [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码，图片只在实例内保存 |
-| Lua 工具注册与执行 | 按服务域发现工具；同批至多两个只读调用并行，模型按原调用顺序收到结果 |
+| Lua 工具注册与执行 | 按服务域发现工具，模型按原调用顺序收到结果；默认 10 槽滚动并发、独立 64 调用预算与常驻 worker 已通过安装包切片验收 |
 | 工作区文件工具 | 完整读取根目录文本与摘要；`workspace-write` 可新建及按摘要编辑，不执行 Shell。权限仅两档，第三档等 Shell |
 | 可配置模型步数 | `--max-steps`／`DSH_MAX_STEPS`／`ApplicationSpec.max_steps`；省略不限制 |
 | 本地上游对账 | 单轮文本已通过双端发布入口对照；不代表完整行为等价 |
+
+## 工具池契约与验收边界
+
+`ApplicationSpec.max_parallel_tool_calls`、CLI `--max-parallel-tool-calls` 与 `DSH_MAX_PARALLEL_TOOL_CALLS` 共用配置，默认 10、仅正整数，参数优先于环境；Lua 滚动调度和 Python worker 池容量一致，同批写调用阻隔前后读取。`turn.tool_limits` 同时返回独立每批预算 64，不再另限 8 调用。
+
+可信嵌入方通过 `ApplicationSpec.tool_modules` 显式提供 `tools.*` 逻辑模块的非空 UTF-8 源码，与包内工具合并后按应用快照；不加载工作区代码，不改变注册描述符，不引入热换代。自定义计算工具须注册及策略显式许可，宿主仍拒绝其文件能力。常驻 PID 每调用使用独立 Lua state 与 require 缓存；能力许可和 worker 槽独立，取消只回收所属调用，应用异步幂等关闭才回收全池及目录 FD。
+
+新增 [AC-TL-014–025](../tests/contracts/tools_contract.md) 与 [AC-CL-024–026](../tests/contracts/cli_contract.md) 已对旧安装复现红测，并通过新安装包验收；完整回归 117 项及 41 子测试通过，55 个已实现 AC 匹配。首版全量仍缺 61 个锚点，持久唯一终态未放行。
 
 尚未交付：上游精简组合的持久 Shell、本地子代理、项目持久化与附件、TUI、CLI `--config`。llm 尚未分发瀑布，不能在发送前改写请求。工具取消已验证进程回收与实例内结算，尚未验证持久日志。任务状态以[任务队列](task.md)为准。

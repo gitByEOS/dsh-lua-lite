@@ -202,8 +202,6 @@ def _response_completion(response):
                 pass
             case _:
                 raise ValueError("模型返回了未支持的输出项")
-    if len(calls) > 8:
-        raise ValueError("模型工具调用超限")
     batch = {"kind": "tool_calls", "calls": calls, "provider_items": items} if calls else None
     return "".join(text), batch
 

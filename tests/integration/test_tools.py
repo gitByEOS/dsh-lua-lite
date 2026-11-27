@@ -92,6 +92,7 @@ def preview_calls(*names):
 async def parallel_round(workspace, monkeypatch):
     entered, release = asyncio.Event(), asyncio.Event()
     pids = set()
+    running = set()
     requests = []
     exchange = ToolProcesses._exchange
 
@@ -100,10 +101,13 @@ async def parallel_round(workspace, monkeypatch):
         return await exchange(self, process, request, operation)
 
     async def hold(self, operation, arguments):
+        running.add(arguments["name"])
+        if len(running) == 2:
+            entered.set()
         if arguments["name"] == "first":
             await release.wait()
         else:
-            entered.set()
+            await entered.wait()
         return self.capability(operation, arguments)
 
     async def model(request):
@@ -188,7 +192,9 @@ def cancelled_round(tmp_path, monkeypatch):
 
         monkeypatch.setattr(ToolProcesses, "_exchange", track)
         monkeypatch.setattr(ToolProcesses, "apply", hold)
-        async with open_application(ApplicationSpec(model_transport=model, workspace=tmp_path)) as app:
+        async with open_application(ApplicationSpec(
+            model_transport=model, workspace=tmp_path, max_parallel_tool_calls=2,
+        )) as app:
             handle = await app.start_turn(RunInput("取消排队的文件预览"))
             await asyncio.wait_for(entered.wait(), 3)
             assert await app.cancel_turn(handle.session_id, handle.turn_id)
@@ -256,7 +262,7 @@ def test_ac_tl_008(tmp_path):
             assert empty["value"] == {"text": "", "sha256": hashlib.sha256(b"").hexdigest()}
             assert executor.capabilities()["read_file"] == "read" and "edit_file" not in executor.capabilities()
         finally:
-            executor.close()
+            await executor.aclose()
 
     asyncio.run(asyncio.wait_for(run(), 10))
 
@@ -329,8 +335,8 @@ def test_ac_tl_010(tmp_path):
             assert outside.read_text() == original
             assert not list(tmp_path.glob(".dsh-*.tmp"))
         finally:
-            writer.close()
-            reader.close()
+            await writer.aclose()
+            await reader.aclose()
 
     asyncio.run(asyncio.wait_for(run(), 15))
 
@@ -367,7 +373,7 @@ def test_ac_tl_011(tmp_path, monkeypatch):
                 assert target.read_text() == (original if replacement else "external change")
             assert not list(tmp_path.glob(".dsh-*.tmp"))
         finally:
-            writer.close()
+            await writer.aclose()
 
     asyncio.run(asyncio.wait_for(run(), 15))
 
@@ -396,8 +402,8 @@ def test_ac_tl_013(tmp_path):
             assert valid['state'] == 'succeeded' and valid['images'][0]['size_bytes'] == len(picture)
             assert (await other.run(request, nullcontext()))['state'] == 'failed'
         finally:
-            executor.close()
-            other.close()
+            await executor.aclose()
+            await other.aclose()
 
         calls = []
         async def model(request):
@@ -489,6 +495,10 @@ return catalog
 
 
 def test_workspace_policy_rejects_escape_and_overwrite(tmp_path):
+    asyncio.run(workspace_policy_rejects_escape_and_overwrite(tmp_path))
+
+
+async def workspace_policy_rejects_escape_and_overwrite(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     outside = tmp_path / "outside.txt"
@@ -509,5 +519,5 @@ def test_workspace_policy_rejects_escape_and_overwrite(tmp_path):
         assert (workspace / "existing.txt").read_text(encoding="utf-8") == "保留"
         assert outside.read_text(encoding="utf-8") == "不应读取或修改"
     finally:
-        reader.close()
-        writer.close()
+        await reader.aclose()
+        await writer.aclose()

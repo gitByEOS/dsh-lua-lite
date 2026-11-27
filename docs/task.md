@@ -1,5 +1,5 @@
 # 任务计划
-按[四项核心诉求](core-requirements.md)递进。领取、派发与验收约定见[执行契约](task-execution.md)。一次只领取一项；上游 DSH 仅作只读对照。
+按[四项核心诉求](core-requirements.md)递进。本文件只记队列状态。一次只领取一项；中途交接或派发写入 [task_progress.md](task_progress.md)。上游 DSH 仅作只读对照。
 
 ## 未领取
 - [ ] TASK-010: 实现一级本地委派、供给预算与父子作用域取消
@@ -8,25 +8,27 @@
 - [ ] TASK-013: 对照上游并执行首版全部验收，确认嵌入与独立渠道发布边界
 
 ## 进行中
-- [ ] TASK-009 [829aa75]: 实现 Lua 工具注册、独立 worker 与同批并行
 
 ## 已完成
-- [x] TASK-001 [829aa75]: 实现 Lua Cordis 的 Context、逐服务隔离与依赖注入基础
+- [x] TASK-001 [b74f25a]: 实现 Lua Cordis 的 Context、逐服务隔离与依赖注入基础
   - 轮次1：用独立根和逐服务作用域实现 Context 解析，明确必需与可选依赖，不提前实现 Fiber 生命周期；<dirs:docs;lua;tests;>
-- [x] TASK-002 [829aa75]: 实现 Fiber 激活、可撤销注册与依赖者先卸载
+- [x] TASK-002 [b74f25a]: 实现 Fiber 激活、可撤销注册与依赖者先卸载
   - 轮次1：用 Fiber 持有服务与可撤销效果，待依赖就绪再激活，退场先结算依赖者再释放提供方；<dirs:docs;lua;tests;>
-- [x] TASK-003 [829aa75]: 实现五种事件分派及顺序、过滤和错误语义
+- [x] TASK-003 [b74f25a]: 实现五种事件分派及顺序、过滤和错误语义
   - 轮次1：按接收者谓词选择同根监听器并在调用前重验准入，保留五种分派的顺序、短路与错误结算；<dirs:docs;lua;tests;>
-- [x] TASK-004 [829aa75]: 实现 profile、bundle、overlay 装配及有序更新
+- [x] TASK-004 [b74f25a]: 实现 profile、bundle、overlay 装配及有序更新
   - 轮次1：用有序覆盖生成候选装配，校验后关闭准入并等待旧代租约结算，再按 Fiber 依赖释放和激活；<dirs:docs;lua;tests;>
-- [x] TASK-006 [829aa75]: 建立 Python 嵌入与 Lua 协程桥接，独立打开和关闭应用
+- [x] TASK-006 [b74f25a]: 建立 Python 嵌入与 Lua 协程桥接，独立打开和关闭应用
   - 轮次1：重建安装版 wheel 验证公开嵌入入口、10 项 Python 单测、4 组 Lua 回归及语法检查，产品门禁另计；<dirs:README.md;docs;lua;tests;>
-- [x] TASK-007 [829aa75]: 以 Lua 插件贯通轮次、模型、会话与权限，输出可观察流
+- [x] TASK-007 [b74f25a]: 以 Lua 插件贯通轮次、模型、会话与权限，输出可观察流
   - 轮次1：交付 Lua 轮次、模型流、实例内会话、许可与人工审批，独立安装包 22 项测试及 4 组 Lua 回归通过，全量门禁仍缺 75 个锚点；<dirs:README.md;docs;lua;src;tests;>
-- [x] TASK-008 [829aa75]: 接入发布 CLI 的文本流与 JSONL，验证真实管道中的首帧和退出
+- [x] TASK-008 [b74f25a]: 接入发布 CLI 的文本流与 JSONL，验证真实管道中的首帧和退出
   - 轮次1：安装版命令接入回环模型、文本与 JSONL，真实管道首帧、中断和写出超时通过，全量门禁仍缺 69 个锚点；<dirs:README.md;docs;lua;src;tests;>
-- [x] TASK-005 [829aa75]: 实现上游插件对账和实际发布入口的行为对照门禁
+- [x] TASK-005 [b74f25a]: 实现上游插件对账和实际发布入口的行为对照门禁
   - 轮次1：隔离构建同提交上游发布入口，双端回环验证单轮文本，5 项切片契约及相关 17 项测试通过，不推进首版发布水位；<dirs:README.md;docs;lua;scripts;src;tests;>
+
+- [x] TASK-009 [b74f25a]: 实现 Lua 工具注册、独立 worker 与同批并行
+  - 轮次1：以常驻独立进程池、调用级 Lua state 与模块快照实现默认 10 路可配滚动并发和独立能力许可，按调用 ID 原序回传模型，范围限 F-TL-001–003、005–014 与 F-CL-012；<dirs:README.md;docs;lua;src;tests;>
 
 ## 远期规划
 - [ ] 接入持久 Shell 后再对齐 DSH 权限预设：沙箱三态（`read-only` / `workspace-write` / `danger-full-access`）与审批策略分开，预设只做捆绑；CLI 默认仍只读，不对齐上游默认全放开。无 Shell 前不加第三档。

@@ -73,3 +73,5 @@ class ApplicationSpec:
     permission_mode: str = "read-only"
     max_context: int | None = None
     max_steps: int | None = None
+    max_parallel_tool_calls: int = 10
+    tool_modules: Mapping[str, str] = field(default_factory=dict)

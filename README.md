@@ -30,6 +30,8 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 
 默认权限为只读；`workspace-write` 允许新建和按读取摘要编辑根目录文本，不授权 Shell。`--max-steps` 或 `DSH_MAX_STEPS` 可限制本轮模型往返，省略则不限制。多图可重复指定 `--image /path/reference.jpg`；模型也可调用 `read_image`。网关必须实际支持所选模型与图片输入；`[1m]` 只声明本地上下文上限，不向网关请求扩容。
 
+工具并发默认 10，可用 `--max-parallel-tool-calls 1` 或 `DSH_MAX_PARALLEL_TOOL_CALLS=1` 调整；参数优先，非法值在模型请求前拒绝。每批 64 调用预算独立于并发容量，同批写操作仍与前后读取隔离。可信嵌入调用方通过 `ApplicationSpec(max_parallel_tool_calls=10, tool_modules={"tools.probe": "..."})` 传入应用级源码快照，模块必须是非空 UTF-8 和逻辑 Lua 名称；不从工作区加载代码。常驻进程复用不复用调用的 Lua state 或模块缓存，能力与取消边界见[工具设计](docs/designs/D-TL-001-parallel-tools.md)。此切片验收状态以契约执行记录为准。
+
 预览版已验证的切片和证据见[CLI 契约](tests/contracts/cli_contract.md)、[工具契约](tests/contracts/tools_contract.md)。首版全量门禁仍有未实现的验收锚点，不能以预览提交代替发布验收。
 
 ## 原规划首版门槛

@@ -20,9 +20,9 @@
 在本仓库根目录运行；`BASE`、`CANDIDATE` 必须是上游本地对象库中已存在的完整提交 ID，`UPSTREAM` 是其仓库根或裸仓路径。清单检查使用 Python 标准库及支持 `--no-lazy-fetch` 的 Git，不拉取缺失对象。只有显式为 `release` 指定两端发布入口才启动产品。
 
 ```sh
-python3 scripts/upstream_sync.py inventory "$UPSTREAM" "$BASE" "$CANDIDATE"
-python3 scripts/upstream_sync.py audit "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json
-python3 scripts/upstream_sync.py release "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json
+python3 tests/upstream/upstream_sync.py inventory "$UPSTREAM" "$BASE" "$CANDIDATE"
+python3 tests/upstream/upstream_sync.py audit "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json
+python3 tests/upstream/upstream_sync.py release "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json
 python3 -B -m unittest discover -s tests/unit -p test_upstream_sync.py -v
 ```
 
@@ -59,7 +59,7 @@ pnpm run build:native-system
 pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries
 
 # 回到本仓库根目录执行门禁
-python3 -B scripts/upstream_sync.py release "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json \
+python3 -B tests/upstream/upstream_sync.py release "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json \
   --upstream-build "$UPSTREAM_BUILD" --node "$NODE" --local-cli "$LOCAL_CLI"
 ```
 
