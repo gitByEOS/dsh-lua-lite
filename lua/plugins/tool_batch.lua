@@ -49,6 +49,7 @@ local function start(call, options, source_seq)
     local is_allowed = options.authorize(call, access)
     if not options.is_running() then return nil end
     if not is_allowed then return failed("permission_denied") end
+    if descriptor.executor.kind == "lua" then options.bind_native(call) end
     host.await("turn.tool_start", { id = call.id, name = call.name, executor = descriptor.executor, arguments = call.arguments })
     options.record("tool_started", { call_id = call.id, name = call.name,
         source_event_seqs = host.array({ source_seq }) })

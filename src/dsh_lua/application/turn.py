@@ -13,8 +13,16 @@ type Frame = dict[str, Value]
 
 
 class TurnDriver:
-    def __init__(self, transport: ModelTransport | None, tools, image_budget):
-        self.identity = {"session_id": uuid4().hex, "turn_id": uuid4().hex}
+    def __init__(self, transport: ModelTransport | None, tools, image_budget, *, identity=None,
+                 model_slots=None, internal=None, publish=None, permission_mode="read-only"):
+        self.identity = dict(identity or {"session_id": uuid4().hex, "turn_id": uuid4().hex})
+        self.model_slots = model_slots or asyncio.Semaphore(8)
+        self.internal = internal
+        self._publish = publish
+        self.permission_mode = permission_mode
+        self.allow_capability = lambda operation: True
+        self.acquiring = None
+        self._model_lease = None
         self.accepted: asyncio.Future[Frame] = asyncio.get_running_loop().create_future()
         self.changed = asyncio.Event()
         self.signal = asyncio.Event()
@@ -34,6 +42,8 @@ class TurnDriver:
         self.signal.set()
         if is_interrupt:
             self.is_interrupted = True
+            if self.acquiring is not None:
+                self.acquiring.cancel()
             if self.reading is not None:
                 self.reading.cancel()
             for job in self.jobs:
@@ -41,6 +51,14 @@ class TurnDriver:
                     job.cancel()
 
     def publish(self, frame: Frame) -> None:
+        if frame.get("turn_id") != self.identity["turn_id"]:
+            raise ApplicationError("frame_identity_mismatch")
+        if frame.get("kind") == "accepted":
+            self.identity["session_id"] = frame["session_id"]
+        if frame.get("session_id") != self.identity["session_id"]:
+            raise ApplicationError("frame_identity_mismatch")
+        if self._publish is not None:
+            self._publish(self, frame)
         if self.is_observation_closed:
             return
         kind = frame["kind"]
@@ -76,20 +94,57 @@ class TurnDriver:
             self.model_timing.text()
         return chunk
 
-    def _open_model(self, payload):
+    async def _open_model(self, payload):
         if self.transport is None or self.stream is not None or self.is_interrupted:
-            raise ApplicationError("模型传输不可用")
+            raise ApplicationError("turn_interrupted" if self.is_interrupted else "model_transport_missing")
         assert isinstance(payload, dict)
-        self.model_timing = ExecutionTiming()
-        self.model_timing.begin()
-        self.stream = self.transport(payload)
+        acquiring = asyncio.create_task(self.model_slots.acquire())
+        self.acquiring = acquiring
+        try:
+            await acquiring
+            self._model_lease = self.model_slots
+            if self.is_interrupted or not self.allow_capability("model"):
+                raise ApplicationError("turn_interrupted")
+            self.model_timing = ExecutionTiming()
+            self.model_timing.begin()
+            self.stream = self.transport(payload)
+        except BaseException:
+            if self._model_lease is None and acquiring.done() and not acquiring.cancelled() and acquiring.exception() is None:
+                self.model_slots.release()
+            if self._model_lease is not None:
+                self._model_lease.release()
+                self._model_lease = None
+            raise
+        finally:
+            self.acquiring = None
+
+    def has_access(self, operation):
+        if self.is_interrupted or not self.allow_capability(operation):
+            return False
+        if operation in ("create_file", "edit_file", "replace_file"):
+            return self.permission_mode == "workspace-write"
+        return True
+
+    def capabilities(self):
+        return {name: mode for name, mode in self.tools.capabilities().items() if self.has_access(name)}
+
+    async def _run_tool(self, request, timing):
+        if request.get("executor") == {"kind": "lua"}:
+            if self.internal is None:
+                raise ApplicationError("host_operation_denied")
+            try:
+                with timing.execution():
+                    return await self.internal(self, "execute_tool", request)
+            finally:
+                await self.internal(self, "native_settled", {"call_id": request["id"]})
+        return await self.tools.run_scoped(request, timing.execution(), self.has_access)
 
     def _start_tool(self, request):
         if self.is_interrupted:
             raise ApplicationError("turn_interrupted")
         call_id = request["id"]
         timing = ExecutionTiming()
-        job = asyncio.create_task(self.tools.run(request, timing.execution()))
+        job = asyncio.create_task(self._run_tool(request, timing))
         self.jobs[job] = call_id, timing
 
     async def _next_tool(self):
@@ -118,12 +173,15 @@ class TurnDriver:
     async def _close(self) -> Value:
         stream, self.stream = self.stream, None
         timing, self.model_timing = self.model_timing, None
-        if stream is not None:
-            try:
+        try:
+            if stream is not None:
                 await stream.aclose()
-            finally:
-                assert timing is not None
+        finally:
+            if timing is not None:
                 timing.finish()
+            if self._model_lease is not None:
+                self._model_lease.release()
+                self._model_lease = None
         return None if timing is None else timing.snapshot()
 
     async def dispatch(self, operation: str, payload: Value) -> Value:
@@ -140,7 +198,7 @@ class TurnDriver:
             self.signal.clear()
             return None
         if operation == "model_open":
-            self._open_model(payload)
+            await self._open_model(payload)
             return None
         if operation == "model_next":
             return await self._next()
@@ -149,7 +207,7 @@ class TurnDriver:
         if operation == "tool_limits":
             return {"max_parallel_tool_calls": self.tools.max_parallel_tool_calls, "max_batch_tool_calls": 64}
         if operation == "tool_capabilities":
-            return self.tools.capabilities()
+            return self.capabilities()
         if operation == "tool_start":
             self._start_tool(payload)
             return None
@@ -158,6 +216,8 @@ class TurnDriver:
         if operation == "tool_close":
             await self._close_tools()
             return None
+        if self.internal is not None:
+            return await self.internal(self, operation, payload)
         raise ApplicationError("host_operation_denied")
 
     async def run(self, operation: Coroutine[None, None, Value]) -> Value:

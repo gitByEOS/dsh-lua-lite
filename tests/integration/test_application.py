@@ -294,3 +294,121 @@ async def test_transport_failure_releases_session_without_replay():
         recovered = await app.start_turn(RunInput(prompt="重试", session_id=failed.session_id))
         assert (await recovered.result())["text"] == "成功"
         assert attempts[-1] == [{"role": "user", "text": "首次"}, {"role": "user", "text": "重试"}]
+
+
+def task010_bounded(test):
+    @wraps(test)
+    def run():
+        return asyncio.run(asyncio.wait_for(test(), timeout=15))
+    return run
+
+
+def task010_model(child_entered, child_release, resumed, resumed_release):
+    async def model(request):
+        first = request["messages"][0]["text"]
+        if first == "独立任务010":
+            child_entered.set()
+            await child_release.wait()
+            yield "子原始正文010"
+            return
+        inbox = [message for message in request["messages"]
+                 if message.get("source", {}).get("kind") == "subagent"]
+        results = [message for message in request["messages"] if message["role"] == "tool"]
+        if inbox:
+            resumed.set()
+            await resumed_release.wait()
+            yield "父自动后续轮010"
+        elif results:
+            assert results[0]["result"] == {
+                "state": "succeeded", "value": {"kind": "activation", "name": "channel010"},
+            }
+            yield "父首轮010"
+        else:
+            yield {"kind": "tool_calls", "calls": [{"id": "channel010", "name": "subagent", "arguments": {
+                "description": "独立验证渠道", "prompt": "独立任务010", "name": "channel010",
+            }}]}
+    return model
+
+
+@task010_bounded
+async def test_ac_ap_011():
+    child_entered, child_release = asyncio.Event(), asyncio.Event()
+    resumed, resumed_release = asyncio.Event(), asyncio.Event()
+    model = task010_model(child_entered, child_release, resumed, resumed_release)
+    async with open_application(ApplicationSpec(model_transport=model)) as app:
+        handle = await app.start_turn(RunInput("旧轮观察边界010"))
+        try:
+            await asyncio.wait_for(child_entered.wait(), 3)
+            assert (await handle.result())["text"] == "父首轮010"
+            child_release.set()
+            await asyncio.wait_for(resumed.wait(), 3)
+            resumed_release.set()
+            final = await app.invoke("wait", {"session_id": handle.session_id})
+            assert final["turn_id"] != handle.turn_id
+            old = [frame async for frame in handle.frames()]
+            assert {frame["turn_id"] for frame in old} == {handle.turn_id}
+            assert len([frame for frame in old if frame["kind"] == "terminal"]) == 1
+            assert old[-1]["kind"] == "terminal"
+            assert not any(frame["kind"] in ("inbox", "subagent_completed") for frame in old)
+            observed = await app.invoke("observe", {"session_id": handle.session_id, "after_event_id": 0})
+            assert observed["is_settled"]
+            events = observed["events"]
+            assert any(frame["kind"] == "inbox" and frame["turn_id"] != handle.turn_id for frame in events)
+            assert any(frame["turn_id"] == final["turn_id"] for frame in events)
+            assert all(frame["root_session_id"] == handle.session_id for frame in events)
+        finally:
+            child_release.set()
+            resumed_release.set()
+
+
+@task010_bounded
+async def test_ac_ap_012():
+    child_entered, child_release = asyncio.Event(), asyncio.Event()
+    resumed, resumed_release = asyncio.Event(), asyncio.Event()
+    unrelated_entered, unrelated_release = asyncio.Event(), asyncio.Event()
+    tree_model = task010_model(child_entered, child_release, resumed, resumed_release)
+
+    async def model(request):
+        if request["messages"][0]["text"] == "无关根树010":
+            unrelated_entered.set()
+            await unrelated_release.wait()
+            yield "无关树完成010"
+            return
+        async for chunk in tree_model(request):
+            yield chunk
+
+    async with open_application(ApplicationSpec(model_transport=model)) as app:
+        unrelated = await app.start_turn(RunInput("无关根树010"))
+        await unrelated_entered.wait()
+        handle = await app.start_turn(RunInput("等待整树010"))
+        try:
+            await asyncio.wait_for(child_entered.wait(), 3)
+            await handle.result()
+            observer = handle.frames()
+            await anext(observer)
+            await observer.aclose()
+            waiter = asyncio.create_task(app.invoke("wait", {"session_id": handle.session_id}))
+            pending = await app.invoke("observe", {"session_id": handle.session_id, "after_event_id": 0})
+            assert not pending["is_settled"] and not waiter.done()
+            child_release.set()
+            await asyncio.wait_for(resumed.wait(), 3)
+            assert not waiter.done()
+            resumed_release.set()
+            result = await waiter
+            assert result["text"] == "父自动后续轮010"
+            assert result["root_session_id"] == handle.session_id
+            assert result["turn_id"] != handle.turn_id
+            observed = await app.invoke("observe", {"session_id": handle.session_id,
+                                                    "after_event_id": pending["cursor"]})
+            assert observed["is_settled"]
+            assert any(frame["turn_id"] == result["turn_id"] for frame in observed["events"])
+            assert all(frame["root_session_id"] == handle.session_id for frame in observed["events"])
+            other_state = await app.invoke("observe", {"session_id": unrelated.session_id, "after_event_id": 0})
+            assert not other_state["is_settled"]
+            assert all(frame["root_session_id"] == unrelated.session_id for frame in other_state["events"])
+            unrelated_release.set()
+            assert (await unrelated.result())["text"] == "无关树完成010"
+        finally:
+            child_release.set()
+            resumed_release.set()
+            unrelated_release.set()

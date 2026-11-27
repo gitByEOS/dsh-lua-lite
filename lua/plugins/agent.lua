@@ -1,0 +1,121 @@
+local host = require("bridge.host")
+local Values = require("cordis.values")
+
+local function fail(code)
+    error({ code = code }, 0)
+end
+
+local function present(value)
+    return value ~= nil and not rawequal(value, host.null)
+end
+
+return { inject = { session = true }, setup = function(ctx)
+    local agents, trees, service = {}, {}, {}
+
+    function service:get(session_id)
+        return agents[session_id]
+    end
+
+    function service:require_agent(session_id)
+        return agents[session_id] or fail("agent_not_found")
+    end
+
+    function service:tree(session_id)
+        local agent = self:require_agent(session_id)
+        return trees[agent.root_session_id]
+    end
+
+    function service:admit(identity, session_id, is_continuation)
+        local id = present(session_id) and session_id or identity.session_id
+        local agent = agents[id]
+        if not agent then
+            if present(session_id) then fail("session_not_found") end
+            local root_id = present(identity.root_session_id) and identity.root_session_id or id
+            local tree = trees[root_id]
+            if not tree then
+                if (identity.depth or 0) ~= 0 then fail("agent_tree_not_found") end
+                tree = { root_session_id = root_id, state = "open", agents = {}, active_subagents = 0 }
+                trees[root_id] = tree
+            end
+            if tree.state ~= "open" then fail("turn_cancelled") end
+            agent = { session_id = id, root_session_id = root_id, depth = identity.depth or 0,
+                parent_session_id = identity.parent_session_id, run_id = identity.run_id,
+                state = "idle", inbox = {}, turns = {} }
+            agents[id], tree.agents[id] = agent, agent
+        end
+        if agent.depth > 0 and present(session_id) then fail("subagent_not_resumable") end
+        if agent.depth ~= (identity.depth or 0) then fail("invalid_agent_identity") end
+        if trees[agent.root_session_id].state ~= "open" then fail("turn_cancelled") end
+        if agent.state == "running" or (agent.state == "scheduled" and not is_continuation) then fail("session_busy") end
+        agent.state, agent.turn_id = "running", identity.turn_id
+        return agent
+    end
+
+    function service:bind_turn(agent, turn)
+        agent.turns[#agent.turns + 1] = turn
+    end
+
+    -- 认领发生在首次宿主让出前，避免多条通知重复启动父轮次
+    function service:schedule(agent)
+        if agent.state ~= "idle" or #agent.inbox == 0 or self:tree(agent.session_id).state ~= "open" then return false end
+        agent.state = "scheduled"
+        local is_success, result = pcall(host.await, "turn.agent_wake", { session_id = agent.session_id })
+        if not is_success or result.state ~= "accepted" then
+            if agent.state == "scheduled" then agent.state = "idle" end
+            if not is_success then error(result, 0) end
+            return false
+        end
+        return true
+    end
+
+    function service:enqueue(session_id, notification)
+        local agent = self:require_agent(session_id)
+        agent.inbox[#agent.inbox + 1] = notification
+        self:schedule(agent)
+    end
+
+    function service:take(session_id)
+        local agent = self:require_agent(session_id)
+        local inbox = agent.inbox
+        agent.inbox = {}
+        return inbox
+    end
+
+    function service:continue_input(session_id)
+        local agent = self:require_agent(session_id)
+        if agent.state ~= "scheduled" or #agent.inbox == 0 then fail("agent_not_scheduled") end
+        return agent
+    end
+
+    function service:finish(agent, result)
+        agent.state, agent.latest = "idle", result
+        self:schedule(agent)
+    end
+
+    function service:roots()
+        local roots = {}
+        for _, tree in pairs(trees) do roots[#roots + 1] = tree.root_session_id end
+        table.sort(roots)
+        return roots
+    end
+
+    function service:list(session_id)
+        local result = host.array()
+        for _, agent in pairs(self:tree(session_id).agents) do
+            result[#result + 1] = { session_id = agent.session_id, root_session_id = agent.root_session_id,
+                parent_session_id = agent.parent_session_id, run_id = agent.run_id, depth = agent.depth,
+                state = agent.state, turn_id = agent.turn_id }
+        end
+        table.sort(result, function(left, right) return left.session_id < right.session_id end)
+        return { agents = result }
+    end
+
+    function service:history(session_id)
+        local agent = self:require_agent(session_id)
+        local history = ctx.session.history(session_id)
+        history.root_session_id, history.inbox = agent.root_session_id, host.array(agent.inbox)
+        return Values.copy(history, 64)
+    end
+
+    ctx:provide("agent", service)
+end }

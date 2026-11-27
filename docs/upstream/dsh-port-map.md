@@ -11,9 +11,22 @@
 | [dsh-llm](../../../deepseek-harness/packages/llm/llm/package.json)、[dsh-llm-deepseek](../../../deepseek-harness/packages/llm/llm-deepseek/package.json)、[dsh-system-prompt](../../../deepseek-harness/packages/core/system-prompt/package.json) | `llm`、`llm-deepseek`、`system-prompt` | 首版，模型流、工具定义装配与输入留痕；未实测 |
 | [dsh-tools](../../../deepseek-harness/packages/core/tools/package.json)、[dsh-permission-presets](../../../deepseek-harness/packages/interaction/permission-presets/package.json) | `tools`、`permission-policy`、`tool-preview` | 首版，批次、调用结算、基础许可与审批；完整权限预设未承诺 |
 | [dsh-session](../../../deepseek-harness/packages/core/session/package.json)、[dsh-session-persistence-sqlite](../../../deepseek-harness/packages/session/session-persistence-sqlite/package.json) | `session`、`session-storage-sqlite` | 首版按存储服务移植；项目布局、库与导出格式有意不同，不读写原版数据 |
-| [dsh-subagent](../../../deepseek-harness/packages/subagent/subagent/package.json)、[dsh-subagent-spawn-in-process](../../../deepseek-harness/packages/subagent/subagent-spawn-in-process/package.json)、[dsh-tool-subagent](../../../deepseek-harness/packages/subagent/tool-subagent/package.json) | `subagent`、`subagent-local`、`tool-delegate` | 首版限定本地一级委派；远程、驻留、团队协作另记 |
+| [dsh-subagent](../../../deepseek-harness/packages/subagent/subagent/package.json)、[dsh-subagent-spawn-in-process](../../../deepseek-harness/packages/subagent/subagent-spawn-in-process/package.json)、[dsh-tool-subagent](../../../deepseek-harness/packages/subagent/tool-subagent/package.json) | `subagent`服务、`subagent-spawn-in-process`提供方、`tool-subagent`消费者 | TASK-010实例内启动回执＋异步通知、Agent树／turn／activation及活跃8／深度1已通过优菈第5轮；实际双端发布入口本地spawn动态切片通过。首版只本地一级，远程、续聊、冷恢复另记 |
 | [dsh-base](../../../deepseek-harness/packages/bundle/base/cordis.patch.yml) | `bundles/base`、`profiles/backend` | 映射已纳入插件的装配关系；不宣称整套 profile 等价 |
 | [dsh-hmr](../../../deepseek-harness/packages/boot/hmr/package.json)、[dsh-compaction-basic](../../../deepseek-harness/packages/compaction/compaction-basic/package.json)、[dsh-goal](../../../deepseek-harness/packages/goal/goal/package.json) | 按后续批次登记 | 自动热重载、压缩、目标不在首条切片；未移植 |
+
+## TASK-010语义对账：实例内切片，非完整等价
+
+| 行为 | 上游依据 | 本地规划与状态 |
+|---|---|---|
+| 统一工具 | [ToolDefinition.execute](../../../deepseek-harness/packages/core/tools/src/contracts.ts)、[NativeToolExecutor](../../../deepseek-harness/packages/core/tool-executor-native/src/index.ts) | 一个注册／策略／结算管线，Lua可信与worker仅是执行后端；不新增第二工具框架 |
+| 启动与通知 | [tool-subagent](../../../deepseek-harness/packages/subagent/tool-subagent/src/index.ts)、[manager通知](../../../deepseek-harness/packages/subagent/subagent/src/manager.ts) | 原调用返回activation/name，最终答案另经父收件箱；旧等待式规划退役 |
+| 树与执行期 | [SubagentActivation](../../../deepseek-harness/packages/subagent/subagent/src/types.ts)、[ActivationPool](../../../deepseek-harness/packages/subagent/subagent/src/activation.ts) | 树绑定精确根Agent；turn与activation分开，启动／收尾计活跃容量，默认8；首版深度固定1为范围收窄 |
+| 结果等待 | [SDK wait](../../../deepseek-harness/packages/sdk/server/src/server.ts) | 父可正常结束一轮，通知可唤醒后续轮；请求树wait检查子及通知后再验稳定，不让父tool批次等子答案 |
+| 权限及平台 | [child-agent策略](../../../deepseek-harness/packages/subagent/subagent/src/child-agent.ts) | 复用权限插件与子装配；本地两档文件边界、Lua隔离worker为有意不同，不加grant表或Shell权限档 |
+| 额外预算 | 本次核对subagent／agent-loop模块未见同口径全树请求次数准入 | 不将累计16、在途4、64KiB子答案、5秒收尾固化默认；未来策略另立验收 |
+
+本地spawn异步路径已做动态发布入口对照：上游隔离构建sdk-minimal加正常patch装配subagent／spawn／tool，SDK首轮返回后显式session/wait；本地安装CLI。相同回环任务均4次模型请求，父先得启动回执、子屏障后放行，最终final-answer010且退出0。原始stdout与请求在`/var/folders/tk/v9rhdgr9509_1xpsntfggzq80000gn/T/dsh-lua-task010-mindrg1j`；不代表恢复、远程、完整权限或全部生命周期等价，不推进首版发布水位。TASK-009普通工具完成顺序事件与上游模型顺序提交差异保持已验收现状。
 
 ## 本地对账与轨迹输入
 

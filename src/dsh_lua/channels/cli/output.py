@@ -39,6 +39,7 @@ class Output:
     def __init__(self, format, timeout, fd=1):
         self.format, self.timeout, self.fd = format, timeout, fd
         self._text = ""
+        self._turn_id = None
 
     async def _write(self, text):
         data = memoryview(text.encode("utf-8"))
@@ -66,6 +67,10 @@ class Output:
                 await self._json({"kind": "event", "event": frame})
             return
         if kind in ("preview", "assistant"):
+            if frame.get("turn_id") != self._turn_id:
+                if self._text:
+                    await self._write("\n")
+                self._turn_id, self._text = frame.get("turn_id"), ""
             text = frame["text"]
             suffix = text[len(self._text):] if text.startswith(self._text) else "\n[正文已更新]\n" + text
             await self._write(suffix)

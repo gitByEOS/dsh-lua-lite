@@ -1,6 +1,6 @@
 # DSH Lua
 
-DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 Lua 5.4 替代 JS／TS 插件层，Python 只负责嵌入与平台原语。项目先交付可定制后端，再交付独立渠道。当前可[嵌入执行 Lua 轮次](docs/designs/D-AP-001-embeddable-application.md#轮次接口用法)，也可安装构建包使用[单轮流式命令](docs/designs/D-CL-001-standalone-streaming-cli.md#用法与接口)。会话仍在实例内，不支持跨进程恢复。
+DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 Lua 5.4 替代 JS／TS 插件层，Python 只负责嵌入与平台原语。项目先交付可定制后端，再交付独立渠道。当前可[嵌入执行 Lua 轮次](docs/designs/D-AP-001-embeddable-application.md#轮次接口用法)，也可安装构建包使用[单请求流式命令](docs/designs/D-CL-001-standalone-streaming-cli.md#用法与接口)。会话仍在实例内，不支持跨进程恢复。
 
 ## 核心诉求
 
@@ -8,7 +8,7 @@ DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 L
 
 ## 当前交付：无持久化后端预览版
 
-当前构建包版本为 `0.1.0`，本次交付是可嵌入后端与 POSIX CLI 的初始实现，不是下方原规划首版的完整发布。已提供 Lua 插件装配、轮次与流式模型、工作区文件和图片工具、同批只读并行、取消、会话事实轨迹，以及可配置的模型步数上限。会话和图片只保存在应用实例内，进程退出后不能恢复；本地子代理、项目持久化、持久 Shell、TUI 仍未交付。权限只有 `read-only` 与 `workspace-write`；第三档等 Shell。任务状态以[任务队列](docs/task.md)为准。
+当前构建包版本为 `0.1.0`，本次交付是可嵌入后端与 POSIX CLI 的初始实现，不是下方原规划首版的完整发布。已提供 Lua 插件装配、轮次与流式模型、工作区文件和图片工具、同批只读并行、取消、会话事实轨迹，以及可配置的模型步数上限。本地一级子代理可返回启动回执并在完成后通知父代理，CLI等待本请求的树稳定后结束。会话、子任务和图片只保存在应用实例内，进程退出后不能恢复；项目持久化、持久 Shell、TUI 仍未交付。权限只有 `read-only` 与 `workspace-write`；第三档等 Shell。任务状态以[任务队列](docs/task.md)为准。
 
 ### 本地安装与运行
 
@@ -37,6 +37,8 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 ## 原规划首版门槛
 
 由 Lua 插件提供轮次、模型、工具、权限、会话与委派，移除必需提供方时拒绝启动。首版保持本地子代理、同批工具并行、同一 Lua 插件的独立调用可重叠，以及指定轮次及其后代取消。发布 CLI 支持流式验收；后端不依赖 CLI 或 TUI，但必须运行 Lua。上游变更按[移植映射](docs/upstream/dsh-port-map.md)对账，未移植或有意不同的行为明确记录。
+
+本地子代理按DSH路径提供`subagent`启动回执与异步完成通知，父正常轮结束不取消子，通知可唤醒父后续轮；默认活跃8、深度1。嵌入方通过`app.invoke("wait", {"session_id": run.session_id})`等待整树，通过`observe`／`get_delegation`查询来源，旧轮`result()`仍只结算该轮。`interrupt_agent`只停当前Agent，`stop_descendants`按来源停止子，`stop_tree`排空本请求树；不支持公开续用子会话。详见[子代理设计](docs/designs/D-SA-001-local-delegation.md)与[验收契约](tests/contracts/subagents_contract.md)。优菈第五轮Pass仅覆盖实例内切片，首版仍有63个失联锚点。
 
 ## 目录
 

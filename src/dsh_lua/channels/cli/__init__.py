@@ -7,7 +7,6 @@ import os
 import re
 import signal
 import sys
-from contextlib import aclosing
 from pathlib import Path
 
 from dsh_lua import ApplicationError, ApplicationSpec, RunInput, open_application
@@ -127,18 +126,31 @@ def _validate(args) -> None:
 
 async def _cancel_on_interrupt(interrupted, app, handle) -> None:
     await interrupted.wait()
-    await app.cancel_turn(handle.session_id, handle.turn_id)
+    await app.invoke("stop_tree", {"session_id": handle.session_id})
 
 
 async def _observe(app, handle, output, interrupted):
     cancel = asyncio.create_task(_cancel_on_interrupt(interrupted, app, handle))
     try:
-        async with aclosing(handle.frames()) as frames:
-            async for frame in frames:
+        cursor = 0
+        while True:
+            page = await app.invoke("observe", {"session_id": handle.session_id, "after_event_id": cursor})
+            cursor = page["cursor"]
+            for frame in page["events"]:
                 if frame["kind"] == "approval_requested":
                     await app.respond_approval(frame["request_id"], "deny")
+                is_initial = frame.get("turn_id") == handle.turn_id
+                if frame["kind"] == "accepted" and not is_initial:
+                    frame = {**frame, "kind": "turn_accepted"}
+                if output.format == "text" and frame.get("session_id") != handle.session_id:
+                    continue
                 await output.frame(frame)
-        return await handle.result()
+            if page["is_settled"]:
+                break
+        result = await app.invoke("wait", {"session_id": handle.session_id})
+        if interrupted.is_set() and result["state"] != "failed":
+            result = {**result, "state": "cancelled", "code": "turn_cancelled"}
+        return result
     finally:
         cancel.cancel()
         await asyncio.gather(cancel, return_exceptions=True)

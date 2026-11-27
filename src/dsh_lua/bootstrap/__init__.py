@@ -118,6 +118,8 @@ class EmbeddedRuntime:
             code = "host_operation_failed"
             if name == "turn.model_next" and isinstance(error, ModelGatewayError):
                 code = error.code
+            if name in ("turn.model_open", "turn.model_next") and isinstance(error, ApplicationError) and error.code == "turn_interrupted":
+                code = error.code
             return False, self._lua.table(code=code, operation=name)
         try:
             return True, self.encode(result)

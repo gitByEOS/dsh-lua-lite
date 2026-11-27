@@ -1,6 +1,10 @@
 return {
     plugins = {
         session = require("plugins.session"),
+        agent = require("plugins.agent"),
+        subagent = require("plugins.subagent"),
+        ["subagent-spawn-in-process"] = require("plugins.subagent_spawn_in_process"),
+        ["tool-subagent"] = require("plugins.tool_subagent"),
         llm = require("plugins.llm"),
         tools = require("plugins.tools"),
         ["workspace-tools"] = require("plugins.workspace_tools"),

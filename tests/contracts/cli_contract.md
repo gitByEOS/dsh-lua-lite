@@ -14,7 +14,6 @@
 | AC-CL-005 | F-CL-003 | 运行时产生诊断时，stdout 每行仍能解析为版本化机器帧 | 进程：启用常规日志，分别读取 stdout 与 stderr 并校验帧 schema | `tests/integration/test_cli.py` | `test_ac_cl_005` |
 | AC-CL-006 | F-CL-003 | 模型失败时 stdout 只有一个 `result`，且它是最后一帧 | 进程：令假模型在已接受请求后报错，读至 EOF 检查帧序列 | `tests/integration/test_cli.py` | `test_ac_cl_006` |
 | AC-CL-007 | F-CL-003 | 持久事实全部输出后，成功命令以 `0` 退出 | 进程：用该轮历史核对已输出的公开事实，再检查退出码 | `tests/integration/test_cli.py` | `test_ac_cl_007` |
-| AC-CL-008 | F-CL-004 | 取消后根轮次终态出现在所属子轮次终态之后 | 进程：挂起子模型，向 CLI 发送 `SIGINT`，在输出中按项目事件序号比对 | `tests/integration/test_cli.py` | `test_ac_cl_008` |
 | AC-CL-009 | F-CL-004 | `SIGINT` 获得取消结算时退出码为 `130` | 进程：假模型在屏障等待，确认轮次接纳后发送信号，收集结果与退出码 | `tests/integration/test_cli.py` | `test_ac_cl_009` |
 | AC-CL-010 | F-CL-005 | stdin 保持打开且不发送数据时，需审批的工具仍以拒绝结算 | 进程：通过普通配置启用要求审批的只读工具，保持 stdin 不关闭，用限时读取看到拒绝 | `tests/integration/test_cli.py` | `test_ac_cl_010` |
 | AC-CL-011 | F-CL-006 | 同批 Lua 调用与委派结果可按原调用 ID 关联，子工具结果带子会话来源 | 进程：用真实 Lua worker；由回环模型发出根工具与委派，再令子代理调用 Lua 工具，对照 JSONL 中的来源与调用键 | `tests/integration/test_cli.py` | `test_ac_cl_011` |
@@ -33,6 +32,17 @@
 | AC-CL-024 | F-CL-012 | 默认并发、环境单槽及参数覆盖具有可观测调度差异，参数可覆盖非法环境值 | 安装版 CLI 与回环 SSE：双调用分别使用默认、环境 1、环境 1 加参数 2、非法环境加参数 2，检查第二项启动与第一项结算的事件顺序及成功终帧 | `tests/integration/test_cli.py` | `test_ac_cl_024` |
 | AC-CL-025 | F-CL-012 | 非法环境以结构化错误退出 2；非法参数语法只写 stderr，网关均零请求 | 安装版 CLI：环境零、负数、小数、空值及文本核对 invalid_max_parallel_tool_calls；非法参数核对退出 2 与 stderr，所有情况零请求 | `tests/integration/test_cli.py` | `test_ac_cl_025` |
 | AC-CL-026 | F-CL-012 | Responses 一次返回 11 调用时，真实工具全部执行并原序回传模型 | 安装版 CLI 与回环 SSE：真实读取 11 个文件，核对后续请求的 call_id／正文和 11 个公开结果 | `tests/integration/test_cli.py` | `test_ac_cl_026` |
+| AC-CL-027 | F-CL-004、F-CL-013 | 父首轮已结束且子仍运行时SIGINT仍能停止本请求树，清理后唯一result并退出130 | 真实CLI：父先返回正文、子模型保持屏障，信号后验证子取消及全部清理，不能因只取消已结束父turn而泄漏子；持久顺序另归TASK-011 | `tests/integration/test_cli.py` | `test_ac_cl_027` |
+| AC-CL-028 | F-CL-013 | 子完成通知触发父后续turn，最终result在整树稳定后且只出现一次 | 真实CLI回环模型：先断言父已收到启动回执并继续，再结束子，检查通知来源、父新turn及最终文本；不在首父turn终态退出 | `tests/integration/test_cli.py` | `test_ac_cl_028` |
+| AC-CL-029 | F-CL-013 | 文本不拼接子原始正文，多父turn预览按独立stream处理 | 真实CLI：子正文放独特标记，父前后turn使用不同流，核对stdout只有根正文且后续完整；JSONL保留子来源事实 | `tests/integration/test_cli.py` | `test_ac_cl_029` |
+
+AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
+
+## 退役验收：保留原义
+
+| AC 编号 | 原关联功能 | 原验收项目 | 原验收手段 | 原验收脚本 | 原测试名 | 退役原因与替代 |
+|---|---|---|---|---|---|---|
+| AC-CL-008 | F-CL-004 | 取消后根轮次终态出现在所属子轮次终态之后 | 进程：挂起子模型，向 CLI 发送 `SIGINT`，在输出中按项目事件序号比对 | `tests/integration/test_cli.py` | `test_ac_cl_008` | 父正常turn可早于子完成；旧锚点不复用，改由AC-CL-027验证请求树收尾，不改写已结束父turn |
 
 ## 执行记录
 
@@ -50,3 +60,5 @@
 | 2026-11-27 | AC-CL-023 | 切片通过 | 安装版 CLI：`--max-steps 1` 工具调用不得进入下一批，`DSH_MAX_STEPS=0` 退出码 2。全量 CLI 套件当时 20 项通过 |
 | 2026-11-27 | AC-CL-024–026 | 旧安装红测复现 | `/tmp/dsh-lua-verify` 实跑：旧 CLI 不识别参数、环境 0 仍请求模型、11 调用被旧 8 上限拒绝；3 项均失败，不计通过 |
 | 2026-11-27 | AC-CL-024–026 | 安装包切片通过 | 主代理独立运行真实 CLI 管道和回环 Responses，核对环境单槽、参数覆盖的事件顺序、非法配置零请求及 11 调用原序往返。完整回归 117 项、41 子测试通过，包含上游实际发布入口单轮文本对照；55 个已实现 AC 匹配，首版全量 116 项仍缺 61，不宣称首版发布通过 |
+| 2026-11-27 | AC-CL-008 | 文档退役，非通过 | 原轮次终态强制晚于子终态与异步语义不符，原编号保留，027承接请求树中断 |
+| 2026-11-27 | AC-CL-027–029 | 安装包真实管道通过，优菈Pass | 父已idle时SIGINT仍停止子并退出130；子通知唤醒父新turn，唯一末帧result；文本无子原始正文且预览跨turn重置。171项、41子测试完整回归含双端实际文本入口，另有本地spawn动态双端4请求证据；旧退役008、持久条款和首版63失联不计通过 |

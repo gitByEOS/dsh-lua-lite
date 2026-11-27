@@ -17,6 +17,7 @@ from dsh_lua.host.workspace_files import WorkspaceFiles, basename, failure
 
 FILE_TOOLS = {"preview_text", "create_file", "read_file", "edit_file", "read_image"}
 _identity = ContextVar("dsh_lua_file_identity", default=None)
+_access = ContextVar("dsh_lua_tool_access", default=None)
 
 
 class CommittedToolResult(Exception):
@@ -102,6 +103,9 @@ class ToolProcesses:
 
     async def _apply(self, operation, arguments, identity=None):
         async with self.capability_slots:
+            access = _access.get()
+            if access is not None and not access(operation):
+                return failure("permission_denied")
             token = _identity.set(identity)
             try:
                 return await self.apply(operation, arguments)
@@ -206,6 +210,15 @@ class ToolProcesses:
                 with timing:
                     async with asyncio.timeout(10):
                         return await self._exchange(process, request, operation)
+
+    async def run_scoped(self, request, timing, access):
+        token = _access.set(access)
+        try:
+            if not access(request.get("name")):
+                return failure("permission_denied")
+            return await self.run(request, timing)
+        finally:
+            _access.reset(token)
 
     async def run(self, request, timing):
         if self._closing is not None:

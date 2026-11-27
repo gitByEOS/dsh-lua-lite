@@ -75,3 +75,5 @@ class ApplicationSpec:
     max_steps: int | None = None
     max_parallel_tool_calls: int = 10
     tool_modules: Mapping[str, str] = field(default_factory=dict)
+    max_parallel_model_calls: int = 8
+    max_parallel_capability_calls: int | None = None

@@ -2,7 +2,7 @@ local Values = require("cordis.values")
 
 local Trajectory = {}
 local record_fields = {
-    "event_id", "seq", "time", "elapsed_ms", "kind", "session_id", "turn_id", "step",
+    "event_id", "seq", "time", "elapsed_ms", "kind", "session_id", "root_session_id", "turn_id", "step",
     "call_id", "name", "target", "operation", "decision", "state", "code", "output_kind",
     "source_event_seqs", "call_ids", "request_id",
 }

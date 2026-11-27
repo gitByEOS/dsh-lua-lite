@@ -23,7 +23,7 @@ local function image_summaries(images)
 end
 
 return {
-    inject = { session = true, llm = true, permission_policy = true, tools = true },
+    inject = { session = true, agent = true, subagent = true, llm = true, permission_policy = true, tools = true },
     setup = function(ctx)
         local session, model, policy = ctx.session, ctx.llm, ctx.permission_policy
         assert(type(session) == "table" and type(model) == "function" and type(policy) == "function",
@@ -56,13 +56,16 @@ return {
         local function authorize(turn, request)
             if turn.state ~= "running" then return false end
             request.session_id, request.turn_id = turn.session_id, turn.turn_id
+            request.root_session_id, request.depth, request.run_id = turn.root_session_id, turn.depth, turn.run_id
             local decision = policy(request)
             if turn.state ~= "running" then return false end
             if decision ~= "allow" and decision ~= "deny" and decision ~= "requires_approval" then
                 fail("invalid_permission_decision")
             end
             record(turn, "permission", { operation = request.operation, decision = decision, call_id = request.call_id })
-            if decision == "requires_approval" then decision = ask(turn, request) end
+            if decision == "requires_approval" then
+                decision = turn.depth > 0 and "deny" or ask(turn, request)
+            end
             return decision == "allow"
         end
 
@@ -78,7 +81,7 @@ return {
             for index, message in ipairs(input.messages) do
                 public_messages[index] = { role = message.role, text = message.text,
                     tool_calls = message.tool_calls, tool_call_id = message.tool_call_id, result = message.result,
-                    images = image_summaries(message.images) }
+                    images = image_summaries(message.images), source = message.source }
             end
             local input_event = record(turn, "model_input", { messages = public_messages, tools = input.tools,
                 max_context = input.max_context, source_event_seqs = host.array({ turn.step_start_seq }) })
@@ -90,7 +93,7 @@ return {
                 if not is_text(preview) then fail("invalid_model_response") end
                 revision = revision + 1
                 emit({ kind = "preview", stream_id = stream_id, revision = revision,
-                    session_id = turn.session_id, turn_id = turn.turn_id, text = preview })
+                    session_id = turn.session_id, root_session_id = turn.root_session_id, turn_id = turn.turn_id, text = preview })
             end)
             if not is_text(response) and (type(response) ~= "table" or type(response.text) ~= "string"
                 or type(response.calls) ~= "table") then fail("invalid_model_response") end
@@ -108,6 +111,7 @@ return {
             turn.model_output_seq = nil
             if not is_success or not is_closed or turn.state == "cancelling" then
                 local code = turn.state == "cancelling" and "turn_cancelled" or issue_code(is_success and measured or response)
+                if code == "turn_interrupted" then turn.state, code = "cancelling", "turn_cancelled" end
                 local fields = { state = turn.state == "cancelling" and "cancelled" or "failed", code = code, timing = timing }
                 if turn.model_input_seq ~= nil then
                     fields.source_event_seqs = host.array({ turn.model_input_seq })
@@ -133,6 +137,14 @@ return {
             turn.step_start_seq, turn.model_input_seq, turn.model_output_seq = nil, nil, nil
         end
 
+        local function accept_inbox(turn)
+            for _, notification in ipairs(ctx.agent:take(turn.session_id)) do
+                local completed, accepted = session.inbox(turn, notification)
+                emit(completed)
+                emit(accepted)
+            end
+        end
+
         local function run_model(turn)
             local registry = ctx.tools
             local limits = host.await("turn.tool_limits")
@@ -150,6 +162,10 @@ return {
             end
             local options = {
                 registry = registry, context = ctx, access = access,
+                bind_native = function(call)
+                    turn.native_calls = turn.native_calls or {}
+                    turn.native_calls[call.id] = { state = "pending", call = call }
+                end,
                 max_parallel_tool_calls = limits.max_parallel_tool_calls,
                 record = function(kind, fields) return record(turn, kind, fields) end,
                 source_seq = function() return turn.model_output_seq end,
@@ -162,6 +178,8 @@ return {
             }
             local step, limit = 0, turn.max_steps
             while true do
+                check_running(turn)
+                accept_inbox(turn)
                 step = step + 1
                 turn.step = step
                 turn.step_start_seq = record(turn, "step_start", {}).seq
@@ -202,26 +220,47 @@ return {
             if assistant then emit(assistant) end
             emit(terminal)
             return { state = state, code = code or host.null, text = text or host.null,
-                session_id = turn.session_id, turn_id = turn.turn_id, trace = session.project(turn.events) }
+                session_id = turn.session_id, root_session_id = turn.root_session_id,
+                turn_id = turn.turn_id, trace = session.project(turn.events) }
         end
 
-        local function start(input)
+        local function start(input, is_continuation)
             local identity = host.await("turn.identity")
-            if not is_accepting then fail("application_closed") end
-            if type(input) ~= "table" or not is_text(input.prompt) then fail("invalid_turn_input") end
-            if input.session_id ~= host.null and not is_text(input.session_id) then fail("invalid_turn_input") end
-            local turn = session.admit(input, identity)
-            turn.max_context = input.max_context
-            if input.max_steps ~= nil and input.max_steps ~= host.null then
-                if type(input.max_steps) ~= "number" or input.max_steps < 1 or input.max_steps % 1 ~= 0 then
-                    fail("invalid_max_steps")
-                end
-                turn.max_steps = input.max_steps
+            if type(input) ~= "table" then fail("invalid_turn_input") end
+            local existing = is_continuation and ctx.agent:get(input.session_id)
+            if existing and ctx.agent:tree(existing.session_id).state ~= "open" then
+                return { state = "cancelled", code = "turn_cancelled", text = host.null,
+                    session_id = existing.session_id, root_session_id = existing.root_session_id,
+                    turn_id = identity.turn_id, trace = host.array() }
             end
+            if type(input) ~= "table" or (not is_continuation and not is_text(input.prompt)) then fail("invalid_turn_input") end
+            if input.session_id ~= host.null and not is_text(input.session_id) then fail("invalid_turn_input") end
+            if not ctx.subagent:admit(identity) then
+                local result = { state = "cancelled", code = "turn_cancelled", text = host.null,
+                    session_id = identity.session_id, root_session_id = identity.root_session_id,
+                    turn_id = identity.turn_id, trace = host.array() }
+                return result
+            end
+            if not is_accepting then fail("application_closed") end
+            if input.max_steps ~= nil and input.max_steps ~= host.null
+                and (type(input.max_steps) ~= "number" or input.max_steps < 1 or input.max_steps % 1 ~= 0) then
+                fail("invalid_max_steps")
+            end
+            if is_continuation then ctx.agent:continue_input(input.session_id) end
+            local agent = ctx.agent:admit(identity, input.session_id, is_continuation)
+            identity.root_session_id = agent.root_session_id
+            local turn = session.admit(input, identity)
+            ctx.agent:bind_turn(agent, turn)
+            turn.max_context = input.max_context
+            if input.max_steps ~= host.null then turn.max_steps = input.max_steps end
             active[turn.turn_id] = turn
             record(turn, "accepted", {})
-            record(turn, "input", { text = input.prompt, images = image_summaries(input.images) })
-            return settle(turn)
+            if not is_continuation then
+                record(turn, "input", { text = input.prompt, images = image_summaries(input.images) })
+            end
+            local result = settle(turn)
+            ctx.agent:finish(agent, result)
+            return result
         end
 
         local function cancel(turn)
@@ -255,7 +294,28 @@ return {
             return true
         end
 
+        local function execute_tool(input)
+            local identity = host.await("turn.identity")
+            local turn = active[identity.turn_id]
+            local entry = turn and turn.native_calls and turn.native_calls[input.id]
+            if not turn or turn.session_id ~= identity.session_id or not entry or entry.state ~= "pending"
+                or entry.call.name ~= input.name then fail("native_tool_not_bound") end
+            entry.state = "running"
+            if turn.state ~= "running" then return { state = "cancelled", code = "turn_cancelled" } end
+            local is_success, result = pcall(ctx.tools.execute, ctx.tools, ctx, turn, entry.call)
+            entry.state = "settled"
+            if is_success then return result end
+            local code = issue_code(result)
+            return { state = code == "turn_cancelled" and "cancelled" or "failed", code = code }
+        end
+
         local controls = {
+            interrupt_agent = function(input)
+                for _, turn in pairs(active) do
+                    if turn.session_id == input.session_id then return cancel(turn) end
+                end
+                return false
+            end,
             cancel_turn = function(input)
                 local turn = active[input.turn_id]
                 if not turn or turn.session_id ~= input.session_id then return false end
@@ -266,7 +326,14 @@ return {
             close_turns = stop,
         }
         ctx:provide("agent_loop", function(operation, input)
-            if operation == "start_turn" then return start(input) end
+            if operation == "start_turn" then return start(input, false) end
+            if operation == "continue_agent" then return start(input, true) end
+            if operation == "execute_tool" then return execute_tool(input) end
+            if operation == "complete_child" then
+                local identity = host.await("turn.identity")
+                if identity.run_id ~= input.run_id then fail("invalid_child_identity") end
+                return ctx.subagent:complete(input.run_id, input.result)
+            end
             local control = controls[operation]
             if not control then fail("unknown_application_operation") end
             host.await("turn.control")

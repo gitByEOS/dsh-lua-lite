@@ -43,6 +43,12 @@ return { run = run }
 
 这是 `preview.run` 的执行模块。工具名、参数和结果声明由注册插件经 `ctx.tools` 提交；函数通过模块名和导出名交给对应代际的 worker，不传递控制 VM 的闭包。
 
+### 可信Lua执行后端（TASK-010实例内切片）
+
+统一tools保持一套注册、策略、结算和Fiber卸载，普通工具继续通过模块／导出进入隔离worker；受信装配的subagent工具可在控制VM执行启动逻辑，发布后返回activation回执。子模型与工具由独立Agent／activation推进，不把控制闭包跨IPC，不让模型或普通tool_modules选择内部后端。
+
+父Agent、子activation、单轮turn与收件箱由Lua业务服务持有；Python只提供任务、身份、取消和供给原语，不内置RunBudget、grant或默认委派循环。子完成通知作为已采纳会话输入驱动父后续步骤／turn。可取消模型等槽、结构化拒绝结果和pending创建收敛仍是平台边界要求，不等于新增业务框架。
+
 ### 核心思路
 
 **Lua 负责业务生命周期，Python 负责平台操作及其强制边界。** Lua 插件决定何时执行模型、如何调度工具、记录什么事实；Python 执行异步 I/O、进程管理、锁和事务。更换 Lua 服务不要求更换 Python 宿主，也不能绕过宿主的能力校验。

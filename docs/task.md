@@ -2,7 +2,6 @@
 按[四项核心诉求](core-requirements.md)递进。本文件只记队列状态。一次只领取一项；中途交接或派发写入 [task_progress.md](task_progress.md)。上游 DSH 仅作只读对照。
 
 ## 未领取
-- [ ] TASK-010: 实现一级本地委派、供给预算与父子作用域取消
 - [ ] TASK-011: 实现 Cursor 式项目存储、父子事件事务、附件与导出
 - [ ] TASK-012: 实现独立 TUI 输入、视图模型与结构化审批
 - [ ] TASK-013: 对照上游并执行首版全部验收，确认嵌入与独立渠道发布边界
@@ -26,9 +25,10 @@
   - 轮次1：安装版命令接入回环模型、文本与 JSONL，真实管道首帧、中断和写出超时通过，全量门禁仍缺 69 个锚点；<dirs:README.md;docs;lua;src;tests;>
 - [x] TASK-005 [b74f25a]: 实现上游插件对账和实际发布入口的行为对照门禁
   - 轮次1：隔离构建同提交上游发布入口，双端回环验证单轮文本，5 项切片契约及相关 17 项测试通过，不推进首版发布水位；<dirs:README.md;docs;lua;scripts;src;tests;>
-
 - [x] TASK-009 [b74f25a]: 实现 Lua 工具注册、独立 worker 与同批并行
   - 轮次1：以常驻独立进程池、调用级 Lua state 与模块快照实现默认 10 路可配滚动并发和独立能力许可，按调用 ID 原序回传模型，范围限 F-TL-001–003、005–014 与 F-CL-012；<dirs:README.md;docs;lua;src;tests;>
+- [x] TASK-010 [8a7ebf8]: 实现一级本地委派、供给预算与父子作用域取消
+  - 轮次1：对齐DSH启动回执与异步完成通知，区分Agent树和turn及activation，统一工具执行与独立供给，覆盖来源停止和pending创建竞态，优菈第五轮Pass且安装包171项和41子测试通过，退役与TASK011持久及首版63失联不放行；<dirs:README.md;docs;lua;src;tests;>
 
 ## 远期规划
 - [ ] 接入持久 Shell 后再对齐 DSH 权限预设：沙箱三态（`read-only` / `workspace-write` / `danger-full-access`）与审批策略分开，预设只做捆绑；CLI 默认仍只读，不对齐上游默认全放开。无 Shell 前不加第三档。

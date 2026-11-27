@@ -1,8 +1,90 @@
+local host = require("bridge.host")
+local Values = require("cordis.values")
+
+local function fail(code)
+    error({ code = code }, 0)
+end
+
 return {
-    inject = { agent_loop = true },
+    inject = { agent_loop = true, agent = true, subagent = true },
     setup = function(ctx)
         assert(type(ctx.agent_loop) == "function", "缺少轮次提供方")
-        ctx:provide("application", ctx.agent_loop)
+
+        local function root(session_id)
+            local agent = ctx.agent:require_agent(session_id)
+            if agent.depth ~= 0 then fail("root_agent_required") end
+            return agent
+        end
+
+        local function wait(session_id)
+            local agent = root(session_id)
+            repeat
+                host.await("turn.tree_wait", { session_id = session_id })
+            until host.await("turn.tree_state", { session_id = session_id }).is_settled
+                and agent.state == "idle" and ctx.subagent:is_settled(session_id)
+            return Values.copy(agent.latest, 64)
+        end
+
+        local function stop_tree(session_id)
+            root(session_id)
+            local children = ctx.subagent:stop(session_id)
+            ctx.agent_loop("interrupt_agent", { session_id = session_id })
+            host.await("turn.stop_driver", { session_id = session_id })
+            for _, child_id in ipairs(children) do
+                ctx.agent_loop("interrupt_agent", { session_id = child_id })
+                host.await("turn.stop_driver", { session_id = child_id })
+            end
+            wait(session_id)
+            return true
+        end
+
+        local routes = {
+            wait = function(input) return wait(input.session_id) end,
+            observe = function(input)
+                ctx.agent:require_agent(input.session_id)
+                return host.await("turn.tree_observe", input)
+            end,
+            list_agents = function(input) return ctx.agent:list(input.session_id) end,
+            agent_history = function(input) return ctx.agent:history(input.session_id) end,
+            get_delegation = function(input) return ctx.subagent:get(input) end,
+            interrupt_agent = function(input)
+                ctx.agent:require_agent(input.session_id)
+                return ctx.agent_loop("interrupt_agent", input)
+            end,
+            stop_tree = function(input) return stop_tree(input.session_id) end,
+            stop_descendants = function(input)
+                ctx.agent:require_agent(input.session_id)
+                local selected, creating_calls = ctx.subagent:stop(input.session_id, input.turn_id)
+                for _, child_id in ipairs(selected) do
+                    ctx.agent_loop("interrupt_agent", { session_id = child_id })
+                    host.await("turn.stop_driver", { session_id = child_id })
+                end
+                host.await("turn.child_wait", { parent_session_id = input.session_id,
+                    parent_turn_id = input.turn_id, call_ids = creating_calls })
+                return true
+            end,
+            close_turns = function()
+                for _, session_id in ipairs(ctx.agent:roots()) do ctx.subagent:stop(session_id) end
+                ctx.agent_loop("close_turns", {})
+                for _, session_id in ipairs(ctx.agent:roots()) do stop_tree(session_id) end
+                return true
+            end,
+        }
+        ctx:provide("application", function(operation, input)
+            local route = routes[operation]
+            if not route then return ctx.agent_loop(operation, input) end
+            host.await("turn.control")
+            input = input or {}
+            if type(input) ~= "table" then fail("invalid_application_input") end
+            if operation ~= "close_turns" and operation ~= "get_delegation"
+                and (type(input.session_id) ~= "string" or input.session_id == "") then
+                fail("invalid_application_input")
+            end
+            if operation == "stop_descendants" and (type(input.turn_id) ~= "string" or input.turn_id == "") then
+                fail("invalid_application_input")
+            end
+            return route(input)
+        end)
         ctx:provide("turn_backend", true)
     end,
 }

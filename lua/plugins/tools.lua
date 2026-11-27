@@ -2,7 +2,7 @@ local Fiber = require("cordis.fiber")
 local Values = require("cordis.values")
 
 local descriptor_fields = { name = true, description = true, input_schema = true, output_schema = true, executor = true }
-local executor_fields = { module = true, export = true }
+local executor_fields = { kind = true, module = true, export = true }
 local identifier = "^[A-Za-z_][A-Za-z0-9_]*$"
 
 local function fail(code, detail)
@@ -42,8 +42,13 @@ local function normalize(definition)
     if descriptor.output_schema ~= nil then check_schema(descriptor.output_schema) end
     local executor = descriptor.executor
     check_record(executor, executor_fields)
-    assert(is_module_name(executor.module), "无效执行模块名")
-    assert(type(executor.export) == "string" and executor.export:match(identifier), "无效执行导出名")
+    if executor.kind == "lua" then
+        assert(executor.module == nil and executor.export == nil, "Lua处理器不能声明worker导出")
+    else
+        assert(executor.kind == nil, "无效工具执行后端")
+        assert(is_module_name(executor.module), "无效执行模块名")
+        assert(type(executor.export) == "string" and executor.export:match(identifier), "无效执行导出名")
+    end
     return descriptor
 end
 
@@ -60,7 +65,7 @@ return { setup = function(ctx)
         end
     end
 
-    function registry:register(caller, definition)
+    function registry:register(caller, definition, handler)
         check_access(caller)
         local owner = Fiber.of(caller)
         if not owner or (owner.state ~= "loading" and owner.state ~= "active") then
@@ -68,9 +73,11 @@ return { setup = function(ctx)
         end
         local is_valid, descriptor = pcall(normalize, definition)
         if not is_valid then fail("invalid_tool_definition", descriptor) end
+        if (descriptor.executor.kind == "lua" and type(handler) ~= "function")
+            or (descriptor.executor.kind ~= "lua" and handler ~= nil) then fail("invalid_tool_handler") end
         local name = descriptor.name
         if entries[name] then fail("tool_already_registered", name) end
-        local entry = { owner = owner, descriptor = descriptor }
+        local entry = { owner = owner, descriptor = descriptor, handler = handler }
         local function remove()
             if entries[name] == entry then entries[name] = nil end
         end
@@ -99,6 +106,13 @@ return { setup = function(ctx)
         table.sort(names)
         for index, name in ipairs(names) do descriptors[index] = Values.copy(entries[name].descriptor, 63) end
         return descriptors
+    end
+
+    function registry:execute(caller, turn, call)
+        check_access(caller)
+        local entry = entries[call.name]
+        if not is_visible(entry) or type(entry.handler) ~= "function" then fail("unknown_native_tool") end
+        return entry.handler(turn, call)
     end
 
     ctx:provide("tools", registry)

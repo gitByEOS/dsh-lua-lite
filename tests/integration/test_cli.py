@@ -101,6 +101,145 @@ async def launch(workspace, url=None, *, format="jsonl", extra=(), output=None, 
         await process.communicate()
 
 
+def task010_bounded(test):
+    @wraps(test)
+    def run(*args, **kwargs):
+        return asyncio.run(asyncio.wait_for(test(*args, **kwargs), 20))
+    return run
+
+
+async def task010_parent_terminal(process, seen):
+    async for line in process.stdout:
+        frame = json.loads(line)
+        assert frame["version"] == 1
+        seen.append(frame)
+        assert frame["kind"] != "result", "子未完成时命令不得提前结算"
+        event = frame.get("event", {})
+        if event.get("kind") == "terminal" and event["session_id"] == seen[0]["session_id"]:
+            return event
+    raise AssertionError("没有读到父首轮终态")
+
+
+def task010_endpoint_reply(requests, child_entered, child_release, parent_receipt):
+    async def reply(writer):
+        request = requests[-1]
+        user_text = next(item["content"] for item in request["input"] if item.get("role") == "user")
+        if user_text == "CLI独立子任务010":
+            child_entered.set()
+            await child_release.wait()
+            await send(writer, chunk("绝不能拼接的子原始正文010"))
+            await send(writer, complete("绝不能拼接的子原始正文010"))
+            return
+        outputs = [item for item in request["input"] if item.get("type") == "function_call_output"]
+        if not outputs:
+            await send(writer, complete(output=[{
+                "type": "function_call", "call_id": "cli_activation010", "name": "subagent",
+                "arguments": json.dumps({"description": "独立验证命令", "prompt": "CLI独立子任务010",
+                                         "name": "cli-child010"}, ensure_ascii=False),
+            }]))
+            return
+        outcome = json.loads(outputs[0]["output"])
+        assert outputs[0]["call_id"] == "cli_activation010"
+        assert outcome == {"state": "succeeded", "value": {"kind": "activation", "name": "cli-child010"}}
+        parent_receipt.set()
+        is_followup = len([item for item in request["input"] if item.get("role") == "user"]) > 1
+        text = "父后续完整正文010" if is_followup else "父首轮正文010"
+        await send(writer, chunk(text[:2]))
+        await send(writer, chunk(text[2:]))
+        await send(writer, complete(text))
+    return reply
+
+
+@task010_bounded
+async def test_ac_cl_027(tmp_path):
+    child_entered, child_release, parent_receipt = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    requests, seen = [], []
+
+    async def reply(writer):
+        await task010_endpoint_reply(requests, child_entered, child_release, parent_receipt)(writer)
+
+    async with endpoint(reply) as (url, recorded):
+        requests = recorded
+        async with launch(tmp_path, url, prompt="根CLI请求010") as process:
+            try:
+                await task010_parent_terminal(process, seen)
+                await asyncio.wait_for(child_entered.wait(), 3)
+                assert parent_receipt.is_set()
+                assert process.returncode is None
+                process.send_signal(signal.SIGINT)
+                stdout, stderr = await process.communicate()
+                frames = seen + [json.loads(line) for line in stdout.splitlines()]
+                assert process.returncode == 130, stderr.decode()
+                assert [index for index, frame in enumerate(frames) if frame["kind"] == "result"] == [len(frames) - 1]
+                assert frames[-1]["state"] == "cancelled"
+                root = seen[0]["session_id"]
+                child_terminals = [frame["event"] for frame in frames if frame.get("event", {}).get("kind") == "terminal"
+                                   and frame["event"]["session_id"] != root]
+                assert child_terminals and all(event["state"] == "cancelled" for event in child_terminals)
+                assert all(event["root_session_id"] == root for event in child_terminals)
+            finally:
+                child_release.set()
+
+
+@task010_bounded
+async def test_ac_cl_028(tmp_path):
+    child_entered, child_release, parent_receipt = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    requests, seen = [], []
+
+    async def reply(writer):
+        await task010_endpoint_reply(requests, child_entered, child_release, parent_receipt)(writer)
+
+    async with endpoint(reply) as (url, recorded):
+        requests = recorded
+        async with launch(tmp_path, url, prompt="根CLI请求010") as process:
+            try:
+                first_terminal = await task010_parent_terminal(process, seen)
+                await asyncio.wait_for(child_entered.wait(), 3)
+                assert parent_receipt.is_set()
+                child_release.set()
+                stdout, stderr = await process.communicate()
+                frames = seen + [json.loads(line) for line in stdout.splitlines()]
+                assert process.returncode == 0, stderr.decode()
+                assert [index for index, frame in enumerate(frames) if frame["kind"] == "result"] == [len(frames) - 1]
+                assert frames[-1]["text"] == "父后续完整正文010"
+                assert frames[-1]["turn_id"] != first_terminal["turn_id"]
+                assert len([frame for frame in frames if frame["kind"] == "accepted"]) == 1
+                events = [frame["event"] for frame in frames if frame["kind"] == "event"]
+                assert len([event for event in events if event["kind"] == "inbox"]) == 1
+                assert any(event["kind"] == "subagent_completed" for event in events)
+                assert all(event["root_session_id"] == seen[0]["session_id"] for event in events)
+            finally:
+                child_release.set()
+
+
+@task010_bounded
+async def test_ac_cl_029(tmp_path):
+    child_entered, child_release, parent_receipt = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    requests = []
+
+    async def reply(writer):
+        await task010_endpoint_reply(requests, child_entered, child_release, parent_receipt)(writer)
+
+    async with endpoint(reply) as (url, recorded):
+        requests = recorded
+        async with launch(tmp_path, url, format="text", prompt="根CLI请求010") as process:
+            try:
+                first_text = "父首轮正文010".encode()
+                first = await process.stdout.readexactly(len(first_text))
+                assert first == first_text
+                await asyncio.wait_for(child_entered.wait(), 3)
+                assert parent_receipt.is_set()
+                child_release.set()
+                stdout, stderr = await process.communicate()
+                text = (first + stdout).decode()
+                assert process.returncode == 0, stderr.decode()
+                assert "父首轮正文010" in text and "父后续完整正文010" in text
+                assert "绝不能拼接的子原始正文010" not in text
+                assert "[正文已更新]" not in text
+            finally:
+                child_release.set()
+
+
 async def read_until(process, kind):
     async for line in process.stdout:
         frame = json.loads(line)

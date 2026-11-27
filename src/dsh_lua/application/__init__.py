@@ -6,9 +6,11 @@ import asyncio
 from collections.abc import Coroutine, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from uuid import uuid4
 
 from dsh_lua.api import MAX_CONTEXT, ApplicationError, ApplicationSpec, RunInput, Value
 from dsh_lua.application.turn import TurnDriver, TurnHandle
+from dsh_lua.application.tree import TreeTasks
 from dsh_lua.application.trace import sample_clock
 from dsh_lua.bootstrap import EmbeddedRuntime, check_text
 from dsh_lua.host.image_input import ImageBudget, validate_images
@@ -50,6 +52,13 @@ class Application:
         self._max_context = spec.max_context
         self._max_steps = spec.max_steps
         self._tools = tools
+        self._permission_mode = spec.permission_mode
+        self._model_slots = asyncio.Semaphore(spec.max_parallel_model_calls)
+        self._trees = TreeTasks()
+        self._agents = {}
+        self._children = {}
+        self._native_calls = {}
+        self._stopped_agents = set()
         self._is_turn_backend = False
         self._closing: asyncio.Task[None] | None = None
 
@@ -80,7 +89,7 @@ class Application:
         runtime = self._runtime
         assert runtime is not None
         encoded = runtime.encode(payload)
-        task = asyncio.create_task(self._drive(runtime.invoke(operation, encoded)))
+        task = asyncio.create_task(self._drive(runtime.invoke(operation, encoded, self._control_host)))
         self._invocations.add(task)
         try:
             return await _settle(task)
@@ -107,6 +116,9 @@ class Application:
         runtime = self._check_turn_backend()
         if type(request) is not RunInput:
             raise ApplicationError("invalid_turn_input")
+        known = self._agents.get(request.session_id) if type(request.session_id) is str else None
+        if known is not None and known["identity"].get("depth", 0) > 0:
+            raise ApplicationError("subagent_not_resumable")
         payload = {"prompt": request.prompt, "session_id": request.session_id}
         images = validate_images(request.images)
         if images:
@@ -115,11 +127,47 @@ class Application:
             payload["max_context"] = self._max_context
         if self._max_steps is not None:
             payload["max_steps"] = self._max_steps
-        encoded = runtime.encode(payload)
-        driver = TurnDriver(self._transport, self._tools, ImageBudget(images))
-        turn_id = driver.identity["turn_id"]
+        session_id = request.session_id or uuid4().hex
+        identity = {"session_id": session_id, "turn_id": uuid4().hex,
+                    "root_session_id": session_id, "depth": 0}
+        identity["root_turn_id"] = identity["turn_id"]
+        driver, task = self._launch("start_turn", payload, identity, ImageBudget(images), self._permission_mode)
+        await asyncio.wait((task, driver.accepted), return_when=asyncio.FIRST_COMPLETED)
+        if not driver.accepted.done():
+            task.result()
+            raise ApplicationError("turn_admission_missing")
+        return TurnHandle(driver, task)
+
+    def _publish(self, driver, frame):
+        root = driver.identity["root_session_id"]
+        if frame["kind"] == "accepted":
+            self._agents[frame["session_id"]] = {"identity": dict(driver.identity), "permission_mode": driver.permission_mode}
+        self._trees.publish(root, frame)
+
+    def _launch(self, operation, payload, identity, images, permission_mode):
+        runtime = self._runtime
+        assert runtime is not None
+        driver = TurnDriver(self._transport, self._tools, images, identity=identity,
+                            model_slots=self._model_slots, internal=self._driver_host,
+                            publish=self._publish, permission_mode=permission_mode)
+        turn_id = identity["turn_id"]
+        driver.allow_capability = lambda operation: identity["session_id"] not in self._stopped_agents
         self._turns[turn_id] = driver
-        task = self._track(driver.run(runtime.invoke("start_turn", encoded, driver.dispatch)))
+        async def run():
+            try:
+                result = await driver.run(runtime.invoke(operation, runtime.encode(payload), driver.dispatch))
+            except ApplicationError as error:
+                if identity.get("run_id") is not None:
+                    failed = {"state": "failed", "code": error.code, "session_id": identity["session_id"],
+                              "turn_id": identity["turn_id"]}
+                    await runtime.invoke("complete_child", runtime.encode({"run_id": identity["run_id"], "result": failed}), driver.dispatch)
+                raise
+            if identity.get("run_id") is not None:
+                await runtime.invoke("complete_child", runtime.encode({"run_id": identity["run_id"], "result": result}), driver.dispatch)
+            return result
+
+        task = self._track(run())
+        self._trees.track(task, identity["root_session_id"])
 
         def release(completed):
             self._turns.pop(turn_id, None)
@@ -128,16 +176,114 @@ class Application:
                 completed.exception()
 
         task.add_done_callback(release)
-        await asyncio.wait((task, driver.accepted), return_when=asyncio.FIRST_COMPLETED)
-        if not driver.accepted.done():
-            task.result()
-            raise ApplicationError("turn_admission_missing")
-        return TurnHandle(driver, task)
+        return driver, task
+
+    def _turn_options(self, prompt, session_id=None):
+        payload = {"prompt": prompt, "session_id": session_id}
+        if self._max_context is not None:
+            payload["max_context"] = self._max_context
+        if self._max_steps is not None:
+            payload["max_steps"] = self._max_steps
+        return payload
+
+    async def _driver_host(self, driver, operation, payload):
+        runtime = self._runtime
+        assert runtime is not None
+        if operation == "execute_tool":
+            task = asyncio.current_task()
+            source = driver.identity["session_id"], driver.identity["turn_id"], payload["id"]
+            self._native_calls[task] = source
+            try:
+                return await runtime.invoke("execute_tool", runtime.encode(payload), driver.dispatch)
+            finally:
+                self._native_calls.pop(task, None)
+        if operation == "native_settled":
+            key = driver.identity["turn_id"], payload["call_id"]
+            entry = self._children.get(key)
+            if entry is not None:
+                entry["settled"].set()
+            return None
+        if operation == "child_identity":
+            if driver.is_interrupted or self._closing is not None:
+                return {"state": "cancelled", "code": "turn_cancelled"}
+            call_id = payload["call_id"]
+            key = driver.identity["turn_id"], call_id
+            if key not in self._children:
+                identity = {"session_id": uuid4().hex, "turn_id": uuid4().hex, "run_id": uuid4().hex,
+                            "root_session_id": driver.identity["root_session_id"],
+                            "root_turn_id": driver.identity["root_turn_id"],
+                            "parent_session_id": driver.identity["session_id"],
+                            "parent_turn_id": driver.identity["turn_id"], "parent_call_id": call_id,
+                            "depth": driver.identity.get("depth", 0) + 1}
+                self._children[key] = {"identity": identity, "owner": driver, "state": "reserved",
+                                       "settled": asyncio.Event()}
+            return dict(self._children[key]["identity"])
+        if operation == "child_start":
+            identity = payload["identity"]
+            key = driver.identity["turn_id"], identity.get("parent_call_id")
+            reserved = self._children.get(key)
+            if reserved is None or reserved["owner"] is not driver or reserved["identity"] != identity or reserved["state"] != "reserved":
+                return {"state": "rejected", "code": "invalid_child_identity"}
+            if driver.is_interrupted or self._closing is not None:
+                reserved["state"] = "cancelled"
+                return {"state": "cancelled", "code": "turn_cancelled"}
+            mode = payload.get("permission_mode") or driver.permission_mode
+            if mode not in ("read-only", "workspace-write") or (mode == "workspace-write" and driver.permission_mode != mode):
+                return {"state": "rejected", "code": "permission_denied"}
+            reserved["state"] = "started"
+            _, task = self._launch("start_turn", self._turn_options(payload["prompt"]), identity, ImageBudget(()), mode)
+            reserved["task"] = task
+            return {"state": "accepted"}
+        if operation == "agent_wake":
+            if self._closing is not None:
+                return {"state": "cancelled", "code": "application_closed"}
+            session_id = payload["session_id"]
+            agent = self._agents.get(session_id)
+            if agent is None or agent["identity"]["root_session_id"] != driver.identity["root_session_id"]:
+                return {"state": "rejected", "code": "agent_not_found"}
+            identity = {**agent["identity"], "turn_id": uuid4().hex}
+            self._launch("continue_agent", self._turn_options("", session_id), identity, ImageBudget(()), agent["permission_mode"])
+            return {"state": "accepted"}
+        return await self._control_host(operation, payload)
 
     async def _control_host(self, operation: str, payload: Value) -> Value:
         if operation == "clock":
             return sample_clock()
         if operation == "control":
+            return None
+        if operation in ("tree_wait", "tree_observe", "tree_state") and isinstance(payload, dict):
+            session_id = payload["session_id"]
+            agent = self._agents.get(session_id)
+            if agent is None:
+                raise ApplicationError("session_not_found")
+            root = agent["identity"]["root_session_id"]
+            if operation == "tree_wait":
+                return await self._trees.wait(root)
+            if operation == "tree_observe":
+                return await self._trees.observe(root, payload.get("after_event_id", 0))
+            return {"is_settled": self._trees.is_settled(root)}
+        if operation == "child_wait" and isinstance(payload, dict):
+            source = payload["parent_session_id"], payload["parent_turn_id"]
+            selected_calls = set(payload["call_ids"])
+            creating = [task for task, owner in self._native_calls.items()
+                        if owner[:2] == source and owner[2] in selected_calls]
+            if creating:
+                await asyncio.wait(creating)
+            entries = [entry for entry in self._children.values()
+                       if entry["identity"]["parent_session_id"] == payload["parent_session_id"]
+                       and entry["identity"]["parent_turn_id"] == payload["parent_turn_id"]
+                       and entry["identity"]["parent_call_id"] in selected_calls]
+            if entries:
+                await asyncio.gather(*(entry["settled"].wait() for entry in entries))
+                jobs = [entry["task"] for entry in entries if "task" in entry]
+                if jobs:
+                    await asyncio.wait(jobs)
+            return None
+        if operation == "stop_driver" and isinstance(payload, dict):
+            self._stopped_agents.add(payload["session_id"])
+            for driver in tuple(self._turns.values()):
+                if driver.identity["session_id"] == payload["session_id"]:
+                    driver.wake(True)
             return None
         if operation in ("signal", "frame") and isinstance(payload, dict):
             driver = self._turns.get(payload["turn_id"])
@@ -172,8 +318,8 @@ class Application:
         try:
             if self._is_turn_backend:
                 await runtime.invoke("close_turns", runtime.encode(None), self._control_host)
-            if self._invocations:
-                await asyncio.wait(self._invocations)
+            while self._invocations:
+                await asyncio.wait(tuple(self._invocations))
             await runtime.close()
         finally:
             try:
@@ -212,9 +358,17 @@ async def open_application(spec: ApplicationSpec):
         raise ApplicationError("invalid_max_parallel_tool_calls")
     if not isinstance(spec.tool_modules, Mapping):
         raise ApplicationError("invalid_tool_modules")
+    for value, code in ((spec.max_parallel_model_calls, "invalid_max_parallel_model_calls"),
+                        (spec.max_parallel_capability_calls, "invalid_max_parallel_capability_calls")):
+        if value is not None and (type(value) is not int or not 1 <= value <= MAX_CONTEXT):
+            raise ApplicationError(code)
+    if spec.max_parallel_model_calls is None:
+        raise ApplicationError("invalid_max_parallel_model_calls")
     runtime = EmbeddedRuntime(spec)
     tools = ToolProcesses(spec.workspace, spec.permission_mode,
                           max_parallel_tool_calls=parallel, tool_modules=spec.tool_modules)
+    if spec.max_parallel_capability_calls is not None:
+        tools.capability_slots = asyncio.Semaphore(spec.max_parallel_capability_calls)
     app = Application(runtime, spec, tools)
     try:
         await app._open(spec)

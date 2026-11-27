@@ -14,6 +14,7 @@ return { setup = function(ctx)
         fields.time = clock.time
         fields.elapsed_ms = (clock.monotonic_ns - turn.clock_origin) // 1000000
         fields.session_id, fields.turn_id = turn.session_id, turn.turn_id
+        fields.root_session_id = turn.root_session_id
         fields.step = fields.step or turn.step
         turn.events[#turn.events + 1] = fields
         return fields
@@ -36,10 +37,15 @@ return { setup = function(ctx)
         local session = sessions[session_id]
         if not session then error({ code = "session_not_found" }, 0) end
         if session.active then error({ code = "session_busy" }, 0) end
-        local turn = { session_id = session_id, turn_id = identity.turn_id, events = {}, state = "running" }
+        local root_session_id = identity.root_session_id
+        if root_session_id == nil or rawequal(root_session_id, host.null) then root_session_id = session_id end
+        local turn = { session_id = session_id, root_session_id = root_session_id,
+            turn_id = identity.turn_id, events = {}, state = "running", depth = identity.depth or 0, run_id = identity.run_id }
         session.active = turn
         session.turns[#session.turns + 1] = turn
-        session.messages[#session.messages + 1] = { role = "user", text = input.prompt, images = input.images }
+        if type(input.prompt) == "string" and input.prompt ~= "" then
+            session.messages[#session.messages + 1] = { role = "user", text = input.prompt, images = input.images }
+        end
         return turn
     end
 
@@ -71,6 +77,27 @@ return { setup = function(ctx)
         return terminal, assistant
     end
 
-    ctx:provide("session", { admit = admit, event = event, model_input = model_input,
+    local function inbox(turn, notification)
+        local message = { role = "user", text = notification.text, source = Values.copy(notification.source, 32) }
+        local messages = sessions[turn.session_id].messages
+        messages[#messages + 1] = message
+        local fields = { text = message.text, source = message.source }
+        local completed = event(turn, "subagent_completed", Values.copy(fields, 32))
+        local accepted = event(turn, "inbox", fields)
+        return completed, accepted
+    end
+
+    local function history(session_id)
+        local session = sessions[session_id]
+        if not session then error({ code = "session_not_found" }, 0) end
+        local events, turns = host.array(), host.array()
+        for _, turn in ipairs(session.turns) do
+            for _, fact in ipairs(turn.events) do events[#events + 1] = fact end
+            turns[#turns + 1] = { turn_id = turn.turn_id, state = turn.state, trace = Trajectory.project(turn.events) }
+        end
+        return { session_id = session_id, messages = session.messages, events = events, turns = turns }
+    end
+
+    ctx:provide("session", { admit = admit, event = event, model_input = model_input, inbox = inbox, history = history,
         tool_exchange = tool_exchange, finish = finish, timing = timing, project = Trajectory.project })
 end }
