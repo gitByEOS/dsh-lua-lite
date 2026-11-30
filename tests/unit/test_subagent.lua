@@ -9,6 +9,27 @@ local Loader = require("cordis.loader")
 local Context = require("cordis.context")
 local Fiber = require("cordis.fiber")
 
+local function memory_persistence()
+    local serial, sequences = 0, {}
+    local function append(events)
+        for _, event in ipairs(events) do
+            serial = serial + 1
+            sequences[event.session_id] = (sequences[event.session_id] or 0) + 1
+            event.event_id, event.seq = serial, sequences[event.session_id]
+        end
+        return events
+    end
+    return {
+        info = function() return { project_id = "lua-unit-project" } end,
+        flush = function() return true end,
+        append_batch = function(_, events) return append(events) end,
+        create = function(_, header)
+            return { header = header, append = function(_, events) return append(events) end,
+                flush = function() return true end, close = function() return true end }
+        end,
+    }
+end
+
 local function expect_error(code, callback)
     local is_success, issue = pcall(callback)
     assert(not is_success and type(issue) == "table" and issue.code == code,
@@ -18,6 +39,9 @@ end
 local function fixture(options)
     options = options or {}
     local catalog = require("profiles.backend")
+    catalog.plugins["session-persistence-sqlite"] = { setup = function(ctx)
+        ctx:provide("session_persistence", memory_persistence())
+    end }
     local frames, children, wakes, queues, inputs = {}, {}, {}, {}, {}
     local identity, sequence, clock, loader = nil, 0, 0, nil
     local response = options.response or function(request)
@@ -59,8 +83,10 @@ local function fixture(options)
     dispatch = function(operation, input)
         if operation == "turn.identity" then return Values.copy(identity, 32) end
         if operation == "turn.clock" then clock = clock + 1000000; return { time = "现在", monotonic_ns = clock } end
+        if operation == "turn.storage_frame" then return true end
         if operation == "turn.frame" then frames[#frames + 1] = Values.copy(input, 64); return true end
         if operation == "turn.control" or operation == "turn.model_close" or operation == "turn.tool_close" then return host.null end
+        if operation == "turn.model_options" then return {} end
         if operation == "turn.tool_limits" then return { max_parallel_tool_calls = 8, max_batch_tool_calls = 64 } end
         if operation == "turn.tool_capabilities" then return {} end
         if operation == "turn.child_identity" then
@@ -144,7 +170,8 @@ end
 
 local function service_fixture(config)
     local root = Context.new()
-    assert(Fiber.new(root, {}, require("plugins.session").setup).state == "active")
+    root:provide("session_persistence", memory_persistence())
+    assert(Fiber.new(root, { session_persistence = true }, require("plugins.session").setup).state == "active")
     assert(Fiber.new(root, { session = true }, require("plugins.agent").setup).state == "active")
     assert(Fiber.new(root, { agent = true, session = true }, function(ctx)
         require("plugins.subagent").setup(ctx, config)
@@ -153,15 +180,18 @@ local function service_fixture(config)
     dispatch = function(operation, input)
         if operation == "turn.child_identity" then
             sequence = sequence + 1
-            return { session_id = "child-" .. sequence, turn_id = "child-turn-" .. sequence, run_id = "run-" .. sequence }
+            return { session_id = "child-" .. sequence, turn_id = "child-turn-" .. sequence, run_id = "run-" .. sequence,
+                root_session_id = "root", depth = 1, parent_session_id = "root", parent_turn_id = "turn", parent_call_id = input.call_id }
         end
         if operation == "turn.child_start" then children[#children + 1] = input; return { state = "accepted" } end
         if operation == "turn.agent_wake" then return { state = "accepted" } end
+        if operation == "turn.clock" then return { time = "现在", monotonic_ns = 1 } end
+        if operation == "turn.storage_frame" then return true end
         error("未知服务操作：" .. operation)
     end
     assert(Fiber.new(root, { subagent = true, agent = true }, require("plugins.subagent_spawn_in_process").setup).state == "active")
     local agent = root.agent:admit({ session_id = "root", turn_id = "turn", depth = 0 }, host.null)
-    local turn = { session_id = "root", turn_id = "turn", state = "running" }
+    local turn = { session_id = "root", root_session_id = "root", turn_id = "turn", state = "running" }
     local function start(name)
         return root.subagent:start("spawn", turn, { id = name, arguments = { name = name, description = "任务", prompt = "输入" } })
     end
@@ -198,7 +228,8 @@ end
 
 local function provider_lifecycle()
     local root = Context.new()
-    assert(Fiber.new(root, {}, require("plugins.session").setup).state == "active")
+    root:provide("session_persistence", memory_persistence())
+    assert(Fiber.new(root, { session_persistence = true }, require("plugins.session").setup).state == "active")
     assert(Fiber.new(root, { session = true }, require("plugins.agent").setup).state == "active")
     assert(Fiber.new(root, { agent = true, session = true }, require("plugins.subagent").setup).state == "active")
     assert(Fiber.new(root, {}, require("plugins.tools").setup).state == "active")

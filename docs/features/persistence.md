@@ -20,6 +20,9 @@
 | × | F-PS-007 | 用户重放历史时，可以重建已提交的模型输入快照，不重新执行模型、工具或插件 | D-PS-001 |
 | × | F-PS-008 | 宿主恢复同一次中断后，再次重开不会重复写入结算 | D-PS-001 |
 | × | F-PS-009 | 子activation终态与对应父完成通知／待投递事实原子可见，子终态在前，原启动回执不改变 | D-PS-001 |
+| × | F-PS-010 | 用户在原工作区或执行进程已关闭后，仍可只读查看根派发原文、各子工具过程与有来源的完成记录，不触发执行或历史修复 | D-PS-001 |
+| × | F-PS-011 | 持久化失败时，调用方不会看到伪造的持久事实，模型或工具也不会越过失败的耐久屏障继续执行 | D-PS-001 |
+| × | F-PS-012 | 调用方不提供工作区时仍可执行纯模型任务，并在重开后查到该home的历史，不与实际工作区项目混淆 | D-PS-001 |
 
 ### 退役功能
 
@@ -27,14 +30,11 @@
 |---|---|---|---|
 | ×（退役） | F-PS-003 | 读取父子历史时，子轮次终态与对应的父委派结果同时可见，且子终态排在前面 | 异步协议原工具结果为早期启动回执，不能再与子终态同事务；由F-PS-009替代 |
 
-以上全部为TASK-011规划，未实现，不在TASK-010中用内存事件冒充事务验收。
+功能实现与通过状态以本表和验收契约为准；实例内历史不代表持久化已完成。
 
 ## DSH 对照
 
-- [@deepseek-ai/dsh-session-persistence-sqlite](../../../deepseek-harness/packages/session/session-persistence-sqlite/package.json)：参考 SQLite 会话持久化
-- [@deepseek-ai/dsh-session-persistence-jsonl](../../../deepseek-harness/packages/session/session-persistence-jsonl/package.json)：参考 JSONL 会话记录，不承诺格式兼容
-- [@deepseek-ai/dsh-session-projection](../../../deepseek-harness/packages/session/session-projection/package.json)：参考从事件构建会话视图
-- [@deepseek-ai/dsh-attachment-local](../../../deepseek-harness/packages/attachment/attachment-local/package.json)：参考本地附件存储
+对应的上游组件、固定基线与有意差异统一记录在[移植映射](../upstream/dsh-port-map.md)；设计取舍见[D-PS-001](../designs/D-PS-001-project-storage.md)。
 
 ## 阻塞延后
 

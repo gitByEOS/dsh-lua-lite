@@ -2,6 +2,118 @@ import asyncio
 from functools import wraps
 
 from dsh_lua import ApplicationError, ApplicationSpec, RunInput, open_application
+from pathlib import Path
+import pytest
+
+
+def persistence_bounded(test):
+    @wraps(test)
+    def run(*args, **kwargs):
+        return asyncio.run(asyncio.wait_for(test(*args, **kwargs), 20))
+    return run
+
+
+@persistence_bounded
+async def test_ac_ap_008(tmp_path):
+    entered = asyncio.Event()
+    home = tmp_path / "project-home"
+
+    async def model(_):
+        entered.set()
+        await asyncio.Event().wait()
+        yield "不应成功"
+
+    async with open_application(ApplicationSpec(project_home=home, model_transport=model)) as app:
+        handle = await app.start_turn(RunInput("关闭必须先持久结算"))
+        await entered.wait()
+        info = await app.invoke("project_info", {})
+        await app.aclose()
+    async with open_application(ApplicationSpec(project_home=home, profile="history")) as reader:
+        history = await reader.invoke("read_session", {"project_id": info["project_id"], "session_id": handle.session_id})
+    terminals = [event for event in history["events"] if event["kind"] == "terminal"]
+    assert len(terminals) == 1 and terminals[0]["state"] == "cancelled"
+
+
+@persistence_bounded
+async def test_ac_ap_013(tmp_path, monkeypatch):
+    from dsh_lua.host.tool_pool import ToolPool
+    from dsh_lua.application.turn import TurnDriver
+
+    home = tmp_path / "home"
+    async def model(_):
+        yield "已提交正文"
+    async with open_application(ApplicationSpec(project_home=home, model_transport=model)) as app:
+        run = await app.start_turn(RunInput("历史无需模型"))
+        await run.result()
+        project = (await app.invoke("project_info", {}))["project_id"]
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("只读历史不得启动模型或worker")
+    monkeypatch.setattr(ToolPool, "_spawn", forbidden)
+    monkeypatch.setattr(TurnDriver, "_open_model", forbidden)
+    async with open_application(ApplicationSpec(project_home=home, profile="history")) as reader:
+        listing = await reader.invoke("list_sessions", {"project_id": project})
+        assert listing["sessions"][0]["session_id"] == run.session_id
+        facts = await reader.invoke("read_session", {"project_id": project, "session_id": run.session_id})
+        assert any(event.get("text") == "已提交正文" for event in facts["events"])
+        exported = await reader.invoke("export_transcript", {"project_id": project,
+            "root_session_id": run.session_id, "max_bytes": 100000})
+        assert Path(exported["path"], "manifest.json").is_file()
+
+
+@persistence_bounded
+async def test_ac_ap_014(tmp_path):
+    home = tmp_path / "home"
+    calls = []
+    async def model(request):
+        calls.append(request)
+        first = request["messages"][0]["text"]
+        if first == "独立子011":
+            yield "子答案011"
+        elif len(request["messages"]) == 1:
+            yield {"kind": "tool_calls", "calls": [{"id": "child011", "name": "subagent",
+                "arguments": {"description": "记录子来源", "prompt": "独立子011", "name": "child011"}}]}
+        else:
+            yield "根答案011"
+    spec = ApplicationSpec(project_home=home, model_transport=model)
+    async with open_application(spec) as app:
+        first = await app.start_turn(RunInput("根原文011"))
+        await app.invoke("wait", {"session_id": first.session_id})
+        source = await app.invoke("get_delegation", {"parent_session_id": first.session_id,
+            "parent_turn_id": first.turn_id, "call_id": "child011"})
+    calls.clear()
+    async with open_application(spec) as app:
+        later = await app.start_turn(RunInput("新用户输入011", session_id=first.session_id))
+        assert later.turn_id != first.turn_id and (await later.result())["state"] == "succeeded"
+        assert calls[0]["messages"][-1] == {"role": "user", "text": "新用户输入011"}
+        assert any(message.get("text") == "根原文011" for message in calls[0]["messages"])
+        count = len(calls)
+        with pytest.raises(ApplicationError, match="subagent_not_resumable"):
+            await app.start_turn(RunInput("禁止续子", session_id=source["child_session_id"]))
+        assert len(calls) == count
+
+
+@persistence_bounded
+async def test_ac_ap_015(tmp_path):
+    home = tmp_path / "home"
+    async def model(_):
+        yield "正文"
+    projects = []
+    for name in ("first", "second"):
+        workspace = tmp_path / name
+        workspace.mkdir()
+        async with open_application(ApplicationSpec(project_home=home, workspace=workspace, model_transport=model)) as app:
+            run = await app.start_turn(RunInput(name))
+            await run.result()
+            projects.append(((await app.invoke("project_info", {}))["project_id"], run.session_id))
+    async with open_application(ApplicationSpec(project_home=home, profile="history")) as reader:
+        for operation, payload in (
+            ("read_session", {"project_id": projects[1][0], "session_id": projects[0][1]}),
+            ("list_sessions", {"project_id": projects[0][0], "unknown": True}),
+            ("read_events", {"project_id": projects[0][0], "session_id": projects[0][1], "after_seq": -1, "limit": 10}),
+        ):
+            with pytest.raises(ApplicationError):
+                await reader.invoke(operation, payload)
 
 
 def bounded(test):

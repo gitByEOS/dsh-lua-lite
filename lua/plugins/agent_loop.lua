@@ -23,7 +23,8 @@ local function image_summaries(images)
 end
 
 return {
-    inject = { session = true, agent = true, subagent = true, llm = true, permission_policy = true, tools = true },
+    inject = { session = true, session_persistence = true, agent = true, subagent = true,
+        llm = true, permission_policy = true, tools = true },
     setup = function(ctx)
         local session, model, policy = ctx.session, ctx.llm, ctx.permission_policy
         assert(type(session) == "table" and type(model) == "function" and type(policy) == "function",
@@ -83,8 +84,11 @@ return {
                     tool_calls = message.tool_calls, tool_call_id = message.tool_call_id, result = message.result,
                     images = image_summaries(message.images), source = message.source }
             end
+            local options = host.await("turn.model_options")
             local input_event = record(turn, "model_input", { messages = public_messages, tools = input.tools,
-                max_context = input.max_context, source_event_seqs = host.array({ turn.step_start_seq }) })
+                max_context = input.max_context, source_event_seqs = host.array({ turn.step_start_seq }),
+                _private = { request = input, options = options } })
+            ctx.session_persistence:flush()
             turn.model_input_seq = input_event.seq
             local revision = 0
             local stream_id = step == 1 and turn.turn_id or (turn.turn_id .. ":" .. step)
@@ -126,7 +130,8 @@ return {
                 for _, call in ipairs(response.calls) do ids[#ids + 1] = call.id end
             end
             turn.model_output_seq = record(turn, "model_output", { state = "succeeded", output_kind = kind,
-                call_ids = ids, timing = timing, source_event_seqs = host.array({ turn.model_input_seq }) }).seq
+                call_ids = ids, timing = timing, source_event_seqs = host.array({ turn.model_input_seq }),
+                _private = { response = response } }).seq
             return response
         end
 
@@ -138,8 +143,9 @@ return {
         end
 
         local function accept_inbox(turn)
-            for _, notification in ipairs(ctx.agent:take(turn.session_id)) do
+            for _, notification in ipairs(ctx.agent:pending(turn.session_id)) do
                 local completed, accepted = session.inbox(turn, notification)
+                ctx.agent:acknowledge(turn.session_id, notification.source.run_id)
                 emit(completed)
                 emit(accepted)
             end
@@ -170,6 +176,7 @@ return {
                 record = function(kind, fields) return record(turn, kind, fields) end,
                 source_seq = function() return turn.model_output_seq end,
                 timing = function(measured) return session.timing(turn, measured) end,
+                checkpoint = function() ctx.session_persistence:flush() end,
                 is_running = function() return turn.state == "running" end,
                 authorize = function(call, access)
                     return authorize(turn, { operation = call.name, access = access, call_id = call.id,
@@ -193,7 +200,7 @@ return {
                 local calls = Batch.prepare(response.calls, seen, limits.max_batch_tool_calls)
                 local results, images = Batch.run(calls, options)
                 check_running(turn)
-                session.tool_exchange(turn, response.text, calls, results, response.provider_items, images)
+                emit(session.tool_exchange(turn, response.text, calls, results, response.provider_items, images))
                 end_step(turn, "succeeded")
             end
         end
@@ -254,11 +261,17 @@ return {
             turn.max_context = input.max_context
             if input.max_steps ~= host.null then turn.max_steps = input.max_steps end
             active[turn.turn_id] = turn
-            record(turn, "accepted", {})
-            if not is_continuation then
-                record(turn, "input", { text = input.prompt, images = image_summaries(input.images) })
+            local project = ctx.session_persistence:info()
+            local is_admitted, initial = pcall(session.begin, turn, input, project.project_id, is_continuation)
+            if not is_admitted then
+                active[turn.turn_id], agent.state = nil, "idle"
+                session.abort_admission(turn)
+                error(initial, 0)
             end
+            agent.is_accepted = true
+            for _, frame in ipairs(initial) do emit(frame) end
             local result = settle(turn)
+            result.project_id = project.project_id
             ctx.agent:finish(agent, result)
             return result
         end

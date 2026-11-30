@@ -50,9 +50,10 @@ local function start(call, options, source_seq)
     if not options.is_running() then return nil end
     if not is_allowed then return failed("permission_denied") end
     if descriptor.executor.kind == "lua" then options.bind_native(call) end
-    host.await("turn.tool_start", { id = call.id, name = call.name, executor = descriptor.executor, arguments = call.arguments })
     options.record("tool_started", { call_id = call.id, name = call.name,
         source_event_seqs = host.array({ source_seq }) })
+    options.checkpoint()
+    host.await("turn.tool_start", { id = call.id, name = call.name, executor = descriptor.executor, arguments = call.arguments })
 end
 
 function Batch.run(calls, options)
@@ -61,7 +62,8 @@ function Batch.run(calls, options)
     local function finish(index, result, measured)
         results[index] = result
         options.record("tool_result", { call_id = calls[index].id, name = calls[index].name, result = result,
-            timing = options.timing(measured), source_event_seqs = host.array({ sources[index] }) })
+            timing = options.timing(measured), source_event_seqs = host.array({ sources[index] }),
+            _private = images[index] and { images = images[index] } or nil })
     end
     local function receive()
         local outcome = host.await("turn.tool_next")

@@ -7,16 +7,16 @@
 
 | AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
 |---|---|---|---|---|---|
-| AC-CL-001 | F-CL-001 | 不装 TUI 的环境能用发布命令创建会话并结算一轮 | 进程：安装基础包，启动命令，将 JSONL 结果与假模型响应对照 | `tests/integration/test_cli.py` | `test_ac_cl_001` |
-| AC-CL-002 | F-CL-001 | 新进程指定原会话 ID 后，模型请求包含上一轮已提交正文 | 进程：两次启动使用相同工作区和数据目录，捕获第二次模型请求 | `tests/integration/test_cli.py` | `test_ac_cl_002` |
+| AC-CL-001 | F-CL-001 | 不装 TUI 的环境能用发布命令创建会话并结算一轮 | 进程：安装基础包，启动命令，将 JSONL 结果与假模型响应对照 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_001` |
+| AC-CL-002 | F-CL-001 | 新进程指定原会话 ID 后，模型请求包含上一轮已提交正文 | 进程：两次启动使用相同工作区和数据目录，捕获第二次模型请求 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_002` |
 | AC-CL-003 | F-CL-002 | 假模型未释放终态屏障前，调用方已从真实管道读到 JSONL 预览 | 进程：假模型只发第一段，测试读到 `preview` 才放行结束 | `tests/integration/test_cli.py` | `test_ac_cl_003` |
 | AC-CL-004 | F-CL-002 | 假模型未结束时，文本模式已输出首段 | 进程：管道读取 UTF-8 文本，读到首段才放行结束 | `tests/integration/test_cli.py` | `test_ac_cl_004` |
 | AC-CL-005 | F-CL-003 | 运行时产生诊断时，stdout 每行仍能解析为版本化机器帧 | 进程：启用常规日志，分别读取 stdout 与 stderr 并校验帧 schema | `tests/integration/test_cli.py` | `test_ac_cl_005` |
 | AC-CL-006 | F-CL-003 | 模型失败时 stdout 只有一个 `result`，且它是最后一帧 | 进程：令假模型在已接受请求后报错，读至 EOF 检查帧序列 | `tests/integration/test_cli.py` | `test_ac_cl_006` |
-| AC-CL-007 | F-CL-003 | 持久事实全部输出后，成功命令以 `0` 退出 | 进程：用该轮历史核对已输出的公开事实，再检查退出码 | `tests/integration/test_cli.py` | `test_ac_cl_007` |
+| AC-CL-007 | F-CL-003 | 持久事实全部输出后，成功命令以 `0` 退出 | 进程：用该轮历史核对已输出的公开事实，再检查退出码 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_007` |
 | AC-CL-009 | F-CL-004 | `SIGINT` 获得取消结算时退出码为 `130` | 进程：假模型在屏障等待，确认轮次接纳后发送信号，收集结果与退出码 | `tests/integration/test_cli.py` | `test_ac_cl_009` |
 | AC-CL-010 | F-CL-005 | stdin 保持打开且不发送数据时，需审批的工具仍以拒绝结算 | 进程：通过普通配置启用要求审批的只读工具，保持 stdin 不关闭，用限时读取看到拒绝 | `tests/integration/test_cli.py` | `test_ac_cl_010` |
-| AC-CL-011 | F-CL-006 | 同批 Lua 调用与委派结果可按原调用 ID 关联，子工具结果带子会话来源 | 进程：用真实 Lua worker；由回环模型发出根工具与委派，再令子代理调用 Lua 工具，对照 JSONL 中的来源与调用键 | `tests/integration/test_cli.py` | `test_ac_cl_011` |
+| AC-CL-011 | F-CL-006 | 同批 Lua 调用与委派结果可按原调用 ID 关联，子工具结果带子会话来源 | 进程：用真实 Lua worker；由回环模型发出根工具与委派，再令子代理调用 Lua 工具，对照 JSONL 中的来源与调用键 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_011` |
 | AC-CL-012 | F-CL-007 | 消费方停止读取且管道写满后，CLI 在写出期限和收尾预算内以 `1` 退出 | 进程：保留但不读取 stdout，在常规配置设置短写出期限，通过假模型产生大于管道容量的合法输出；不依赖终帧 | `tests/integration/test_cli.py` | `test_ac_cl_012` |
 | AC-CL-013 | F-CL-008 | 带上限的模型配置只向网关发送裸模型名，并在 JSONL 报告换算后的 `max_context` | 进程：在安装版 CLI 验证环境和参数入口、单位换算与无后缀行为 | `tests/integration/test_cli.py` | `test_ac_cl_013` |
 | AC-CL-014 | F-CL-008 | 非法上限在模型请求前被拒绝 | 进程：向安装版 CLI 传入非法后缀，断言退出码 2、结构化错误及网关零请求 | `tests/integration/test_cli.py` | `test_ac_cl_014` |
@@ -35,6 +35,16 @@
 | AC-CL-027 | F-CL-004、F-CL-013 | 父首轮已结束且子仍运行时SIGINT仍能停止本请求树，清理后唯一result并退出130 | 真实CLI：父先返回正文、子模型保持屏障，信号后验证子取消及全部清理，不能因只取消已结束父turn而泄漏子；持久顺序另归TASK-011 | `tests/integration/test_cli.py` | `test_ac_cl_027` |
 | AC-CL-028 | F-CL-013 | 子完成通知触发父后续turn，最终result在整树稳定后且只出现一次 | 真实CLI回环模型：先断言父已收到启动回执并继续，再结束子，检查通知来源、父新turn及最终文本；不在首父turn终态退出 | `tests/integration/test_cli.py` | `test_ac_cl_028` |
 | AC-CL-029 | F-CL-013 | 文本不拼接子原始正文，多父turn预览按独立stream处理 | 真实CLI：子正文放独特标记，父前后turn使用不同流，核对stdout只有根正文且后续完整；JSONL保留子来源事实 | `tests/integration/test_cli.py` | `test_ac_cl_029` |
+
+## 历史与导出验收
+
+| AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
+|---|---|---|---|---|---|
+| AC-CL-030 | F-CL-014 | 模型配置缺省或无效时，history仍能读取已登记根子记录且不请求模型 | 安装版独立CLI：先运行父子任务，再清空／污染模型环境执行history list/show和树查询；与同水位嵌入查询逐条比对来源、派发原文及工具事实，网关零请求 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_030` |
+| AC-CL-031 | F-CL-014 | 历史JSONL只返回单个结果对象，不伪造新轮次接纳或预览 | 真实CLI管道：查询根／子／树，逐行解析版本、kind与结果；无模型／worker执行及历史新增事件 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_031` |
+| AC-CL-032 | F-CL-015 | 成功export返回已发布目录，清单与同水位根子日志和附件逐项一致 | 安装版CLI：显式指定项目、根ID与字节上限，核对退出0、结果路径及manifest；与公开查询和对象读取比对，不从stdout反造导出文件 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_032` |
+| AC-CL-033 | F-CL-015 | 导出失败或发布结果未知时CLI非零退出，不输出成功结果 | 安装版CLI：分别触发总量超限、附件损坏和发布后确认失败，检查唯一结果及stderr、退出码1和原件状态，保留结果未知事实 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_033` |
+| AC-CL-034 | F-CL-001 | 持久run的接纳与末帧结果携带同一真实project_id | 安装版CLI：记录成功run的原始帧，按结果project_id从新进程查到该session，核对项目绑定与session归属一致 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_034` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
@@ -61,4 +71,5 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-11-27 | AC-CL-024–026 | 旧安装红测复现 | `/tmp/dsh-lua-verify` 实跑：旧 CLI 不识别参数、环境 0 仍请求模型、11 调用被旧 8 上限拒绝；3 项均失败，不计通过 |
 | 2026-11-27 | AC-CL-024–026 | 安装包切片通过 | 主代理独立运行真实 CLI 管道和回环 Responses，核对环境单槽、参数覆盖的事件顺序、非法配置零请求及 11 调用原序往返。完整回归 117 项、41 子测试通过，包含上游实际发布入口单轮文本对照；55 个已实现 AC 匹配，首版全量 116 项仍缺 61，不宣称首版发布通过 |
 | 2026-11-27 | AC-CL-008 | 文档退役，非通过 | 原轮次终态强制晚于子终态与异步语义不符，原编号保留，027承接请求树中断 |
+| 2026-11-30 | AC-CL-030–034 | 未执行 | 无对应测试锚点，未运行产品验收 |
 | 2026-11-27 | AC-CL-027–029 | 安装包真实管道通过，优菈Pass | 父已idle时SIGINT仍停止子并退出130；子通知唤醒父新turn，唯一末帧result；文本无子原始正文且预览跨turn重置。171项、41子测试完整回归含双端实际文本入口，另有本地spawn动态双端4请求证据；旧退役008、持久条款和首版63失联不计通过 |

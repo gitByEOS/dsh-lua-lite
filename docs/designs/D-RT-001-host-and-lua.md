@@ -49,6 +49,12 @@ return { run = run }
 
 父Agent、子activation、单轮turn与收件箱由Lua业务服务持有；Python只提供任务、身份、取消和供给原语，不内置RunBudget、grant或默认委派循环。子完成通知作为已采纳会话输入驱动父后续步骤／turn。可取消模型等槽、结构化拒绝结果和pending创建收敛仍是平台边界要求，不等于新增业务框架。
 
+### 持久化服务边界
+
+会话事实、消息投影、inbox接纳和显式恢复由Lua决定，Python只执行不透明存储句柄的读写、锁、事务和对象原字节操作。持久化提供方复用append／flush语义，副作用前checkpoint与公开持久帧前提交确认分开表达；不能把内存接纳叫作已耐久，也不要求所有事件逐条fsync。
+
+历史只读装配不启动Agent循环、模型或worker，仍用同一Lua查询定义；精确请求重建仅由宿主读取已定请求事实及附件字节，不重跑Lua或另写Python消息派生。跨会话原子批次只服务既定父子完成边界，不向普通工具开放SQL，不另建Outbox或持久Agent状态机，具体取舍见[D-PS-001](D-PS-001-project-storage.md)。
+
 ### 核心思路
 
 **Lua 负责业务生命周期，Python 负责平台操作及其强制边界。** Lua 插件决定何时执行模型、如何调度工具、记录什么事实；Python 执行异步 I/O、进程管理、锁和事务。更换 Lua 服务不要求更换 Python 宿主，也不能绕过宿主的能力校验。
@@ -58,7 +64,7 @@ return { run = run }
 ```text
 应用接口 → Lua 应用服务 → agent-loop 插件
                         ├→ llm 与 system-prompt 插件
-                        ├→ session 与 session-storage 插件
+                        ├→ session 与 session-persistence 插件
                         └→ tools 与权限插件 → 执行 worker
 Lua 服务／worker → 受控桥接 → Python 平台原语
 ```

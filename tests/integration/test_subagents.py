@@ -16,6 +16,62 @@ from dsh_lua.host.tool_process import ToolProcesses
 CHILD_PREFIX = "独立子任务："
 
 
+def persistence_bounded(test):
+    @wraps(test)
+    def run(*args, **kwargs):
+        return asyncio.run(asyncio.wait_for(test(*args, **kwargs), 20))
+    return run
+
+
+async def interrupted_child_history(tmp_path):
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    module_spec = spec_from_file_location("subagent_persistence_helpers", Path(__file__).with_name("test_persistence.py"))
+    helpers = module_from_spec(module_spec)
+    module_spec.loader.exec_module(helpers)
+    workspace, home = tmp_path / "workspace", tmp_path / "home"
+    workspace.mkdir()
+    with helpers.Process(tmp_path, "execute", home=str(home), workspace=str(workspace),
+                         children=["worker-a"], mode="active") as child:
+        initial = child.receive("started")
+        child.receive("active")
+        before = await helpers.tree_events(home, initial["project_id"], initial["session_id"])
+        child.kill()
+    return helpers, workspace, home, initial, before
+
+
+@persistence_bounded
+async def test_ac_sa_009(tmp_path, monkeypatch):
+    from dsh_lua.application.turn import TurnDriver
+    helpers, workspace, home, initial, _ = await interrupted_child_history(tmp_path)
+    attempts = []
+    async def reject(*args, **kwargs):
+        attempts.append(True)
+        raise AssertionError("恢复禁止发模型")
+    monkeypatch.setattr(TurnDriver, "_open_model", reject)
+    async with open_application(ApplicationSpec(project_home=home, workspace=workspace)) as app:
+        await app.invoke("resume_session", {"session_id": initial["session_id"]})
+    assert attempts == []
+    facts = await helpers.tree_events(home, initial["project_id"], initial["session_id"])
+    assert any(event["kind"] == "activation_finished" for event in facts)
+
+
+@persistence_bounded
+async def test_ac_sa_024(tmp_path):
+    helpers, workspace, home, initial, before = await interrupted_child_history(tmp_path)
+    old = [event for event in before if event["kind"] == "tool_result" and event["name"] == "subagent"]
+    async with open_application(ApplicationSpec(project_home=home, workspace=workspace)) as app:
+        await app.invoke("resume_session", {"session_id": initial["session_id"]})
+    facts = await helpers.tree_events(home, initial["project_id"], initial["session_id"])
+    assert [event for event in facts if event["kind"] == "tool_result" and event["name"] == "subagent"] == old
+    ended = [event for event in facts if event["kind"] == "activation_finished"]
+    pending = [event for event in facts if event["kind"] == "inbox_pending"]
+    assert len(ended) == len(pending) == 1
+    assert ended[0]["result"]["state"] == "cancelled"
+    assert ended[0]["event_id"] < pending[0]["event_id"]
+    assert ended[0]["source"]["run_id"] == pending[0]["source"]["run_id"]
+
+
 def bounded(test):
     @wraps(test)
     def run(*args, **kwargs):

@@ -1,7 +1,7 @@
 # 验收契约：持久化
 
 > 功能来源：[持久化](../../docs/features/persistence.md)；设计：[D-PS-001](../../docs/designs/D-PS-001-project-storage.md)
-> 先运行 `feat-verify check`；通过后，在项目根目录执行 `python -m pytest` 加表中 `文件::测试名`
+> 先运行`feat-verify check`，失联即停止，不进入测试执行。门禁通过后使用安装wheel运行表中pytest节点，并加`--import-mode=importlib`；缺失、skip或阻塞均非通过。
 
 ## 验收清单
 
@@ -23,6 +23,20 @@
 | AC-PS-016 | F-PS-009 | 子activation终态插入后、父通知事实提交前中断事务，读者看不到半次完成交付 | 独立进程：在两条持久记录间终止写入，从只读连接检查两者不可部分可见；原启动回执保持原样 | `tests/integration/test_persistence.py` | `test_ac_ps_016` |
 | AC-PS-017 | F-PS-009 | 子终态与父通知同时可见且前者event_id更小，旧启动回执未改写 | 集成：按run_id、父会话及创建call_id查询回执／终态／通知，比较项目顺序及原回执摘要 | `tests/integration/test_persistence.py` | `test_ac_ps_017` |
 | AC-PS-018 | F-PS-008、F-PS-009 | 子完成到通知投递间崩溃，重复恢复不重跑子模型、不重写回执、不重复通知 | 独立进程：在持久完成与父接纳间中断，连续两次恢复，检查通知唯一键和模型零调用 | `tests/integration/test_persistence.py` | `test_ac_ps_018` |
+| AC-PS-019 | F-PS-010 | 执行进程退出后，可查询根派发原文、两子各自调用和结果，并按创建来源关联 | 安装包双进程：首进程执行委派，次进程只读查询；比较原始prompt、call_id、run_id与各子事实，模型及工具捕获器零调用 | `tests/integration/test_persistence.py` | `test_ac_ps_019` |
+| AC-PS-020 | F-PS-010 | 原工作区不存在或历史未闭合时，只读查询仍返回已提交原事实，不建库、不修复、不取得写锁 | 独立进程：首写者持锁时查询已提交前缀；另对崩溃项目移开测试工作区，核对查询前后逻辑事件不变、未登记ID不产生项目；不以WAL运行文件变化冒充历史写入 | `tests/integration/test_persistence.py` | `test_ac_ps_020` |
+| AC-PS-021 | F-PS-011 | 模型或工具前的flush失败时，对应外部执行器零调用 | 安装包参数化故障注入：先接纳append再让耐久屏障失败，分别用模型传输和worker捕获器核对未派发 | `tests/integration/test_persistence.py` | `test_ac_ps_021` |
+| AC-PS-022 | F-PS-011 | COMMIT后、公开帧发送前进程中断，重开可追读该批事实一次，序号及结果不改写 | 独立进程：在数据库提交与帧递送间终止，按持久游标补读，重复查询不新增事件；不要求崩溃前stdout已收到该帧 | `tests/integration/test_persistence.py` | `test_ac_ps_022` |
+| AC-PS-023 | F-PS-008 | 显式恢复根A时，只修复A及其已登记子，不修复同项目根B或自动启动模型 | 独立进程：保留两棵未闭合树，恢复A后独立读连接核对B事件逐字不变；二次恢复A无新增结算 | `tests/integration/test_persistence.py` | `test_ac_ps_023` |
+| AC-PS-024 | F-PS-012 | 无workspace的嵌入请求使用同home唯一空绑定项目，不取cwd、不开放文件能力；不同home历史隔离 | 安装包嵌入：两个cwd下顺次打开纯模型应用，对比项目ID、workspace_path=null与新进程历史；另一home和真实workspace项目不可串入 | `tests/integration/test_persistence.py` | `test_ac_ps_024` |
+| AC-PS-025 | F-PS-005、F-PS-007 | 重开并重建请求时，重复附件仍保留原顺序和原字节，不因对象去重丢引用 | 安装包双进程：用户输入与read_image各包含有序重复图；替换插件配置后按请求记录读取，逐块比对原传输输入和公开摘要零载荷 | `tests/integration/test_persistence.py` | `test_ac_ps_025` |
+| AC-PS-026 | F-PS-006 | 导出超过显式配置上限或对象缺失／损坏时明确失败，不产生可见的完整导出目录 | 安装包：分别触发包含附件字节的总量上限及缺失／同长度损坏，核对原历史不变、无半目录，不以跳过对象降级成功 | `tests/integration/test_persistence.py` | `test_ac_ps_026` |
+| AC-PS-027 | F-PS-006 | 导出目录已发布但最终同步结果无法确认时，调用方收到结果未知及可能位置，不被报告为未发生 | 宿主发布故障注入：在原子发布后令父目录同步失败，核对结果未知、目标原件可验证且无自动重试创建第二次导出 | `tests/integration/test_persistence.py` | `test_ac_ps_027` |
+| AC-PS-028 | F-PS-011 | flush失败前仅在内存接纳的事实，不会作为持久事件出现在公开输出 | 安装包：挂住公开观察，接纳事实后注入提交失败，核对独立只读连接与全部公开帧；preview单独分类，不作为持久事实断言 | `tests/integration/test_persistence.py` | `test_ac_ps_028` |
+
+## 执行要求
+
+使用独立进程和只读连接核对实际提交；故障注入仅在测试侧，禁止测试直接补写业务成功记录。AC-PS-016／017按run_id选择activation终态与对应父待消息，不误用更早的子turn终态；AC-PS-013／014读取历史请求时安装执行捕获器，任何Lua、模型或工具调用均失败。原始证据保留提交水位、调用来源和退出码，不能用上游JSONL或本地内存帧替代本地SQLite验收。
 
 ## 退役验收：原文与编号保留
 
@@ -38,3 +52,4 @@
 | 2026-11-24 | 本模块全部 | 未执行 | 规划阶段，尚无持久化实现或测试锚点 |
 | 2026-11-27 | AC-PS-004–005 | 文档退役，非通过 | 原义保留，异步完成通知使用016–018新编号；不删除失联锚点 |
 | 2026-11-27 | AC-PS-016–018 | 文档规划，未执行 | 全部留TASK-011，010不实现数据库或持久唯一通知 |
+| 2026-11-30 | AC-PS-001–003、006–028 | 未执行 | 新增019–028尚无测试锚点；既有退役记录保留，未以空测试或跳过计通过 |

@@ -62,25 +62,16 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         end)
     end
 
-    local function notification(activation)
-        local result = activation.result
-        return { text = "子代理「" .. activation.name .. "」已结束（" .. result.state .. "）\n"
-                .. (type(result.text) == "string" and result.text or (type(result.code) == "string" and result.code or "")),
-            source = { kind = "subagent", child_session_id = activation.session_id, run_id = activation.run_id,
-                parent_session_id = activation.parent_session_id, parent_turn_id = activation.parent_turn_id,
-                call_id = activation.call_id, name = activation.name, state = result.state, code = result.code } }
-    end
-
     -- 最终清理完成才归还容量；通知入箱与唤醒不复用原工具回执
     function service:complete(run_id, result)
         local activation = runs[run_id]
         if not activation or activation.state == "settled" then return false end
         local message_result = { state = result.state, code = result.code, text = result.text,
             session_id = result.session_id, turn_id = result.turn_id }
+        local message = ctx.session.complete_activation(ctx.session.header(activation.session_id), message_result)
         activation.state, activation.result = "settled", message_result
         local tree = ctx.agent:tree(activation.parent_session_id)
         tree.active_subagents = tree.active_subagents - 1
-        local message = notification(activation)
         ctx.agent:enqueue(activation.parent_session_id, message)
         return true
     end
@@ -125,6 +116,8 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         end
         activation.identity, activation.session_id, activation.run_id = identity, identity.session_id, identity.run_id
         runs[activation.run_id] = activation
+        ctx.session.register_child(identity, { name = name, description = arguments.description,
+            prompt = arguments.prompt, permission_mode = config.permission_mode or turn.permission_mode or "read-only" })
         if tree.state ~= "open" or activation.state == "cancelling" or turn.state ~= "running" then
             self:complete(activation.run_id, { state = "cancelled", code = "turn_cancelled" })
             fail("turn_cancelled")
@@ -132,6 +125,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         local is_started, outcome = pcall(provider.start, { identity = identity, prompt = arguments.prompt,
             permission_mode = config.permission_mode, max_steps = turn.max_steps, max_context = turn.max_context })
         if not is_started then
+            ctx.session.reject_activation(identity)
             runs[activation.run_id] = nil
             release(activation)
             error(outcome, 0)
@@ -140,6 +134,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
             if outcome.state == "cancelled" then
                 self:complete(activation.run_id, { state = "cancelled", code = outcome.code or "turn_cancelled" })
             else
+                ctx.session.reject_activation(identity)
                 runs[activation.run_id] = nil
                 release(activation)
             end
@@ -161,7 +156,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         if type(input.parent_session_id) ~= "string" or type(input.parent_turn_id) ~= "string"
             or type(input.call_id) ~= "string" then fail("invalid_application_input") end
         local activation = sources[source_key(input.parent_session_id, input.parent_turn_id, input.call_id)]
-        if not activation then return host.null end
+        if not activation then return ctx.session.delegation(input) end
         return { name = activation.name, description = activation.description, prompt = activation.prompt,
             run_id = activation.run_id, child_session_id = activation.session_id,
             child_turn_id = activation.identity.turn_id, root_session_id = activation.root_session_id,

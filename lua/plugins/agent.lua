@@ -16,6 +16,27 @@ return { inject = { session = true }, setup = function(ctx)
         return agents[session_id]
     end
 
+    function service:restore(session_id)
+        if agents[session_id] then return end
+        local headers = ctx.session.restore(session_id)
+        for _, header in ipairs(headers or {}) do
+            local root_id = header.root_session_id
+            trees[root_id] = trees[root_id] or { root_session_id = root_id, state = "open", agents = {}, active_subagents = 0 }
+            local history = ctx.session.history(header.session_id)
+            local latest
+            for _, event in ipairs(history.events) do
+                if event.kind == "terminal" then
+                    latest = { state = event.state, code = event.code, session_id = header.session_id,
+                        root_session_id = root_id, turn_id = event.turn_id, text = host.null }
+                end
+            end
+            local agent = { session_id = header.session_id, root_session_id = root_id, depth = header.depth,
+                parent_session_id = header.parent_session_id, run_id = header.run_id, latest = latest,
+                state = "idle", inbox = ctx.session.pending(header.session_id), turns = history.turns, is_accepted = true }
+            agents[header.session_id], trees[root_id].agents[header.session_id] = agent, agent
+        end
+    end
+
     function service:require_agent(session_id)
         return agents[session_id] or fail("agent_not_found")
     end
@@ -27,9 +48,14 @@ return { inject = { session = true }, setup = function(ctx)
 
     function service:admit(identity, session_id, is_continuation)
         local id = present(session_id) and session_id or identity.session_id
+        if present(session_id) and not agents[id] then self:restore(id) end
         local agent = agents[id]
         if not agent then
             if present(session_id) then fail("session_not_found") end
+            local header = Values.copy(identity, 32)
+            header.turn_id, header.root_turn_id = nil, nil
+            header.root_session_id = present(identity.root_session_id) and identity.root_session_id or id
+            ctx.session.register(header)
             local root_id = present(identity.root_session_id) and identity.root_session_id or id
             local tree = trees[root_id]
             if not tree then
@@ -74,11 +100,15 @@ return { inject = { session = true }, setup = function(ctx)
         self:schedule(agent)
     end
 
-    function service:take(session_id)
-        local agent = self:require_agent(session_id)
-        local inbox = agent.inbox
-        agent.inbox = {}
-        return inbox
+    function service:pending(session_id)
+        return Values.copy(self:require_agent(session_id).inbox, 64)
+    end
+
+    function service:acknowledge(session_id, run_id)
+        local inbox = self:require_agent(session_id).inbox
+        for index, notification in ipairs(inbox) do
+            if notification.source.run_id == run_id then table.remove(inbox, index); return end
+        end
     end
 
     function service:continue_input(session_id)
@@ -94,7 +124,9 @@ return { inject = { session = true }, setup = function(ctx)
 
     function service:roots()
         local roots = {}
-        for _, tree in pairs(trees) do roots[#roots + 1] = tree.root_session_id end
+        for _, tree in pairs(trees) do
+            if agents[tree.root_session_id].is_accepted then roots[#roots + 1] = tree.root_session_id end
+        end
         table.sort(roots)
         return roots
     end

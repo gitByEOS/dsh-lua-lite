@@ -34,6 +34,10 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 
 预览版已验证的切片和证据见[CLI 契约](tests/contracts/cli_contract.md)、[工具契约](tests/contracts/tools_contract.md)。首版全量门禁仍有未实现的验收锚点，不能以预览提交代替发布验收。
 
+### 持久化设计边界
+
+[项目存储设计](docs/designs/D-PS-001-project-storage.md)规划会话事件真源、append／flush耐久边界、根子历史查询、附件与显式导出；[上游映射](docs/upstream/dsh-port-map.md#持久化语义对账目标与有意差异)区分DSH服务语义和本地项目事务增强。`project_home`、`history`、`export`及跨进程`--session`均未实现，设计示例不是当前可运行命令；现有安装与运行方式不变。
+
 ## 原规划首版门槛
 
 由 Lua 插件提供轮次、模型、工具、权限、会话与委派，移除必需提供方时拒绝启动。首版保持本地子代理、同批工具并行、同一 Lua 插件的独立调用可重叠，以及指定轮次及其后代取消。发布 CLI 支持流式验收；后端不依赖 CLI 或 TUI，但必须运行 Lua。上游变更按[移植映射](docs/upstream/dsh-port-map.md)对账，未移植或有意不同的行为明确记录。

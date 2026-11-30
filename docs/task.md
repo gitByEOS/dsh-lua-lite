@@ -2,7 +2,6 @@
 按[四项核心诉求](core-requirements.md)递进。本文件只记队列状态。一次只领取一项；中途交接或派发写入 [task_progress.md](task_progress.md)。上游 DSH 仅作只读对照。
 
 ## 未领取
-- [ ] TASK-011: 实现 Cursor 式项目存储、父子事件事务、附件与导出
 - [ ] TASK-012: 实现独立 TUI 输入、视图模型与结构化审批
 - [ ] TASK-013: 对照上游并执行首版全部验收，确认嵌入与独立渠道发布边界
 
@@ -29,6 +28,8 @@
   - 轮次1：以常驻独立进程池、调用级 Lua state 与模块快照实现默认 10 路可配滚动并发和独立能力许可，按调用 ID 原序回传模型，范围限 F-TL-001–003、005–014 与 F-CL-012；<dirs:README.md;docs;lua;src;tests;>
 - [x] TASK-010 [8a7ebf8]: 实现一级本地委派、供给预算与父子作用域取消
   - 轮次1：对齐DSH启动回执与异步完成通知，区分Agent树和turn及activation，统一工具执行与独立供给，覆盖来源停止和pending创建竞态，优菈第五轮Pass且安装包171项和41子测试通过，退役与TASK011持久及首版63失联不放行；<dirs:README.md;docs;lua;src;tests;>
+- [x] TASK-011 [afc51c4]: 实现 Cursor 式项目存储、父子事件事务、附件与导出
+  - 轮次1：优菈第四轮Pass，安装包252项且0跳过，换库打开被拒绝且另一份库未改；运行链映射create/open与逐会话句柄，与DSH无第二套生命周期。全量39项失联不放行首版；<dirs:README.md;docs;lua;src;tests;>
 
 ## 远期规划
 - [ ] 接入持久 Shell 后再对齐 DSH 权限预设：沙箱三态（`read-only` / `workspace-write` / `danger-full-access`）与审批策略分开，预设只做捆绑；CLI 默认仍只读，不对齐上游默认全放开。无 Shell 前不加第三档。

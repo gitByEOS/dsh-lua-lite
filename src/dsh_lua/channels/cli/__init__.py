@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import json
 import math
 import os
 import re
@@ -32,7 +33,24 @@ _MESSAGES = {
     "invalid_turn_input": "请输入非空提示词和有效的会话标识",
     "invalid_image": "图片必须是可读取的普通 JPEG 或 PNG 文件，且不超过 5 MiB",
     "image_budget_exceeded": "每轮最多八张图片，图片总计不超过 20 MiB",
-    "session_not_found": "找不到会话；当前版本不支持跨进程恢复",
+    "session_not_found": "找不到指定项目内的会话",
+    "project_not_found": "找不到指定项目，请检查项目标识和数据目录",
+    "project_in_use": "项目正由另一进程执行，请稍后重试",
+    "invalid_project_home": "数据目录无效，请检查 DSH_LUA_HOME",
+    "invalid_project_id": "项目标识无效",
+    "invalid_session_id": "会话标识无效",
+    "session_project_mismatch": "会话不属于指定项目",
+    "subagent_not_resumable": "子会话不能续聊或作为整树查询的根",
+    "invalid_max_bytes": "导出字节上限必须是正整数",
+    "export_too_large": "导出内容超过指定字节上限",
+    "storage_result_unknown": "无法确认存储操作已完成；请勿自动重试",
+    "storage_corrupt": "项目数据损坏，无法完整读取",
+    "storage_error": "无法访问项目数据，请检查数据目录",
+    "unsupported_storage_version": "项目数据格式不受当前版本支持",
+    "invalid_request": "项目、会话或查询参数无效",
+    "invalid_storage_path": "数据目录或项目路径不符合安全要求",
+    "asset_not_found": "会话引用的附件不存在",
+    "asset_integrity_error": "会话附件校验失败，无法完整读取或导出",
     "permission_denied": "没有执行该操作的权限",
     "host_operation_failed": "无法完成模型传输，请检查端点和模型配置",
     "turn_cancelled": "轮次已取消",
@@ -65,7 +83,7 @@ def _positive_seconds(value: str) -> float:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="dsh-lua", description="运行一个 Lua 智能体轮次")
+    parser = argparse.ArgumentParser(prog="dsh-lua", description="运行智能体并查看会话历史")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="在工作区运行一轮")
     run.add_argument("--workspace", type=Path, required=True, help="工作区目录")
@@ -81,7 +99,30 @@ def _parser() -> argparse.ArgumentParser:
                      help="只读工具并发上限，默认10；可通过 DSH_MAX_PARALLEL_TOOL_CALLS 设置")
     run.add_argument("--write-timeout", type=_positive_seconds, default=5.0, help="单次写出期限（秒）")
     run.add_argument("prompt", help="本轮提示词")
+    history = commands.add_parser("history", help="查看已提交的会话历史，无需模型配置")
+    queries = history.add_subparsers(dest="history_command", required=True)
+    listing = queries.add_parser("list", help="列出项目内的根会话与子会话")
+    showing = queries.add_parser("show", help="查看会话事实或完整会话树")
+    exporting = commands.add_parser("export", help="将完整会话树和附件导出至项目私有目录")
+    for query in (listing, showing, exporting):
+        query.add_argument("--project", required=True, help="历史所属项目标识")
+        query.add_argument("--format", choices=("text", "jsonl"), default="text", help="输出格式")
+        query.add_argument("--write-timeout", type=_positive_seconds, default=5.0, help="单次写出期限（秒）")
+    showing.add_argument("--session", required=True, help="根会话或子会话标识")
+    showing.add_argument("--tree", action="store_true", help="按根会话查看整树事实")
+    exporting.add_argument("--session", required=True, help="待导出根会话标识")
+    exporting.add_argument("--max-bytes", required=True, type=_positive_int, help="含附件的导出字节上限")
     return parser
+
+
+def _project_home() -> Path:
+    home = os.environ.get("DSH_LUA_HOME", "~/.dsh-lua")
+    if not home.strip() or "\x00" in home:
+        raise ApplicationError("invalid_project_home")
+    try:
+        return Path(home).expanduser()
+    except RuntimeError:
+        raise ApplicationError("invalid_project_home") from None
 
 
 def _parse_model(value: str | None) -> tuple[str, int | None]:
@@ -161,6 +202,7 @@ async def _turn(args, client, output, interrupted):
     try:
         transport = make_transport(client, args.endpoint, args.model, args.api_key, effort=args.effort)
         spec = ApplicationSpec(model_transport=transport, workspace=args.workspace.resolve(),
+                               project_home=_project_home(),
                                permission_mode=args.permission_mode, max_context=args.max_context,
                                max_steps=args.max_steps, max_parallel_tool_calls=args.max_parallel_tool_calls)
         async with open_application(spec) as app:
@@ -175,7 +217,78 @@ async def _turn(args, client, output, interrupted):
 
 
 _INPUT_ERRORS = {"invalid_turn_input", "invalid_value", "invalid_workspace", "session_not_found",
-                 "invalid_auth_token", "invalid_max_steps", "invalid_max_parallel_tool_calls"}
+                 "invalid_auth_token", "invalid_max_steps", "invalid_max_parallel_tool_calls",
+                 "invalid_project_home", "invalid_project_id", "invalid_session_id", "invalid_max_bytes",
+                 "invalid_request", "invalid_storage_path",
+                 "project_not_found", "project_in_use", "session_project_mismatch", "subagent_not_resumable"}
+
+
+async def _tree_history(app, args):
+    events, cursor = [], 0
+    while True:
+        page = await app.invoke("read_tree_events", {
+            "project_id": args.project, "root_session_id": args.session,
+            "after_event_id": cursor, "limit": 1000,
+        })
+        if not page["events"]:
+            return {**page, "project_id": args.project, "root_session_id": args.session, "events": events}
+        events.extend(page["events"])
+        cursor = page["next_after_event_id"]
+
+
+async def _query(app, args):
+    payload = {"project_id": args.project}
+    if args.command == "export":
+        return await app.invoke("export_transcript", {
+            **payload, "root_session_id": args.session, "max_bytes": args.max_bytes,
+        })
+    if args.history_command == "list":
+        return await app.invoke("list_sessions", payload)
+    if args.tree:
+        return await _tree_history(app, args)
+    return await app.invoke("read_session", {**payload, "session_id": args.session})
+
+
+def _export_failure_details(args, error):
+    if args.command != "export" or not isinstance(error, ApplicationError) or error.code != "storage_result_unknown":
+        return {}
+    details = error.details
+    if not isinstance(details, dict) or not isinstance(details.get("path"), str):
+        return {}
+    if any(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is None for value in (args.project, args.session)):
+        return {}
+    try:
+        path = Path(details["path"]).resolve()
+        expected = (_project_home().resolve() / "projects" / args.project / "agent-transcripts" / args.session)
+        if expected.resolve() == expected and path.parent == expected:
+            return {"path": str(path)}
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return {}
+
+
+async def _history(args, output) -> int:
+    result = None
+    try:
+        async with open_application(ApplicationSpec(profile="history", project_home=_project_home())) as app:
+            value = await _query(app, args)
+            result = {"state": "succeeded", **value}
+    except (ApplicationError, ExceptionGroup) as error:
+        code = error.code if isinstance(error, ApplicationError) else "application_failed"
+        _diagnose(_MESSAGES.get(code, _MESSAGES["application_failed"]))
+        result = {"state": "failed", "code": code, **_export_failure_details(args, error)} if result is None else {
+            **result, "state": "failed", "code": code, "cleanup_code": code,
+        }
+        await output.result(result)
+        return 2 if code in _INPUT_ERRORS else 1
+    status = 0 if result["state"] == "succeeded" else 1
+    if status:
+        _diagnose(_MESSAGES.get(result.get("code"), _MESSAGES["application_failed"]))
+    if output.format == "text":
+        await output._write(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    else:
+        await output.result(result)
+    return status
 
 
 async def _run(args, output) -> int:
@@ -217,7 +330,8 @@ def main(argv=None) -> int:
         return 2
     try:
         with output_mode(1):
-            return asyncio.run(_run(args, Output(args.format, args.write_timeout)))
+            command = _run if args.command == "run" else _history
+            return asyncio.run(command(args, Output(args.format, args.write_timeout)))
     except OutputError as error:
         _diagnose(str(error))
         return 1

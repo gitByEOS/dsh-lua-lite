@@ -65,6 +65,32 @@ async with open_application(spec) as app:
 
 通知在父下一步骤或后续turn被采纳，按会话事实重建模型输入；不能把子最终答案回填原subagent的启动回执。`max_steps`继续每轮独立，不新增必需RunBudget或grant配置。跨进程树观察与通知恢复归TASK-011。
 
+### 持久执行与只读查询（目标接口）
+
+执行与历史查询复用同一会话定义，按profile显式选择资源，避免查询时启动Agent；持久化取舍见[D-PS-001](D-PS-001-project-storage.md)，当前可用接口以README为准。Python不建立第二套历史业务框架。
+
+| 入口 | 规划契约 |
+|---|---|
+| `ApplicationSpec.project_home`（Path或None） | 显式存储home，省略为`~/.dsh-lua`；库不自行读`DSH_LUA_HOME`，CLI解析后传入；合法路径和访问类型在宿主校验 |
+| `workspace=None` | 保留现有纯模型嵌入能力；持久backend绑定该home的唯一空工作区项目，`workspace_path=null`，不以cwd补路径、不开放文件工具、不退回内存 |
+| `profile="backend"` | 显式装配持久提供方与checkpoint策略；有执行请求才取得项目写权；不是查询历史的必经路径 |
+| `profile="history"` | 用现有profile选择机制只装配存储读、Lua查询及导出服务，不装模型、Agent循环或工具worker；不建项目、不取写锁、不恢复 |
+| `app.invoke("project_info", {})` | 执行侧读取已绑定的project_id和workspace绑定；查询profile必须显式传入project_id定位已登记项目，不凭cwd猜绑定 |
+| `list_sessions` | 查询侧参数`{project_id}`，只列该项目根／子元数据及创建来源，不创建Agent |
+| `read_session` | 参数`{project_id, session_id}`，返回header及已提交原事实；不持久修复未闭合尾部 |
+| `read_events` | 参数`{project_id, session_id, after_seq, limit}`，after_seq为含义明确的排他游标，0表示本地首事件之前，limit为正整数 |
+| `read_tree_events` | 参数`{project_id, root_session_id, after_event_id, limit}`，只含所属树已提交事实；项目游标排他、0表示开始，过滤跳号正常 |
+| `export_transcript` | 查询侧参数为`{project_id, root_session_id, max_bytes}`，max_bytes为调用方显式正整数；同水位根子日志和附件发布至该项目导出目录，不接受任意输出路径 |
+| `app.invoke("resume_session", {session_id})` | 执行侧显式加载根及其已登记子并修复未闭合事实，不提交用户输入、不自动唤醒模型；已有活跃根不重新修复 |
+| 既有`start_turn(RunInput(session_id=...))` | ID必须为所绑定项目根会话；新进程取得写权后只恢复该根及已登记子，修复本身不执行模型；用户本次显式输入另开新turn，子仍报`subagent_not_resumable` |
+| `read_model_request(project_home, project_id, event_id)` | 公开异步只读数据原语，返回指定私有请求记录的已定字段与原附件字节；不打开Lua、不派生消息、不读凭据、不启动模型／工具，不是一套历史业务服务 |
+
+只读操作的project_id显式传入payload，不新增第二个项目绑定配置字段；调用方必须在受限home内定位，跨项目session或未知字段拒绝。逐会话与逐树分页分别使用持久seq／event_id，返回`events`及对应`next_after_seq`或`next_after_event_id`，只按已交付行推进；当前`observe`的传输cursor不能跨进程复用。历史profile不模拟运行中Agent状态，不把未闭合记录伪造为持久取消。CLI和嵌入的历史视图只调用同一Lua查询服务；零Lua请求重建是按事件键读取已定数据的例外原语，不在Python实现第二次消息投影。
+
+持久backend在发布accepted、普通事实及终态前确认相应提交，preview除外；`result()`失败须保留提交或收尾错误，不能把磁盘失败改成内存成功。`aclose()`先阻止新准入并等待所属树取消及提交，再关闭存储句柄／写锁；历史profile关闭只释放读／导出资源。查询不受执行侧工作区写权限扩大授权，项目私有文件与对象读取仍要校验归属。
+
+同一项目只容许一个写宿主，原来同进程多应用的并发能力在持久执行中受这一显式约束；不同project_home或项目隔离，读者可与写者并存。自定义非轮次应用不被强制创建项目。新增接口使用现有Cordis装配、作用域和生命周期，不添加通用SQL、Outbox或ReplayEngine。
+
 ### 核心思路
 
 **嵌入 API 是 Lua 服务图的调用入口，不是第二个运行时。** 调用方通过 profile、bundle、条目覆盖与服务作用域配置模型、工具、权限、提示词和委派。CLI、TUI 与外部应用都走这个入口；不能直接注册到活动调度器、写库或调用 worker。
@@ -114,3 +140,4 @@ channels/tui ────┘                                    └→ Python �
 |---|---|---|
 | 2026-11-24 | 首版规划 | 后端优先交付，但其业务控制面仍是 Lua Cordis |
 | 2026-11-27 | 按现码复核 | 身份为 `{session_id, turn_id}`；`max_steps` 可配；加插件走组合条目 |
+| 2026-11-30 | 修订 | 保留无workspace，通过显式装配区分执行和只读资源；零Lua重建仅读已定事实，不另建Python业务框架 |

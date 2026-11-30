@@ -118,6 +118,12 @@ class EmbeddedRuntime:
             code = "host_operation_failed"
             if name == "turn.model_next" and isinstance(error, ModelGatewayError):
                 code = error.code
+            if name.startswith("turn.storage_") and isinstance(error, ApplicationError):
+                details = {"code": error.code, "operation": name}
+                if isinstance(error.details, dict):
+                    details.update({key: value for key, value in error.details.items()
+                                    if key in ("path", "digest") and isinstance(value, str)})
+                return False, self.encode(details)
             if name in ("turn.model_open", "turn.model_next") and isinstance(error, ApplicationError) and error.code == "turn_interrupted":
                 code = error.code
             return False, self._lua.table(code=code, operation=name)
@@ -152,6 +158,6 @@ class EmbeddedRuntime:
         """按宿主请求推进一次 Lua 服务调用。"""
         return await self._drive(self._runtime.invoke(operation, encoded), internal)
 
-    async def close(self) -> None:
+    async def close(self, internal: InternalOperation | None = None) -> None:
         """推进 Lua 根的卸载直至完成或报告失败。"""
-        await self._drive(self._runtime.close())
+        await self._drive(self._runtime.close(), internal)

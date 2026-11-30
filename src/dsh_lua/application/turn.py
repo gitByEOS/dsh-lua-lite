@@ -188,7 +188,7 @@ class TurnDriver:
         if operation == "clock":
             return sample_clock()
         if operation == "identity":
-            return dict(self.identity)
+            return {**self.identity, "permission_mode": self.permission_mode}
         if operation == "frame":
             assert isinstance(payload, dict)
             self.publish(payload)
@@ -197,6 +197,8 @@ class TurnDriver:
             await self.signal.wait()
             self.signal.clear()
             return None
+        if operation == "model_options":
+            return dict(getattr(self.transport, "request_options", {}))
         if operation == "model_open":
             await self._open_model(payload)
             return None

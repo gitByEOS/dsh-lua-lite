@@ -254,4 +254,5 @@ def make_transport(client, endpoint: str, model: str, api_key: str | None, *, ef
             async for event in _stream_responses(response):
                 yield event
 
+    transport.request_options = {"model": model, **({"effort": effort} if effort is not None else {})}
     return transport

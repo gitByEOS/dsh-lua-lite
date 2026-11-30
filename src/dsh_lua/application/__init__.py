@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Coroutine, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from pathlib import Path
 from uuid import uuid4
 
 from dsh_lua.api import MAX_CONTEXT, ApplicationError, ApplicationSpec, RunInput, Value
@@ -15,6 +16,7 @@ from dsh_lua.application.trace import sample_clock
 from dsh_lua.bootstrap import EmbeddedRuntime, check_text
 from dsh_lua.host.image_input import ImageBudget, validate_images
 from dsh_lua.host.tool_process import ToolProcesses
+from dsh_lua.host.project_store import ProjectStore
 
 
 _drivers: ContextVar[tuple[Application, ...]] = ContextVar("dsh_lua_drivers", default=())
@@ -52,6 +54,10 @@ class Application:
         self._max_context = spec.max_context
         self._max_steps = spec.max_steps
         self._tools = tools
+        self._store = ProjectStore(spec.project_home, spec.workspace)
+        self._storage_failure = None
+        self._storage_generation = 0
+        self._storage_changed = asyncio.Event()
         self._permission_mode = spec.permission_mode
         self._model_slots = asyncio.Semaphore(spec.max_parallel_model_calls)
         self._trees = TreeTasks()
@@ -102,6 +108,8 @@ class Application:
             raise ApplicationError("application_closed")
         if not self._is_turn_backend:
             raise ApplicationError("turn_backend_missing")
+        if self._storage_failure is not None:
+            raise self._storage_failure
         assert self._runtime is not None
         return self._runtime
 
@@ -246,7 +254,71 @@ class Application:
             return {"state": "accepted"}
         return await self._control_host(operation, payload)
 
+    async def _storage_write(self, operation, *arguments):
+        if self._storage_failure is not None:
+            raise self._storage_failure
+        try:
+            result = await operation(*arguments)
+        except ApplicationError as error:
+            if error.code.startswith("storage"):
+                self._storage_failure = error
+            raise
+        self._storage_generation += 1
+        self._storage_changed.set()
+        return result
+
     async def _control_host(self, operation: str, payload: Value) -> Value:
+        if operation == "storage_info":
+            return await self._store.info()
+        if operation == "storage_service":
+            return await self._store.service(payload["operation"], payload["payload"])
+        if operation == "storage_handle":
+            name = payload["operation"]
+            if name in ("append", "flush"):
+                return await self._storage_write(self._store.handle, name, payload["payload"])
+            return await self._store.handle(name, payload["payload"])
+        if operation == "storage_append_batch":
+            return await self._storage_write(self._store.append_batch, payload["events"])
+        if operation == "storage_frame":
+            self._trees.publish(payload["root_session_id"], payload)
+            return None
+        if operation == "storage_generation":
+            return self._storage_generation
+        if operation == "storage_wait":
+            if self._closing is not None:
+                raise ApplicationError("application_closed")
+            while self._storage_generation == payload["generation"]:
+                if self._closing is not None:
+                    raise ApplicationError("application_closed")
+                self._storage_changed.clear()
+                if self._storage_generation == payload["generation"]:
+                    await self._storage_changed.wait()
+            return self._storage_generation
+        if operation == "storage_flush":
+            if self._storage_failure is not None:
+                raise self._storage_failure
+            try:
+                return await self._store.flush()
+            except ApplicationError as error:
+                self._storage_failure = error
+                raise
+        if operation == "storage_load_tree":
+            try:
+                tree = await self._store.load_tree(payload["root_session_id"])
+            except ApplicationError as error:
+                if error.code == "invalid_request":
+                    raise ApplicationError("session_not_found") from error
+                raise
+            for header in tree["headers"]:
+                identity = {key: header[key] for key in (
+                    "session_id", "root_session_id", "depth", "parent_session_id",
+                    "parent_turn_id", "parent_call_id", "run_id") if header.get(key) is not None}
+                identity["root_turn_id"] = uuid4().hex
+                self._agents[header["session_id"]] = {"identity": identity,
+                    "permission_mode": header["permission_mode"]}
+            return tree
+        if operation == "storage_query":
+            return await self._store.query(payload["operation"], payload["payload"])
         if operation == "clock":
             return sample_clock()
         if operation == "control":
@@ -316,22 +388,29 @@ class Application:
         runtime = self._runtime
         assert runtime is not None
         try:
-            if self._is_turn_backend:
+            if self._is_turn_backend and self._storage_failure is None:
                 await runtime.invoke("close_turns", runtime.encode(None), self._control_host)
+            if self._storage_failure is not None:
+                for driver in tuple(self._turns.values()):
+                    driver.wake(True)
             while self._invocations:
                 await asyncio.wait(tuple(self._invocations))
-            await runtime.close()
+            await runtime.close(self._control_host)
         finally:
             try:
                 await self._tools.aclose()
             finally:
-                self._runtime = None
+                try:
+                    await self._store.close()
+                finally:
+                    self._runtime = None
 
     async def aclose(self) -> None:
         """停止接纳并等待在途调用；重复关闭观察同一个释放结果。"""
         self._check_access()
         if self._closing is None:
             self._closing = asyncio.create_task(self._drive(self._close()))
+            self._storage_changed.set()
         await _settle(self._closing)
 
     async def _open(self, spec: ApplicationSpec) -> None:
@@ -365,7 +444,13 @@ async def open_application(spec: ApplicationSpec):
     if spec.max_parallel_model_calls is None:
         raise ApplicationError("invalid_max_parallel_model_calls")
     runtime = EmbeddedRuntime(spec)
-    tools = ToolProcesses(spec.workspace, spec.permission_mode,
+    workspace = None
+    if spec.workspace is not None:
+        try:
+            workspace = Path(spec.workspace).expanduser().resolve(strict=True)
+        except (OSError, ValueError, TypeError, RuntimeError) as error:
+            raise ApplicationError("invalid_workspace") from error
+    tools = ToolProcesses(workspace, spec.permission_mode,
                           max_parallel_tool_calls=parallel, tool_modules=spec.tool_modules)
     if spec.max_parallel_capability_calls is not None:
         tools.capability_slots = asyncio.Semaphore(spec.max_parallel_capability_calls)

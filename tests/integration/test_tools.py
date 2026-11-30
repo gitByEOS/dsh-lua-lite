@@ -217,6 +217,53 @@ def test_ac_tl_003(tmp_path, monkeypatch):
     cancelled_round(tmp_path, monkeypatch)
 
 
+def test_ac_tl_004(tmp_path, monkeypatch):
+    async def run():
+        from dsh_lua.application.turn import TurnDriver
+        entered = asyncio.Event()
+        home = tmp_path.parent / (tmp_path.name + "-history")
+        drivers = []
+        next_tool = TurnDriver._next_tool
+
+        async def hold(self, operation, arguments):
+            entered.set()
+            await asyncio.Event().wait()
+
+        async def track(self):
+            drivers.append(self)
+            return await next_tool(self)
+
+        async def model(_):
+            yield preview_calls("late")
+
+        monkeypatch.setattr(ToolProcesses, "apply", hold)
+        monkeypatch.setattr(TurnDriver, "_next_tool", track)
+        async with open_application(ApplicationSpec(project_home=home, workspace=tmp_path, model_transport=model)) as app:
+            handle = await app.start_turn(RunInput("取消后的迟到结果不再结算"))
+            await asyncio.wait_for(entered.wait(), 5)
+            await app.cancel_turn(handle.session_id, handle.turn_id)
+            assert (await handle.result())["state"] == "cancelled"
+            project = (await app.invoke("project_info", {}))["project_id"]
+            before = await app.invoke("read_session", {"project_id": project, "session_id": handle.session_id})
+            async def late():
+                return {"state": "succeeded", "value": {"text": "迟到正文"}}
+            job = asyncio.create_task(late())
+            await job
+            from dsh_lua.application.trace import ExecutionTiming
+            timing = ExecutionTiming()
+            drivers[-1].jobs[job] = "late", timing
+            received = await drivers[-1]._next_tool()
+            assert received["result"]["state"] == "succeeded"
+            after = await app.invoke("read_session", {"project_id": project, "session_id": handle.session_id})
+            assert after == before
+        async with open_application(ApplicationSpec(project_home=home, profile="history")) as reader:
+            stored = await reader.invoke("read_session", {"project_id": project, "session_id": handle.session_id})
+        results = [event for event in stored["events"] if event["kind"] == "tool_result" and event["call_id"] == "late"]
+        assert len(results) == 1 and results[0]["result"]["state"] == "cancelled"
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
 def test_ac_cl_018(tmp_path, monkeypatch):
     trace = cancelled_round(tmp_path, monkeypatch)["trace"]
     started, other, queued = trace["tool_calls"]

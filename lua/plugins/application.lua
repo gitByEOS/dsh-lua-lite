@@ -6,7 +6,7 @@ local function fail(code)
 end
 
 return {
-    inject = { agent_loop = true, agent = true, subagent = true },
+    inject = { agent_loop = true, agent = true, subagent = true, session_query = true, session_persistence = true },
     setup = function(ctx)
         assert(type(ctx.agent_loop) == "function", "缺少轮次提供方")
 
@@ -22,7 +22,7 @@ return {
                 host.await("turn.tree_wait", { session_id = session_id })
             until host.await("turn.tree_state", { session_id = session_id }).is_settled
                 and agent.state == "idle" and ctx.subagent:is_settled(session_id)
-            return Values.copy(agent.latest, 64)
+            return agent.latest and Values.copy(agent.latest, 64) or host.null
         end
 
         local function stop_tree(session_id)
@@ -38,15 +38,37 @@ return {
             return true
         end
 
+        local function follow(operation, input)
+            local session_id = operation == "read_events" and input.session_id or input.root_session_id
+            local agent = ctx.agent:require_agent(session_id)
+            local project = ctx.session_persistence:info()
+            local payload = Values.copy(input, 16)
+            payload.project_id = project.project_id
+            repeat
+                local generation = host.await("turn.storage_generation", {})
+                local page = ctx.session_query(operation, payload)
+                if #page.events > 0 or host.await("turn.tree_state", { session_id = agent.root_session_id }).is_settled then
+                    return page
+                end
+                host.await("turn.storage_wait", { generation = generation })
+            until false
+        end
+
         local routes = {
             wait = function(input) return wait(input.session_id) end,
             observe = function(input)
                 ctx.agent:require_agent(input.session_id)
                 return host.await("turn.tree_observe", input)
             end,
+            follow_events = function(input) return follow("read_events", input) end,
+            follow_tree_events = function(input) return follow("read_tree_events", input) end,
             list_agents = function(input) return ctx.agent:list(input.session_id) end,
             agent_history = function(input) return ctx.agent:history(input.session_id) end,
             get_delegation = function(input) return ctx.subagent:get(input) end,
+            resume_session = function(input)
+                ctx.agent:restore(input.session_id)
+                return ctx.agent:list(input.session_id)
+            end,
             interrupt_agent = function(input)
                 ctx.agent:require_agent(input.session_id)
                 return ctx.agent_loop("interrupt_agent", input)
@@ -71,12 +93,18 @@ return {
             end,
         }
         ctx:provide("application", function(operation, input)
+            if operation == "project_info" then return ctx.session_persistence:info() end
+            local queried, is_query = ctx.session_query(operation, input)
+            if is_query then return queried end
             local route = routes[operation]
             if not route then return ctx.agent_loop(operation, input) end
             host.await("turn.control")
             input = input or {}
             if type(input) ~= "table" then fail("invalid_application_input") end
-            if operation ~= "close_turns" and operation ~= "get_delegation"
+            if operation == "follow_tree_events" and (type(input.root_session_id) ~= "string" or input.root_session_id == "") then
+                fail("invalid_application_input")
+            end
+            if operation ~= "close_turns" and operation ~= "get_delegation" and operation ~= "follow_tree_events"
                 and (type(input.session_id) ~= "string" or input.session_id == "") then
                 fail("invalid_application_input")
             end

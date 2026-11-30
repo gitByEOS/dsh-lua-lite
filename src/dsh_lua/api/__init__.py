@@ -70,6 +70,7 @@ class ApplicationSpec:
     host_operations: Mapping[str, HostOperation] = field(default_factory=dict)
     model_transport: ModelTransport | None = None
     workspace: Path | None = None
+    project_home: Path | None = None
     permission_mode: str = "read-only"
     max_context: int | None = None
     max_steps: int | None = None

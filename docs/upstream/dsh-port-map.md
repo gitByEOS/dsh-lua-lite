@@ -10,7 +10,10 @@
 | [dsh-agent](../../../deepseek-harness/packages/core/agent/package.json)、[dsh-agent-loop](../../../deepseek-harness/packages/core/agent-loop/package.json) | `agent`、`agent-loop` | 首版，轮次、步骤、取消和依赖卸载；未实测 |
 | [dsh-llm](../../../deepseek-harness/packages/llm/llm/package.json)、[dsh-llm-deepseek](../../../deepseek-harness/packages/llm/llm-deepseek/package.json)、[dsh-system-prompt](../../../deepseek-harness/packages/core/system-prompt/package.json) | `llm`、`llm-deepseek`、`system-prompt` | 首版，模型流、工具定义装配与输入留痕；未实测 |
 | [dsh-tools](../../../deepseek-harness/packages/core/tools/package.json)、[dsh-permission-presets](../../../deepseek-harness/packages/interaction/permission-presets/package.json) | `tools`、`permission-policy`、`tool-preview` | 首版，批次、调用结算、基础许可与审批；完整权限预设未承诺 |
-| [dsh-session](../../../deepseek-harness/packages/core/session/package.json)、[dsh-session-persistence-sqlite](../../../deepseek-harness/packages/session/session-persistence-sqlite/package.json) | `session`、`session-storage-sqlite` | 首版按存储服务移植；项目布局、库与导出格式有意不同，不读写原版数据 |
+| [dsh-session](../../../deepseek-harness/packages/core/session/package.json)、[dsh-session-persistence](../../../deepseek-harness/packages/session/session-persistence/package.json)、[SQLite提供方](../../../deepseek-harness/packages/session/session-persistence-sqlite/package.json) | `session`、`session_persistence`、`session-persistence-sqlite` | 目标为事件真源与create/open/read/append/flush/close句柄；物理项目布局有意不同，不读写原版数据，持久行为未实现 |
+| [dsh-session-checkpoint-policy](../../../deepseek-harness/packages/session/session-checkpoint-policy/package.json) | `session_checkpoint_policy` | 目标为模型／工具副作用前flush；本地公开持久事实也须先确认耐久，不能把上游内存append通知叫已落盘 |
+| [dsh-session-projection](../../../deepseek-harness/packages/session/session-projection/package.json)、[dsh-session-query](../../../deepseek-harness/packages/session-query/session-query/package.json) | 会话纯投影、`session_query` | 运行和历史读取共用事实定义，不新增Python历史业务内核；暂不扩展全文搜索、持久cache或Web路由 |
+| [dsh-attachment-local](../../../deepseek-harness/packages/attachment/attachment-local/package.json)、[dsh-session-log-export](../../../deepseek-harness/packages/session-query/session-log-export/package.json) | `attachment`、`session_export` | 目标为独立内容寻址对象和显式日志导出；本地格式、共同水位和原子发布保证有意不同，尚无动态持久化证据 |
 | [dsh-subagent](../../../deepseek-harness/packages/subagent/subagent/package.json)、[dsh-subagent-spawn-in-process](../../../deepseek-harness/packages/subagent/subagent-spawn-in-process/package.json)、[dsh-tool-subagent](../../../deepseek-harness/packages/subagent/tool-subagent/package.json) | `subagent`服务、`subagent-spawn-in-process`提供方、`tool-subagent`消费者 | TASK-010实例内启动回执＋异步通知、Agent树／turn／activation及活跃8／深度1已通过优菈第5轮；实际双端发布入口本地spawn动态切片通过。首版只本地一级，远程、续聊、冷恢复另记 |
 | [dsh-base](../../../deepseek-harness/packages/bundle/base/cordis.patch.yml) | `bundles/base`、`profiles/backend` | 映射已纳入插件的装配关系；不宣称整套 profile 等价 |
 | [dsh-hmr](../../../deepseek-harness/packages/boot/hmr/package.json)、[dsh-compaction-basic](../../../deepseek-harness/packages/compaction/compaction-basic/package.json)、[dsh-goal](../../../deepseek-harness/packages/goal/goal/package.json) | 按后续批次登记 | 自动热重载、压缩、目标不在首条切片；未移植 |
@@ -27,6 +30,23 @@
 | 额外预算 | 本次核对subagent／agent-loop模块未见同口径全树请求次数准入 | 不将累计16、在途4、64KiB子答案、5秒收尾固化默认；未来策略另立验收 |
 
 本地spawn异步路径已做动态发布入口对照：上游隔离构建sdk-minimal加正常patch装配subagent／spawn／tool，SDK首轮返回后显式session/wait；本地安装CLI。相同回环任务均4次模型请求，父先得启动回执、子屏障后放行，最终final-answer010且退出0。原始stdout与请求在`/var/folders/tk/v9rhdgr9509_1xpsntfggzq80000gn/T/dsh-lua-task010-mindrg1j`；不代表恢复、远程、完整权限或全部生命周期等价，不推进首版发布水位。TASK-009普通工具完成顺序事件与上游模型顺序提交差异保持已验收现状。
+
+## 持久化语义对账：目标与有意差异
+
+以下按固定基线源码核对，属于设计映射，不是动态行为通过记录；具体取舍见[D-PS-001](../designs/D-PS-001-project-storage.md)。
+
+| 行为 | 上游实现依据 | 本地目标／差异 |
+|---|---|---|
+| append与耐久 | [Session](../../../deepseek-harness/packages/core/session/src/index.ts)、[句柄](../../../deepseek-harness/packages/session/session-persistence/src/handle.ts)、[checkpoint](../../../deepseek-harness/packages/session/session-checkpoint-policy/src/index.ts) | 对齐接纳／flush区分；本地公开持久帧只发已确认提交事实，可组提交，不强制逐事件fsync |
+| 事件与状态 | [projection](../../../deepseek-harness/packages/session/session-projection/src/index.ts)、[SQLite schema](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/sqlite.ts) | 事件是真源，其余纯fold／索引；不预设多张权威业务表，也不移植无需求的Segment／fork／迁移分支 |
+| 项目与写权 | [路径](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/paths.ts)、[lease](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/lease.ts) | 上游共享库与逐会话写租约；本地随机项目ID、每项目库及项目单写者是既定范围差异；无workspace保留空绑定语义 |
+| 子完成 | [子manager](../../../deepseek-harness/packages/subagent/subagent/src/manager.ts)、[持久inbox](../../../deepseek-harness/packages/core/agent-loop/src/inbox.ts) | 上游清理后尽力通知；本地以同库事件批次保证子activation结束与父待消息原子／唯一，不另建Outbox生命周期 |
+| 恢复 | [resume](../../../deepseek-harness/packages/core/agent-loop/src/index.ts)、[repair](../../../deepseek-harness/packages/core/session/src/repair.ts) | 显式选择根、取得写权后修复所属未闭合事实；不全项目扫描或自动重跑，子一次性范围不扩展 |
+| 历史请求 | [request/header](../../../deepseek-harness/packages/core/session/src/types.ts) | 上游按header和surface重建；本地复用已有model_input保存一份私有完整请求事实，公开帧脱敏；零Lua重建仅读记录原字段，不建另一请求表／ReplayEngine |
+| 附件 | [本地对象](../../../deepseek-harness/packages/attachment/attachment-local/src/index.ts) | 对齐不可变对象与校验；保留本地原图JPEG／PNG及已有配额，不迁入图片变换和额外格式 |
+| 导出 | [archive](../../../deepseek-harness/packages/session-query/session-log-export/src/archive.ts) | 上游逐会话流式ZIP、无manifest、可列缺失附件；本地同水位manifest目录、原子发布、缺损整体拒绝是明确增强，不兼容双策略 |
+
+sdk-minimal的[发布组合](../../../deepseek-harness/packages/bundle/sdk-minimal/cordis.patch.yml)默认使用JSONL持久提供方与checkpoint-policy，并非SQLite。既有发布入口文本／spawn对照不能证明SQLite、跨会话事务、附件恢复或整树导出等价；新增行为需分别提供实际证据。
 
 ## 本地对账与轨迹输入
 

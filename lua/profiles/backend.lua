@@ -1,6 +1,9 @@
 return {
     plugins = {
         session = require("plugins.session"),
+        ["session-persistence-sqlite"] = require("plugins.session_persistence"),
+        ["session-query"] = require("plugins.session_query"),
+        ["history-application"] = require("plugins.history_application"),
         agent = require("plugins.agent"),
         subagent = require("plugins.subagent"),
         ["subagent-spawn-in-process"] = require("plugins.subagent_spawn_in_process"),
@@ -13,5 +16,11 @@ return {
         application = require("plugins.application"),
     },
     bundles = { backend = require("bundles.backend") },
-    profiles = { backend = { bundles = { "backend" } } },
+    profiles = {
+        backend = { bundles = { "backend" } },
+        history = { bundles = {}, overlay = {
+            { op = "add", id = "session-query", plugin = "session-query" },
+            { op = "add", id = "application", plugin = "history-application" },
+        } },
+    },
 }

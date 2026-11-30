@@ -1,4 +1,6 @@
 return {
+    { op = "add", id = "session-persistence-sqlite", plugin = "session-persistence-sqlite" },
+    { op = "add", id = "session-query", plugin = "session-query" },
     { op = "add", id = "session", plugin = "session" },
     { op = "add", id = "agent", plugin = "agent" },
     { op = "add", id = "subagent", plugin = "subagent" },

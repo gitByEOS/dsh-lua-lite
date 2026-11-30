@@ -59,6 +59,33 @@ CLI仍只接收一条用户prompt，不增加长期双工服务；同一次请�
 
 树观察与等待、子来源过滤、根turn预览重置已在安装版真实管道通过；普通轮次句柄仍不跨turn。旧AC-CL-008保留退役，027–029通过；已有TASK-009工具和流断言保持，完整发布门禁仍缺63项。
 
+### 持久会话与历史查询（目标接口）
+
+历史读取和导出复用[D-AP-001](D-AP-001-embeddable-application.md)的服务，不在CLI重新解释会话。用独立的一次性命令承接只读需求，避免为查看日志启动模型或引入长期服务；当前可用入口以README为准。
+
+```sh
+# 目标接口示意：使用显式项目身份，避免从当前目录猜历史归属
+DSH_LUA_HOME=/private/path/dsh-lua dsh-lua history list --project <project_id> --format jsonl
+DSH_LUA_HOME=/private/path/dsh-lua dsh-lua history show --project <project_id> --session <session_id> --format jsonl
+DSH_LUA_HOME=/private/path/dsh-lua dsh-lua history show --project <project_id> --session <root_id> --tree --format jsonl
+DSH_LUA_HOME=/private/path/dsh-lua dsh-lua export --project <project_id> --session <root_id> --max-bytes <正整数字节数> --format jsonl
+```
+
+| 行为 | 规划契约 |
+|---|---|
+| home | CLI读取`DSH_LUA_HOME`后显式传给`ApplicationSpec.project_home`，未设用`~/.dsh-lua`；不读取workspace配置、不扫描其他应用存储 |
+| `run --session` | 仍只接一条用户输入；已有根ID必须属于该规范workspace项目，取得写权后仅恢复该树，再以新turn执行用户输入；子ID不允许续聊；未知ID不新建替代会话 |
+| 项目定位 | 持久run接纳及最终结果附带真实`project_id`，与新增字段一起按本地帧契约声明；它不是新的会话身份，原session／turn及单result边界不变 |
+| `history list` | 使用history profile调用`list_sessions`，列本项目根子元数据与创建来源；不依赖workspace仍存在 |
+| `history show` | 不带`--tree`读指定根或子原事实；`--tree`要求根ID并按持久event_id呈现整树来源，包含主派发原文、各子工具调用／结果及正文，不执行或修复 |
+| `export` | 使用同一`export_transcript`服务，`--max-bytes`为显式正整数并计入附件；目标只能是项目内新导出目录；输出实际路径、共同水位与manifest，不能把未完成导出报成功 |
+| 输出 | 历史／导出默认可读text，`--format jsonl`输出一个版本化`result`，负载取相应服务返回值；不伪造accepted、preview、turn_id或执行trace，诊断只到stderr |
+| 退出 | 成功0；查询不可用、损坏、发布失败／未知1；参数、项目／会话归属拒绝2；历史查询或导出无模型请求，无需模型环境和令牌 |
+
+历史公开输出沿用脱敏投影，不包含图片base64、鉴权或私有provider续接材料；用户显式导出可能包含会话原文与私有运行记录，保持目录私有。查看历史不需要先启动`run`，也不通过Python再次实现消息投影；不增加独立`replay`命令或长期双向服务。精确请求重建是已定数据的只读API，见持久化契约。
+
+持久run的事实只有提交确认后才发出；模型／工具副作用前flush、终态与关闭前flush，失败不能继续执行或以stdout缓存冒充成功。普通append可缓冲／组提交，`preview`仍是可丢实时预览。关闭应用、排空全部来源持久事实后才写唯一result；管道失效仍不保证消费者收到终帧。
+
 ### 核心思路
 
 **CLI 是进程验收入口，不是库的唯一入口。** 发布命令和集成测试使用同一个入口与默认装配；无密钥测试将模型适配器指到回环假服务，用屏障控制模型与工具夹具，不在生产命令添加测试开关或任意 Python 导入选项。
@@ -109,3 +136,4 @@ SIGINT → CLI 停止本请求活动及后代 → 树收尾确认 → 退出码
 |---|---|---|
 | 2026-11-24 | 首版规划 | 必须从真实 CLI 子进程读到中间帧；仅在 Python 中遍历迭代器不算通过 |
 | 2026-11-27 | 按现码复核 | 固定 Responses 拼路径；`--config` 未交付；权限两档；`max_steps` 可配、默认不限制 |
+| 2026-11-30 | 修订 | 历史／导出复用嵌入服务；不新增replay框架或查询专用业务内核 |
