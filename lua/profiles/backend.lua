@@ -9,6 +9,7 @@ return {
         ["subagent-spawn-in-process"] = require("plugins.subagent_spawn_in_process"),
         ["tool-subagent"] = require("plugins.tool_subagent"),
         llm = require("plugins.llm"),
+        compaction = require("plugins.compaction"),
         tools = require("plugins.tools"),
         ["workspace-tools"] = require("plugins.workspace_tools"),
         ["permission-policy"] = require("plugins.permission_policy"),

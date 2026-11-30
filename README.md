@@ -30,6 +30,8 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 
 默认权限为只读；`workspace-write` 允许新建和按读取摘要编辑根目录文本，不授权 Shell。`--max-steps` 或 `DSH_MAX_STEPS` 可限制本轮模型往返，省略则不限制。多图可重复指定 `--image /path/reference.jpg`；模型也可调用 `read_image`。网关必须实际支持所选模型与图片输入；`[1m]` 只声明本地上下文上限，不向网关请求扩容。
 
+配置 `模型名[上限]` 或嵌入 `ApplicationSpec.max_context` 后，网关明确报告上下文超限时，后端会尝试在同一会话压缩旧历史，保留当前输入和最近完整工具交换，再重试当前步骤一次。摘要请求有次数及输出上限，不提前按比例压缩，不截断无法容纳的当前输入；原文与图片仍保留在日志和附件中。辅助模型记录标记 `purpose=compaction`，不会显示为普通回答；切片验收状态见[压缩契约](tests/contracts/compaction_contract.md)。
+
 工具并发默认 10，可用 `--max-parallel-tool-calls 1` 或 `DSH_MAX_PARALLEL_TOOL_CALLS=1` 调整；参数优先，非法值在模型请求前拒绝。每批 64 调用预算独立于并发容量，同批写操作仍与前后读取隔离。可信嵌入调用方通过 `ApplicationSpec(max_parallel_tool_calls=10, tool_modules={"tools.probe": "..."})` 传入应用级源码快照，模块必须是非空 UTF-8 和逻辑 Lua 名称；不从工作区加载代码。常驻进程复用不复用调用的 Lua state 或模块缓存，能力与取消边界见[工具设计](docs/designs/D-TL-001-parallel-tools.md)。此切片验收状态以契约执行记录为准。
 
 预览版已验证的切片和证据见[CLI 契约](tests/contracts/cli_contract.md)、[工具契约](tests/contracts/tools_contract.md)。首版全量门禁仍有未实现的验收锚点，不能以预览提交代替发布验收。
@@ -81,6 +83,7 @@ tests/
 | 持久化 | [D-PS-001](docs/designs/D-PS-001-project-storage.md) | [持久化](docs/features/persistence.md) | [持久化契约](tests/contracts/persistence_contract.md) |
 | 并行工具 | [D-TL-001](docs/designs/D-TL-001-parallel-tools.md) | [并行工具](docs/features/tools.md) | [工具契约](tests/contracts/tools_contract.md) |
 | 子代理 | [D-SA-001](docs/designs/D-SA-001-local-delegation.md) | [子代理](docs/features/subagents.md) | [子代理契约](tests/contracts/subagents_contract.md) |
+| 上下文切换 | [D-CP-001](docs/designs/D-CP-001-same-session-context-switch.md) | [上下文切换](docs/features/compaction.md) | [压缩契约](tests/contracts/compaction_contract.md) |
 | 终端界面 | [D-UI-001](docs/designs/D-UI-001-event-driven-tui.md) | [终端界面](docs/features/tui.md) | [终端界面契约](tests/contracts/tui_contract.md) |
 
 ## 交付顺序

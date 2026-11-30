@@ -395,7 +395,12 @@ class Application:
                     driver.wake(True)
             while self._invocations:
                 await asyncio.wait(tuple(self._invocations))
-            await runtime.close(self._control_host)
+            try:
+                await runtime.close(self._control_host)
+            except ApplicationError:
+                if self._storage_failure is not None:
+                    raise self._storage_failure from None
+                raise
         finally:
             try:
                 await self._tools.aclose()

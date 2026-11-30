@@ -16,7 +16,7 @@
 | [dsh-attachment-local](../../../deepseek-harness/packages/attachment/attachment-local/package.json)、[dsh-session-log-export](../../../deepseek-harness/packages/session-query/session-log-export/package.json) | `attachment`、`session_export` | 目标为独立内容寻址对象和显式日志导出；本地格式、共同水位和原子发布保证有意不同，尚无动态持久化证据 |
 | [dsh-subagent](../../../deepseek-harness/packages/subagent/subagent/package.json)、[dsh-subagent-spawn-in-process](../../../deepseek-harness/packages/subagent/subagent-spawn-in-process/package.json)、[dsh-tool-subagent](../../../deepseek-harness/packages/subagent/tool-subagent/package.json) | `subagent`服务、`subagent-spawn-in-process`提供方、`tool-subagent`消费者 | TASK-010实例内启动回执＋异步通知、Agent树／turn／activation及活跃8／深度1已通过优菈第5轮；实际双端发布入口本地spawn动态切片通过。首版只本地一级，远程、续聊、冷恢复另记 |
 | [dsh-base](../../../deepseek-harness/packages/bundle/base/cordis.patch.yml) | `bundles/base`、`profiles/backend` | 映射已纳入插件的装配关系；不宣称整套 profile 等价 |
-| [dsh-hmr](../../../deepseek-harness/packages/boot/hmr/package.json)、[dsh-compaction-basic](../../../deepseek-harness/packages/compaction/compaction-basic/package.json)、[dsh-goal](../../../deepseek-harness/packages/goal/goal/package.json) | 按后续批次登记 | 自动热重载、压缩、目标不在首条切片；未移植 |
+| [dsh-hmr](../../../deepseek-harness/packages/boot/hmr/package.json)、[dsh-compaction-basic](../../../deepseek-harness/packages/compaction/compaction-basic/package.json)、[dsh-goal](../../../deepseek-harness/packages/goal/goal/package.json) | 热重载、目标按后续批次；压缩见 [D-CP-001](../designs/D-CP-001-same-session-context-switch.md) | 热重载与目标未移植。压缩超限恢复切片已实现并经优菈Pass：同会话锁、明确超限、有界增量摘要、语义保留、成功原子批次及冷恢复；有意不做阈值预压／tokenMeter。回环53场景通过，不宣称与上游完整压缩行为动态等价 |
 
 ## TASK-010语义对账：实例内切片，非完整等价
 

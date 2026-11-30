@@ -1,5 +1,6 @@
 local host = require("bridge.host")
 local Batch = require("plugins.tool_batch")
+local Surface = require("plugins.session_surface")
 
 local function fail(code)
     error({ code = code }, 0)
@@ -13,18 +14,9 @@ local function is_text(value)
     return type(value) == "string" and value ~= "" and utf8.len(value) ~= nil
 end
 
-local function image_summaries(images)
-    if images == nil then return nil end
-    local summaries = host.array()
-    for index, image in ipairs(images) do
-        summaries[index] = { media_type = image.media_type, size_bytes = image.size_bytes, sha256 = image.sha256 }
-    end
-    return summaries
-end
-
 return {
     inject = { session = true, session_persistence = true, agent = true, subagent = true,
-        llm = true, permission_policy = true, tools = true },
+        llm = true, permission_policy = true, tools = true, compaction = true },
     setup = function(ctx)
         local session, model, policy = ctx.session, ctx.llm, ctx.permission_policy
         assert(type(session) == "table" and type(model) == "function" and type(policy) == "function",
@@ -70,69 +62,89 @@ return {
             return decision == "allow"
         end
 
-        local function request_model(turn, tools, step)
+        local function issue_code(issue)
+            return type(issue) == "table" and is_text(issue.code) and issue.code or "turn_failed"
+        end
+
+        local function request_model(turn, input, attempt)
             if not authorize(turn, { operation = "model" }) then
                 check_running(turn)
                 fail("permission_denied")
             end
-            local input = session.model_input(turn)
-            input.max_context = turn.max_context
-            if #tools > 0 then input.tools = tools end
-            local public_messages = host.array()
-            for index, message in ipairs(input.messages) do
-                public_messages[index] = { role = message.role, text = message.text,
-                    tool_calls = message.tool_calls, tool_call_id = message.tool_call_id, result = message.result,
-                    images = image_summaries(message.images), source = message.source }
-            end
             local options = host.await("turn.model_options")
-            local input_event = record(turn, "model_input", { messages = public_messages, tools = input.tools,
-                max_context = input.max_context, source_event_seqs = host.array({ turn.step_start_seq }),
-                _private = { request = input, options = options } })
+            attempt.input_seq = record(turn, "model_input", {
+                messages = Surface.public_messages(input.messages), tools = input.tools,
+                max_context = input.max_context, max_output_tokens = input.max_output_tokens,
+                purpose = input.purpose, compaction_id = input.compaction_id,
+                source_event_seqs = host.array({ turn.step_start_seq }),
+                _private = { request = input, options = options },
+            }).seq
             ctx.session_persistence:flush()
-            turn.model_input_seq = input_event.seq
-            local revision = 0
-            local stream_id = step == 1 and turn.turn_id or (turn.turn_id .. ":" .. step)
+            check_running(turn)
             local response = model(input, function(preview)
                 check_running(turn)
                 if not is_text(preview) then fail("invalid_model_response") end
-                revision = revision + 1
-                emit({ kind = "preview", stream_id = stream_id, revision = revision,
-                    session_id = turn.session_id, root_session_id = turn.root_session_id, turn_id = turn.turn_id, text = preview })
+                if input.purpose == "compaction" then return end
+                turn.preview_revision = (turn.preview_revision or 0) + 1
+                local stream_id = turn.step == 1 and turn.turn_id or (turn.turn_id .. ":" .. turn.step)
+                emit({ kind = "preview", stream_id = stream_id, revision = turn.preview_revision,
+                    session_id = turn.session_id, root_session_id = turn.root_session_id,
+                    turn_id = turn.turn_id, text = preview })
             end)
             if not is_text(response) and (type(response) ~= "table" or type(response.text) ~= "string"
                 or type(response.calls) ~= "table") then fail("invalid_model_response") end
             return response
         end
 
-        local function issue_code(issue)
-            return type(issue) == "table" and is_text(issue.code) and issue.code or "turn_failed"
-        end
-
-        local function model_step(turn, tools, step)
-            local is_success, response = pcall(request_model, turn, tools, step)
+        local function invoke_model(turn, input)
+            local attempt = {}
+            local is_success, response = pcall(request_model, turn, input, attempt)
             local is_closed, measured = pcall(host.await, "turn.model_close")
             local timing = is_closed and session.timing(turn, measured) or nil
-            turn.model_output_seq = nil
             if not is_success or not is_closed or turn.state == "cancelling" then
                 local code = turn.state == "cancelling" and "turn_cancelled" or issue_code(is_success and measured or response)
                 if code == "turn_interrupted" then turn.state, code = "cancelling", "turn_cancelled" end
-                local fields = { state = turn.state == "cancelling" and "cancelled" or "failed", code = code, timing = timing }
-                if turn.model_input_seq ~= nil then
-                    fields.source_event_seqs = host.array({ turn.model_input_seq })
-                    fields.output_kind = "failure"
-                    turn.model_output_seq = record(turn, "model_output", fields).seq
+                if attempt.input_seq ~= nil then
+                    record(turn, "model_output", { state = turn.state == "cancelling" and "cancelled" or "failed",
+                        code = code, timing = timing, output_kind = "failure", purpose = input.purpose,
+                        compaction_id = input.compaction_id, source_event_seqs = host.array({ attempt.input_seq }) })
                 end
-                error({ code = code }, 0)
+                error({ code = code, model_input_seq = attempt.input_seq }, 0)
             end
-            local kind = is_text(response) and "text" or "tool_calls"
             local ids = host.array()
             if type(response) == "table" and type(response.calls) == "table" then
                 for _, call in ipairs(response.calls) do ids[#ids + 1] = call.id end
             end
-            turn.model_output_seq = record(turn, "model_output", { state = "succeeded", output_kind = kind,
-                call_ids = ids, timing = timing, source_event_seqs = host.array({ turn.model_input_seq }),
-                _private = { response = response } }).seq
+            local output = record(turn, "model_output", { state = "succeeded",
+                output_kind = is_text(response) and "text" or "tool_calls", call_ids = ids,
+                purpose = input.purpose, compaction_id = input.compaction_id,
+                timing = timing, source_event_seqs = host.array({ attempt.input_seq }),
+                _private = { response = response } })
+            if input.purpose == "conversation" then
+                turn.model_input_seq, turn.model_output_seq = attempt.input_seq, output.seq
+            end
             return response
+        end
+
+        local function model_step(turn, tools)
+            local function ordinary()
+                local input = session.model_input(turn)
+                input.max_context, input.purpose = turn.max_context, "conversation"
+                if #tools > 0 then input.tools = tools end
+                return invoke_model(turn, input)
+            end
+            local is_success, response = pcall(ordinary)
+            if is_success then return response end
+            if issue_code(response) ~= "context_window_exceeded" then error(response, 0) end
+            local status = ctx.compaction:recover(turn, response, {
+                invoke = function(input) return invoke_model(turn, input) end,
+                record = function(kind, fields) return record(turn, kind, fields) end,
+                publish = emit, check_running = function() check_running(turn) end,
+            })
+            if status ~= "replaced" then error(response, 0) end
+            ctx.session_persistence:flush()
+            check_running(turn)
+            return ordinary()
         end
 
         local function end_step(turn, state, code)
@@ -188,9 +200,9 @@ return {
                 check_running(turn)
                 accept_inbox(turn)
                 step = step + 1
-                turn.step = step
+                turn.step, turn.preview_revision = step, 0
                 turn.step_start_seq = record(turn, "step_start", {}).seq
-                local response = model_step(turn, tools, step)
+                local response = model_step(turn, tools)
                 if is_text(response) then
                     end_step(turn, "succeeded")
                     return response

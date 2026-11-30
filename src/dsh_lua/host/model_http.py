@@ -5,7 +5,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from ipaddress import ip_address
 from urllib.parse import urlsplit, urlunsplit
 
-from dsh_lua.api import ApplicationError, Value
+from dsh_lua.api import MAX_CONTEXT, ApplicationError, Value
 
 
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
@@ -74,19 +74,32 @@ async def _post(client, endpoint, headers, payload):
         yield response
 
 
+def _is_context_window_error(error):
+    return isinstance(error, dict) and any(
+        error.get(field) in ("context_length_exceeded", "context_window_exceeded") for field in ("code", "type")
+    )
+
+
+async def _http_error(response):
+    raw = bytearray()
+    async for chunk in response.aiter_bytes():
+        if len(raw) + len(chunk) > 8192:
+            return None
+        raw.extend(chunk)
+    try:
+        packet = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return packet.get("error") if isinstance(packet, dict) else None
+
+
 async def _check_response(response):
-    if response.status_code == 400 or response.status_code == 404:
-        raw = bytearray()
-        async for chunk in response.aiter_bytes():
-            if len(raw) + len(chunk) > 8192:
-                break
-            raw.extend(chunk)
-        else:
-            try:
-                if json.loads(raw)["error"]["code"] == "model_not_found":
-                    raise ModelGatewayError("model_not_found")
-            except (ValueError, KeyError, TypeError):
-                pass
+    if response.status_code in (400, 404, 413, 422):
+        error = await _http_error(response)
+        if response.status_code in (400, 413, 422) and _is_context_window_error(error):
+            raise ModelGatewayError("context_window_exceeded")
+        if response.status_code in (400, 404) and isinstance(error, dict) and error.get("code") == "model_not_found":
+            raise ModelGatewayError("model_not_found")
     response.raise_for_status()
     content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "text/event-stream" or response.headers.get("content-encoding", "identity") != "identity":
@@ -164,12 +177,18 @@ def _response_input(messages):
 
 
 def _responses_request(request, model, effort):
+    if "max_output_tokens" in request:
+        limit = request["max_output_tokens"]
+        if type(limit) is not int or not 1 <= limit <= MAX_CONTEXT:
+            raise ApplicationError("invalid_max_output_tokens")
     reasoning = {"context": "all_turns"}
     if effort is not None:
         reasoning["effort"] = effort
     payload = {"model": model, "input": list(_response_input(request["messages"])), "stream": True,
                "store": False, "parallel_tool_calls": False, "reasoning": reasoning,
                "include": ["reasoning.encrypted_content"]}
+    if "max_output_tokens" in request:
+        payload["max_output_tokens"] = request["max_output_tokens"]
     if request.get("tools"):
         payload["tools"] = [{"type": "function", **_function(item), "strict": False} for item in request["tools"]]
     return payload
@@ -206,6 +225,13 @@ def _response_completion(response):
     return "".join(text), batch
 
 
+def _event_error(packet):
+    if packet["type"] == "error":
+        return packet.get("error", packet)
+    response = packet.get("response")
+    return response.get("error") if isinstance(response, dict) else None
+
+
 async def _stream_responses(response):
     deltas, size = [], 0
     async for event in _server_events(response):
@@ -234,6 +260,8 @@ async def _stream_responses(response):
                 yield batch
             return
         elif kind in ("response.failed", "response.incomplete", "error"):
+            if _is_context_window_error(_event_error(packet)):
+                raise ModelGatewayError("context_window_exceeded")
             raise ModelGatewayError("model_response_incomplete")
     raise ModelGatewayError("model_response_incomplete")
 

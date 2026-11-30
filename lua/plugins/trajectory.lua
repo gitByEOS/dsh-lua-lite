@@ -4,7 +4,7 @@ local Trajectory = {}
 local record_fields = {
     "event_id", "seq", "time", "elapsed_ms", "kind", "session_id", "root_session_id", "turn_id", "step",
     "call_id", "name", "target", "operation", "decision", "state", "code", "output_kind",
-    "source_event_seqs", "call_ids", "request_id",
+    "source_event_seqs", "call_ids", "request_id", "purpose", "compaction_id",
 }
 
 local function summarize(event)
@@ -64,7 +64,7 @@ function Trajectory.project(events)
             trace.end_seq, trace.duration_ms = event.seq, event.elapsed_ms
             trace.state, trace.code = event.state, event.code
         end
-        if event.step ~= nil and (event.kind == "step_start" or event.kind == "model_input"
+        if event.purpose ~= "compaction" and event.step ~= nil and (event.kind == "step_start" or event.kind == "model_input"
             or event.kind == "model_output" or event.kind == "step_end") then
             local model = models[event.step]
             if model == nil then
@@ -72,6 +72,13 @@ function Trajectory.project(events)
                 models[event.step], trace.model_steps[#trace.model_steps + 1] = model, model
             end
             model_event(event, model)
+        end
+        if event.purpose == "compaction" and event.kind == "model_output" then
+            trace.compaction_calls = trace.compaction_calls or Values.array()
+            local call = { compaction_id = event.compaction_id, output_seq = event.seq,
+                input_seq = event.source_event_seqs and event.source_event_seqs[1], state = event.state, code = event.code }
+            add_timing(call, event.timing)
+            trace.compaction_calls[#trace.compaction_calls + 1] = call
         end
         if event.call_id ~= nil and (event.kind == "tool_queued" or event.kind == "tool_started" or event.kind == "tool_result") then
             local tool = tools[event.call_id]

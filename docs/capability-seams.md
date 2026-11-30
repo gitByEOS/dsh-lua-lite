@@ -18,12 +18,16 @@ flowchart LR
     bundle["backend profile 与 bundle"]
     session["session 插件"] --> sessionSvc["ctx.session<br/>内存会话 · 历史 · 同会话忙碌检查"]
     model["llm 插件"] --> modelSvc["ctx.llm<br/>流式调用 · 无瀑布改写"]
+    compaction["compaction 插件"] --> compactionSvc["ctx.compaction<br/>确认超限 · 有界摘要 · 同步替换"]
+    compaction -.-> sessionSvc
+    compaction -.-> modelSvc
     tools["tools 插件"] --> toolsSvc["ctx.tools<br/>按域注册与发现"]
     workspaceTools["workspace-tools 插件<br/>文本与图片读取 · 新建与编辑"] -.-> toolsSvc
     policy["permission-policy 插件"] --> policySvc["ctx.permission_policy<br/>模型与工具许可 · 拒绝 · 要求审批"]
     loop["agent-loop 插件"] --> loopSvc["ctx.agent_loop<br/>轮次 · 审批查询与答复 · 取消"]
     loop -.-> sessionSvc
     loop -.-> modelSvc
+    loop -.-> compactionSvc
     loop -.-> policySvc
     loop -.-> toolsSvc
     agent["agent 插件"] --> agentSvc["ctx.agent<br/>Agent树 · 收件箱 · 后续turn"]
@@ -59,6 +63,7 @@ flowchart LR
   bundle -.-> spawn
   bundle -.-> delegate
   bundle -.-> model
+  bundle -.-> compaction
   bundle -.-> tools
   bundle -.-> workspaceTools
   bundle -.-> policy
@@ -78,6 +83,7 @@ flowchart LR
 | Lua 工具注册与执行 | 按服务域发现工具，模型按原调用顺序收到结果；默认 10 槽滚动并发、独立 64 调用预算与常驻 worker 已通过安装包切片验收 |
 | 工作区文件工具 | 完整读取根目录文本与摘要；`workspace-write` 可新建及按摘要编辑，不执行 Shell。权限仅两档，第三档等 Shell |
 | 可配置模型步数 | `--max-steps`／`DSH_MAX_STEPS`／`ApplicationSpec.max_steps`；省略不限制 |
+| [同会话上下文切换](designs/D-CP-001-same-session-context-switch.md) | backend 新装配 `compaction`，agent_loop 在明确超限后调用；保留当前意图及最近完整工具交换，最多 64 次辅助请求与同一步一次恢复；session 原子替换并可冷重放。优菈独立验收Pass，53个压缩场景及完整安装包322项通过；不包含阈值预压 |
 | 本地一级子代理 | 启动回执、子清理后通知、父后续turn、活跃8／深度1、树wait／来源停止；实例内验收通过，不支持子公开续轮或持久恢复 |
 | 本地上游对账 | 单轮文本与本地spawn异步路径已做双端实际发布入口切片对照；不代表完整行为等价 |
 

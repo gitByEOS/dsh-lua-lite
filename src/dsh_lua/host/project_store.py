@@ -363,6 +363,7 @@ class ProjectStore:
         self._handles = {}
         self._session_writers = {}
         self._has_direct_writer = False
+        self._is_dirty = False
 
     async def _run(self, operation, *arguments):
         if self._state == "closed" or self._close_task is not None:
@@ -823,11 +824,12 @@ class ProjectStore:
         except BaseException:
             self._state = "unknown"
             raise ApplicationError("storage_result_unknown") from None
+        self._is_dirty = True
         return self._hydrate_private(result)
 
     def _flush(self):
         self._assert_writable()
-        if self._connection is None:
+        if self._connection is None or not self._is_dirty:
             return
         try:
             for suffix in ("", "-wal"):
@@ -840,6 +842,7 @@ class ProjectStore:
                 finally:
                     os.close(descriptor)
             sync_directory(self._project)
+            self._is_dirty = False
         except (OSError, ApplicationError):
             self._state = "unknown"
             raise ApplicationError("storage_result_unknown") from None

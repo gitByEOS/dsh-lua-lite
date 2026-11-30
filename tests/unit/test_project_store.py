@@ -58,6 +58,56 @@ async def read_all(store, project_id, root="root"):
 
 
 @bounded
+async def test_flush_only_syncs_newly_committed_prefix(storage, monkeypatch):
+    import dsh_lua.host.project_store as module
+
+    Store, home, workspace = storage
+    store = Store(home, workspace)
+    calls, sync = [], module.sync_file
+    try:
+        await store.append([root_header()], [event(text="首次提交")])
+        def record(descriptor):
+            calls.append(descriptor)
+            return sync(descriptor)
+        monkeypatch.setattr(module, "sync_file", record)
+        await store.flush()
+        first = len(calls)
+        assert first > 0
+        await store.flush()
+        await store.flush()
+        assert len(calls) == first
+        await store.append([], [event(text="新增提交")])
+        await store.flush()
+        assert len(calls) > first
+        after = len(calls)
+        await store.flush()
+        assert len(calls) == after
+    finally:
+        await store.close()
+
+
+@bounded
+async def test_failed_flush_never_marks_prefix_durable(storage, monkeypatch):
+    from dsh_lua import ApplicationError
+    import dsh_lua.host.project_store as module
+
+    Store, home, workspace = storage
+    store = Store(home, workspace)
+    try:
+        await store.append([root_header()], [event(text="待确认提交")])
+        def fail_sync(descriptor):
+            raise OSError("耐久屏障失败")
+        monkeypatch.setattr(module, "sync_file", fail_sync)
+        with pytest.raises(ApplicationError, match="storage_result_unknown"):
+            await store.flush()
+        assert store._is_dirty
+        with pytest.raises(ApplicationError, match="storage_result_unknown"):
+            await store.flush()
+    finally:
+        await store.close()
+
+
+@bounded
 async def test_constructor_and_history_do_not_create_unknown_project(storage):
     from dsh_lua import ApplicationError
     Store, home, workspace = storage

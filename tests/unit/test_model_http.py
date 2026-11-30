@@ -1,7 +1,11 @@
+import json
 import unittest
+from itertools import product
+
+import httpx
 
 from dsh_lua.api import ApplicationError
-from dsh_lua.host.model_http import responses_endpoint
+from dsh_lua.host.model_http import ModelGatewayError, make_transport, responses_endpoint
 
 
 class ResponsesEndpointTest(unittest.TestCase):
@@ -22,3 +26,184 @@ class ResponsesEndpointTest(unittest.TestCase):
         with self.assertRaises(ApplicationError) as missing:
             responses_endpoint(None)
         self.assertEqual(missing.exception.code, "invalid_endpoint")
+
+
+class ChunkedBody(httpx.AsyncByteStream):
+    """记录分块读取，验证错误体超限后立即停止。"""
+
+    def __init__(self, chunks):
+        self.chunks = chunks
+        self.read_count = 0
+        self.is_closed = False
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            self.read_count += 1
+            yield chunk
+
+    async def aclose(self):
+        self.is_closed = True
+
+
+def event_response(*packets):
+    content = "".join("data: " + json.dumps(packet) + "\n\n" for packet in packets)
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=content)
+
+
+def completed_packet():
+    return {"type": "response.completed", "response": {"status": "completed", "output": [
+        {"type": "message", "content": [{"type": "output_text", "text": "完成"}]},
+    ]}}
+
+
+class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
+    async def run_response(self, response, **options):
+        self.requests = []
+
+        def handle(request):
+            self.requests.append(json.loads(request.content))
+            return response
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            transport = make_transport(client, "https://example.invalid/v1/responses", "test-model", None)
+            return [event async for event in transport({"messages": [{"role": "user", "text": "问题"}], **options})]
+
+    async def test_http_context_errors_use_explicit_code_or_type_whitelist(self):
+        cases = product((400, 413, 422), ("code", "type"), ("context_length_exceeded", "context_window_exceeded"))
+        for status, field, code in cases:
+            with self.subTest(status=status, field=field, code=code):
+                response = httpx.Response(status, json={"error": {field: code}})
+                with self.assertRaises(ModelGatewayError) as raised:
+                    await self.run_response(response)
+                self.assertEqual(raised.exception.code, "context_window_exceeded")
+
+    async def test_http_context_errors_require_selected_status(self):
+        for status in (401, 403, 404, 408, 429, 500, 503):
+            with self.subTest(status=status):
+                response = httpx.Response(status, json={"error": {"code": "context_length_exceeded"}})
+                with self.assertRaises(httpx.HTTPStatusError) as raised:
+                    await self.run_response(response)
+                self.assertEqual(raised.exception.response.status_code, status)
+
+    async def test_http_other_errors_do_not_become_context_errors(self):
+        errors = (
+            {"code": "max_output_tokens"}, {"type": "max_output_tokens"},
+            {"message": "context_length_exceeded"},
+            {"code": "context_length_exceeded "}, {"type": "CONTEXT_LENGTH_EXCEEDED"},
+            {"code": ["context_length_exceeded"]}, {"type": {"code": "context_length_exceeded"}},
+            {"code": "invalid_request_error"}, {"code": True}, None, [], "context_length_exceeded",
+        )
+        for status, error in product((400, 413, 422), errors):
+            with self.subTest(status=status, error=error):
+                with self.assertRaises(httpx.HTTPStatusError):
+                    await self.run_response(httpx.Response(status, json={"error": error}))
+
+    async def test_http_model_not_found_is_preserved(self):
+        for status in (400, 404):
+            with self.subTest(status=status):
+                with self.assertRaises(ModelGatewayError) as raised:
+                    await self.run_response(httpx.Response(status, json={"error": {"code": "model_not_found"}}))
+                self.assertEqual(raised.exception.code, "model_not_found")
+
+    async def test_http_context_error_accepts_complete_body_at_byte_limit(self):
+        raw = json.dumps({"error": {"type": "context_window_exceeded", "message": "超窗"}},
+                         ensure_ascii=False).encode("utf-8").ljust(8192, b" ")
+        body = ChunkedBody([raw[index:index + 257] for index in range(0, len(raw), 257)])
+        with self.assertRaises(ModelGatewayError) as raised:
+            await self.run_response(httpx.Response(422, stream=body))
+        self.assertEqual(raised.exception.code, "context_window_exceeded")
+        self.assertTrue(body.is_closed)
+
+    async def test_http_oversized_error_stops_without_parsing_valid_prefix(self):
+        raw = json.dumps({"error": {"code": "context_length_exceeded"}}).encode().ljust(8192, b" ")
+        body = ChunkedBody([raw[:4096], raw[4096:], b" ", b"unread"])
+        with self.assertRaises(httpx.HTTPStatusError):
+            await self.run_response(httpx.Response(413, stream=body))
+        self.assertEqual(body.read_count, 3)
+        self.assertTrue(body.is_closed)
+
+    async def test_http_invalid_error_json_remains_http_error(self):
+        bodies = (b"", b"not json", b"{\"error\":", b"\xff", b"[" * 1100 + b"]" * 1100,
+                  b"null", b"[]", b"42", b'{"code":"context_length_exceeded"}')
+        for raw in bodies:
+            with self.subTest(raw=raw[:40]):
+                with self.assertRaises(httpx.HTTPStatusError):
+                    await self.run_response(httpx.Response(400, content=raw))
+
+    async def test_sse_response_errors_use_nested_error_whitelist(self):
+        cases = product(("response.failed", "response.incomplete"), ("code", "type"),
+                        ("context_length_exceeded", "context_window_exceeded"))
+        for kind, field, code in cases:
+            with self.subTest(kind=kind, field=field, code=code):
+                packet = {"type": kind, "response": {"error": {field: code}}}
+                with self.assertRaises(ModelGatewayError) as raised:
+                    await self.run_response(event_response(packet))
+                self.assertEqual(raised.exception.code, "context_window_exceeded")
+
+    async def test_sse_error_events_use_code_or_error_object_whitelist(self):
+        cases = [error for code in ("context_length_exceeded", "context_window_exceeded")
+                 for error in ({"code": code}, {"error": {"code": code}}, {"error": {"type": code}})]
+        for error in cases:
+            with self.subTest(error=error):
+                with self.assertRaises(ModelGatewayError) as raised:
+                    await self.run_response(event_response({"type": "error", **error}))
+                self.assertEqual(raised.exception.code, "context_window_exceeded")
+
+    async def test_sse_other_errors_remain_incomplete(self):
+        errors = ({"code": "max_output_tokens"}, {"code": "model_not_found"},
+                  {"message": "context_length_exceeded"}, {"code": "context_length_exceeded "},
+                  {"code": ["context_length_exceeded"]}, {"type": {"code": "context_length_exceeded"}},
+                  None, [], "context_length_exceeded")
+        for kind, error in product(("response.failed", "response.incomplete", "error"), errors):
+            with self.subTest(kind=kind, error=error):
+                packet = {"type": kind, "error": error} if kind == "error" else {
+                    "type": kind, "response": {"error": error},
+                }
+                with self.assertRaises(ModelGatewayError) as raised:
+                    await self.run_response(event_response(packet))
+                self.assertEqual(raised.exception.code, "model_response_incomplete")
+
+    async def test_sse_incomplete_details_and_wrong_error_path_do_not_trigger_context_error(self):
+        packets = (
+            {"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}},
+            {"type": "response.incomplete", "response": {"incomplete_details": {"reason": "context_length_exceeded"}}},
+            {"type": "response.failed", "error": {"code": "context_length_exceeded"}},
+            {"type": "response.failed", "response": {"code": "context_length_exceeded"}},
+            {"type": "response.failed"}, {"type": "response.incomplete", "response": None},
+            {"type": "error", "message": "context_length_exceeded"},
+        )
+        for packet in packets:
+            with self.subTest(packet=packet):
+                with self.assertRaises(ModelGatewayError) as raised:
+                    await self.run_response(event_response(packet))
+                self.assertEqual(raised.exception.code, "model_response_incomplete")
+
+    async def test_incomplete_completion_and_missing_terminal_event_are_preserved(self):
+        packets = (
+            {"type": "response.completed", "response": {"status": "incomplete", "output": []}},
+            {"type": "response.output_text.delta", "delta": "未完成"},
+        )
+        for packet in packets:
+            with self.subTest(packet=packet):
+                with self.assertRaises(ModelGatewayError) as raised:
+                    await self.run_response(event_response(packet))
+                self.assertEqual(raised.exception.code, "model_response_incomplete")
+
+    async def test_output_tokens_are_omitted_unless_explicitly_requested(self):
+        self.assertEqual(await self.run_response(event_response(completed_packet())), ["完成"])
+        self.assertNotIn("max_output_tokens", self.requests[0])
+
+    async def test_explicit_output_tokens_are_sent_unchanged(self):
+        for value in (1, 8192, 2**63 - 1):
+            with self.subTest(value=value):
+                self.assertEqual(await self.run_response(event_response(completed_packet()), max_output_tokens=value),
+                                 ["完成"])
+                self.assertEqual(self.requests[0]["max_output_tokens"], value)
+
+    async def test_invalid_output_tokens_are_rejected_before_http_request(self):
+        for value in (None, True, False, 0, -1, 1.0, "1", [], {}, 2**63, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(ApplicationError) as raised:
+                    await self.run_response(event_response(completed_packet()), max_output_tokens=value)
+                self.assertEqual(raised.exception.code, "invalid_max_output_tokens")
+                self.assertEqual(self.requests, [])

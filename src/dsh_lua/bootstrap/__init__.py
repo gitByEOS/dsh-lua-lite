@@ -116,7 +116,7 @@ class EmbeddedRuntime:
             result = await (operation(name[5:], payload) if is_internal else operation(payload))
         except (Exception, asyncio.CancelledError) as error:
             code = "host_operation_failed"
-            if name == "turn.model_next" and isinstance(error, ModelGatewayError):
+            if name in ("turn.model_open", "turn.model_next") and isinstance(error, ModelGatewayError):
                 code = error.code
             if name.startswith("turn.storage_") and isinstance(error, ApplicationError):
                 details = {"code": error.code, "operation": name}
