@@ -53,6 +53,7 @@ def test_ac_tl_005():
         spec = ApplicationSpec(catalog_source=CATALOG, caller_overlay=[
             {"op": "remove", "id": "workspace-tools"},
             {"op": "remove", "id": "tool-subagent"},
+            {"op": "remove", "id": "tool-subagent-control"},
             {"op": "replace", "id": "application", "plugin": "probe"},
         ])
         async with open_application(spec) as app:

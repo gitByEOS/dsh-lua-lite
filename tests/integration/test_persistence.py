@@ -105,9 +105,13 @@ class Model:
         self.requests.append(deepcopy(request))
         self.counts[request["session_id"]] += 1
         count = self.counts[request["session_id"]]
-        prompt = request["messages"][0]["text"]
-        if prompt.startswith(CHILD_PREFIX):
-            name = prompt.removeprefix(CHILD_PREFIX)
+        first = request["messages"][0]
+        if first.get("source", {}).get("kind") == "agent-message":
+            prefix = "代理「lead」发送消息：\n" + CHILD_PREFIX
+            assert first["text"].startswith(prefix)
+            assert first["source"]["sender_name"] == "lead"
+            assert first["source"]["target_session_id"] == request["session_id"]
+            name = first["text"].removeprefix(prefix)
             self.entered[name].set()
             if self.hold:
                 await self.release.wait()
@@ -129,7 +133,7 @@ class Model:
             await self.release.wait()
             yield "屏障后的新提交"
         else:
-            yield "父接纳通知" if any(item.get("source") for item in request["messages"]) else "父原始结果"
+            yield "父接纳通知" if any(item.get("source", {}).get("kind") == "subagent" for item in request["messages"]) else "父原始结果"
 
 
 async def project_info(app):
@@ -216,9 +220,15 @@ def receipts(events):
             if event.get("name") == "subagent"]
 
 
+def completion_facts(events, kind):
+    if kind == "inbox_claimed":
+        return [event for event in selected(events, kind) if event.get("run_ids")]
+    return [event for event in selected(events, kind) if event.get("source", {}).get("kind") == "subagent"]
+
+
 def completion_pair(events, run_id):
-    terminal = [event for event in selected(events, "activation_finished") if event.get("source", {}).get("run_id") == run_id]
-    pending = [event for event in selected(events, "inbox_pending") if event.get("source", {}).get("run_id") == run_id]
+    terminal = [event for event in completion_facts(events, "activation_finished") if event["source"]["run_id"] == run_id]
+    pending = [event for event in completion_facts(events, "inbox_pending") if event["source"]["run_id"] == run_id]
     assert len(terminal) == len(pending) == 1
     assert terminal[0]["event_id"] < pending[0]["event_id"]
     return terminal[0], pending[0]
@@ -832,11 +842,11 @@ async def test_ac_ps_016(tmp_path, project):
         assert barrier["phase"] == "inside-completion"
         uncommitted = await tree_events(home, root["project_id"], root["session_id"])
         assert receipts(uncommitted) == original
-        assert selected(uncommitted, "activation_finished") == selected(uncommitted, "inbox_pending") == []
+        assert completion_facts(uncommitted, "activation_finished") == completion_facts(uncommitted, "inbox_pending") == []
         child.kill()
     after = await tree_events(home, root["project_id"], root["session_id"])
     assert receipts(after) == original
-    assert selected(after, "activation_finished") == selected(after, "inbox_pending") == []
+    assert completion_facts(after, "activation_finished") == completion_facts(after, "inbox_pending") == []
 
 
 @bounded
@@ -881,7 +891,7 @@ async def test_ac_ps_018(tmp_path, project):
         created = selected(before, "activation_created")
         assert len(created) == 1
         completion_pair(before, created[0]["source"]["run_id"])
-        assert selected(before, "inbox_claimed") == []
+        assert completion_facts(before, "inbox_claimed") == []
         assert receipts(before) == original
         child.kill()
     resume_process(tmp_path, home, workspace, root["session_id"])
@@ -910,6 +920,13 @@ def test_ac_ps_019(tmp_path, project):
         assert header["parent_turn_id"] == root["turn_id"]
         assert header["parent_call_id"] == header["name"]
         child = process_query(tmp_path, home, "read_session", {"project_id": root["project_id"], "session_id": header["session_id"]})
+        initial = [event for event in selected(child["events"], "inbox")
+                   if event.get("source", {}).get("kind") == "agent-message"]
+        assert len(initial) == 1
+        assert initial[0]["text"] == "代理「lead」发送消息：\n" + header["prompt"]
+        assert initial[0]["source"]["sender_session_id"] == root["session_id"]
+        assert initial[0]["source"]["target_session_id"] == header["session_id"]
+        assert not selected(child["events"], "input")
         results = selected(child["events"], "tool_result")
         assert len(results) == 1 and results[0]["call_id"] == "read-" + header["name"]
         assert results[0]["result"]["state"] == "succeeded"

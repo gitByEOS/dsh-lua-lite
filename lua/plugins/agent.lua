@@ -69,7 +69,8 @@ return { inject = { session = true }, setup = function(ctx)
                 state = "idle", inbox = {}, turns = {} }
             agents[id], tree.agents[id] = agent, agent
         end
-        if agent.depth > 0 and present(session_id) then fail("subagent_not_resumable") end
+        if agent.depth > 0 and present(session_id) and not is_continuation then fail("subagent_not_resumable") end
+        if agent.depth > 0 and agent.run_id ~= identity.run_id then fail("invalid_agent_identity") end
         if agent.depth ~= (identity.depth or 0) then fail("invalid_agent_identity") end
         if trees[agent.root_session_id].state ~= "open" then fail("turn_cancelled") end
         if agent.state == "running" or (agent.state == "scheduled" and not is_continuation) then fail("session_busy") end
@@ -104,11 +105,49 @@ return { inject = { session = true }, setup = function(ctx)
         return Values.copy(self:require_agent(session_id).inbox, 64)
     end
 
-    function service:acknowledge(session_id, run_id)
+    function service:acknowledge(session_id, message_id)
         local inbox = self:require_agent(session_id).inbox
         for index, notification in ipairs(inbox) do
-            if notification.source.run_id == run_id then table.remove(inbox, index); return end
+            if (notification.source.message_id or notification.source.run_id) == message_id then
+                table.remove(inbox, index)
+                return
+            end
         end
+    end
+
+    function service:attach(session_id, run_id)
+        local agent = self:require_agent(session_id)
+        if agent.state ~= "idle" then fail("session_busy") end
+        agent.run_id = run_id
+        return agent
+    end
+
+    function service:refresh_inbox(session_id)
+        local agent = self:require_agent(session_id)
+        agent.inbox = ctx.session.pending(session_id)
+        return agent
+    end
+
+    function service:register_child(identity)
+        local agent = agents[identity.session_id]
+        if agent then return self:attach(identity.session_id, identity.run_id) end
+        local tree = assert(trees[identity.root_session_id], "子代理缺少所属树")
+        agent = { session_id = identity.session_id, root_session_id = identity.root_session_id,
+            parent_session_id = identity.parent_session_id, depth = identity.depth, run_id = identity.run_id,
+            state = "idle", inbox = ctx.session.pending(identity.session_id), turns = {}, is_accepted = true }
+        agents[identity.session_id], tree.agents[identity.session_id] = agent, agent
+        return agent
+    end
+
+    function service:queue(session_id, notification)
+        local agent = self:require_agent(session_id)
+        agent.inbox[#agent.inbox + 1] = notification
+        return agent
+    end
+
+    function service:drop_unclaimed_schedule(session_id)
+        local agent = self:require_agent(session_id)
+        if agent.state == "scheduled" then agent.state = "idle" end
     end
 
     function service:continue_input(session_id)
@@ -134,8 +173,10 @@ return { inject = { session = true }, setup = function(ctx)
     function service:list(session_id)
         local result = host.array()
         for _, agent in pairs(self:tree(session_id).agents) do
+            local descriptor = agent.depth > 0 and ctx.session.descriptor(agent.session_id) or nil
             result[#result + 1] = { session_id = agent.session_id, root_session_id = agent.root_session_id,
                 parent_session_id = agent.parent_session_id, run_id = agent.run_id, depth = agent.depth,
+                name = descriptor and descriptor.name or "lead", mode = descriptor and descriptor.mode,
                 state = agent.state, turn_id = agent.turn_id }
         end
         table.sort(result, function(left, right) return left.session_id < right.session_id end)

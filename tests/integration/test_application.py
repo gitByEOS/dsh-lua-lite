@@ -67,8 +67,9 @@ async def test_ac_ap_014(tmp_path):
     calls = []
     async def model(request):
         calls.append(request)
-        first = request["messages"][0]["text"]
-        if first == "独立子011":
+        first = request["messages"][0]
+        if first.get("source", {}).get("kind") == "agent-message":
+            assert first["text"] == "代理「lead」发送消息：\n独立子011"
             yield "子答案011"
         elif len(request["messages"]) == 1:
             yield {"kind": "tool_calls", "calls": [{"id": "child011", "name": "subagent",
@@ -417,8 +418,9 @@ def task010_bounded(test):
 
 def task010_model(child_entered, child_release, resumed, resumed_release):
     async def model(request):
-        first = request["messages"][0]["text"]
-        if first == "独立任务010":
+        first = request["messages"][0]
+        if first.get("source", {}).get("kind") == "agent-message":
+            assert first["text"] == "代理「lead」发送消息：\n独立任务010"
             child_entered.set()
             await child_release.wait()
             yield "子原始正文010"
@@ -465,7 +467,8 @@ async def test_ac_ap_011():
             observed = await app.invoke("observe", {"session_id": handle.session_id, "after_event_id": 0})
             assert observed["is_settled"]
             events = observed["events"]
-            assert any(frame["kind"] == "inbox" and frame["turn_id"] != handle.turn_id for frame in events)
+            assert any(frame["kind"] == "inbox" and frame["turn_id"] != handle.turn_id
+                       and frame.get("source", {}).get("kind") == "subagent" for frame in events)
             assert any(frame["turn_id"] == final["turn_id"] for frame in events)
             assert all(frame["root_session_id"] == handle.session_id for frame in events)
         finally:

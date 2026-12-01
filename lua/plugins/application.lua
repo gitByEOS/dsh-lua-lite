@@ -65,6 +65,13 @@ return {
             list_agents = function(input) return ctx.agent:list(input.session_id) end,
             agent_history = function(input) return ctx.agent:history(input.session_id) end,
             get_delegation = function(input) return ctx.subagent:get(input) end,
+            send_message = function(input)
+                for key in pairs(input) do
+                    if key ~= "session_id" and key ~= "agent" and key ~= "message" then fail("invalid_application_input") end
+                end
+                local sender = ctx.agent:require_agent(input.session_id)
+                return ctx.subagent:send_message(sender, { agent = input.agent, message = input.message })
+            end,
             resume_session = function(input)
                 ctx.agent:restore(input.session_id)
                 return ctx.agent:list(input.session_id)

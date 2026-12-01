@@ -6,7 +6,7 @@
 |---|---|
 | 要解决的问题 | 退出后可直接查根任务、子派发及各自过程；父子结算、工具取消和附件引用有可验证的持久边界 |
 | 技术背景 | Cursor仅参考项目／会话目录，不推断其内部协议；DSH固定基线为`4b399c39a6d1479cd84ca591b4d7c88e24d38a96`，采用会话事件、持久句柄、flush、查询与附件服务分层 |
-| 目标边界 | 本地项目SQLite、一级父子记录、恢复、附件与显式导出；不导入上游或Cursor历史，不交付Shell、TUI、多级、子续聊、备份或同步 |
+| 目标边界 | 本地项目SQLite、一级父子记录、恢复、附件与显式导出；不导入上游或Cursor历史，不交付Shell、TUI、多级、备份或同步。子续聊规则见 [D-SA-002](D-SA-002-continuable-subagents.md)，这里只保存恢复所需记录 |
 
 ## 关联功能
 
@@ -131,7 +131,7 @@ session.seq由会话接纳分配，持久句柄校验连续前缀；项目event_
 | 显式恢复 | 取得项目写锁后，仅加载用户所选根及其已登记子关系；按语义修复未闭合事实，不扫描修复其他根 |
 | 恢复次序 | 先按 D-CP-001 闭合所选树内孤立压缩开始，不撤销已提交替换；再按未结算工具→未结束子turn→子activation及父inbox→尚未结束根turn修复；保持已知成功结果、原启动回执和所有已结束turn |
 | 未知结果 | 记录过工具启动但未持久收到结果时标结果未知；未记录启动则明确未开始；恢复不自动重发模型或工具，也不重新授予旧审批／能力 |
-| 后续输入 | 修复不自动唤醒父计费；用户显式提交新的根turn时接纳尚待消息及新输入；子仍为一次性，不公开续聊 |
+| 后续输入 | 修复不自动唤醒父计费；用户显式提交新的根turn时接纳尚待消息及新输入。子会话保留 descriptor／catalog，可用 `send_message` 续聊；`start_turn` 仍不接受子 id |
 | 重复恢复 | 已闭合日志不再新增结算／通知；只读查询不伪造持久closers，本地先展示真实未完状态，不为模拟上游读视图另加一套修复器 |
 
 历史业务仍由Lua查询服务解释，不新建`open_project_history`式Python投影／恢复框架。只读入口仅装配查询所需服务，不启动执行提供方；嵌入／CLI调用同一服务，查询与运行不是两套业务规则。
@@ -159,7 +159,7 @@ manifest记录本地格式版本、项目／根ID、共同水位、文件长度�
 | 事件与句柄 | [Session](../../../deepseek-harness/packages/core/session/src/index.ts)、[持久定义](../../../deepseek-harness/packages/session/session-persistence/src/index.ts)、[句柄](../../../deepseek-harness/packages/session/session-persistence/src/handle.ts) | 对齐append／flush与单一事件真源；公开持久帧先确认耐久为本地更强约束 |
 | 副作用屏障 | [checkpoint-policy](../../../deepseek-harness/packages/session/session-checkpoint-policy/src/index.ts) | 模型／工具前flush，不把每条事件强制成一次fsync |
 | 状态与查询 | [projection](../../../deepseek-harness/packages/session/session-projection/src/index.ts)、[query](../../../deepseek-harness/packages/session-query/session-query/src/index.ts) | 纯fold与同一查询语义，不移植全文搜索／Web路由／持久cache框架 |
-| 子收件箱与修复 | [inbox](../../../deepseek-harness/packages/core/agent-loop/src/inbox.ts)、[repair](../../../deepseek-harness/packages/core/session/src/repair.ts)、[子通知](../../../deepseek-harness/packages/subagent/subagent/src/manager.ts) | inbox事件复用；项目内跨会话原子及唯一恢复为本地增强；恢复不公开续聊子 |
+| 子收件箱与修复 | [inbox](../../../deepseek-harness/packages/core/agent-loop/src/inbox.ts)、[repair](../../../deepseek-harness/packages/core/session/src/repair.ts)、[子通知](../../../deepseek-harness/packages/subagent/subagent/src/manager.ts) | inbox事件复用；项目内跨会话原子及唯一恢复为本地增强。恢复只加载所属树，不通过 `start_turn` 续聊子；`send_message` 可唤醒原可继续子 |
 | 项目和租约 | [SQLite](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/sqlite.ts)、[lease](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/lease.ts) | 上游共享库／逐会话写租约；本地每项目库／项目单写者与随机项目ID保留 |
 | 附件 | [AttachmentStore实现](../../../deepseek-harness/packages/attachment/attachment-local/src/index.ts) | 对齐内容寻址与独立服务，保留本地格式及原图范围 |
 | 导出 | [archive](../../../deepseek-harness/packages/session-query/session-log-export/src/archive.ts) | 上游逐会话流式ZIP无manifest，允许missing清单；本地共同水位、原子目录、manifest及缺损拒绝为有意增强 |

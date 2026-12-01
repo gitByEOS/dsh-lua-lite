@@ -54,21 +54,55 @@ local function close_turns(session, header)
     end
 end
 
-local function activation_result(session, header)
-    local result
+local function activation_identity(header, event)
+    local source = event.source
+    return { session_id = header.session_id, root_session_id = header.root_session_id,
+        parent_session_id = source.parent_session_id, parent_turn_id = source.parent_turn_id,
+        parent_call_id = source.call_id, name = source.name, run_id = source.run_id,
+        turn_id = event.child_turn_id or (source.run_id == header.run_id and header.child_turn_id or host.null) }
+end
+
+local function record_result(activation, event)
+    if not activation then return end
+    if event.kind == "assistant" then activation.text = event.text end
+    if event.kind == "terminal" then
+        activation.result = { state = event.state, code = event.code,
+            session_id = event.session_id, turn_id = event.turn_id }
+    end
+end
+
+local function unfinished_activations(session, header)
+    local activations, ordered, turn_runs, current = {}, {}, {}, nil
     for _, event in ipairs(session.raw_events(header.session_id)) do
-        if event.kind == "activation_finished" or event.kind == "activation_rejected" then return nil end
-        if event.kind == "terminal" then
-            result = { state = event.state, code = event.code, session_id = header.session_id, turn_id = event.turn_id }
+        if event.kind == "activation_created" then
+            current = { identity = activation_identity(header, event) }
+            activations[current.identity.run_id] = current
+            ordered[#ordered + 1] = current
+        elseif event.kind == "activation_finished" or event.kind == "activation_rejected" then
+            local run_id = event.run_id or event.source.run_id
+            if activations[run_id] then activations[run_id].is_closed = true end
+            if current and current.identity.run_id == run_id then current = nil end
+        elseif event.kind == "accepted" then
+            local activation = activations[event.run_id] or current
+            turn_runs[event.turn_id] = activation
+            if activation then activation.text, activation.result = nil, nil end
+        else
+            record_result(turn_runs[event.turn_id], event)
         end
     end
-    local text
-    for _, message in ipairs(session.history(header.session_id).messages) do
-        if message.role == "assistant" then text = message.text end
+    return ordered
+end
+
+local function close_activations(session, header)
+    for _, activation in ipairs(unfinished_activations(session, header)) do
+        if not activation.is_closed then
+            local identity, result = activation.identity, activation.result
+            result = result or { state = "cancelled", code = "turn_interrupted",
+                session_id = header.session_id, turn_id = identity.turn_id }
+            result.text = activation.text or host.null
+            session.complete_activation(identity, result)
+        end
     end
-    return { state = result and result.state or "cancelled", code = result and result.code or "turn_interrupted",
-        text = text or host.null, session_id = header.session_id,
-        turn_id = result and result.turn_id or header.child_turn_id }
 end
 
 local function close_compaction(session, header)
@@ -103,8 +137,7 @@ function Recovery.repair(session, headers)
     for _, header in ipairs(headers) do
         if header.depth > 0 then
             close_turns(session, header)
-            local result = activation_result(session, header)
-            if result then session.complete_activation(header, result) end
+            close_activations(session, header)
         end
     end
     for _, header in ipairs(headers) do if header.depth == 0 then close_turns(session, header) end end

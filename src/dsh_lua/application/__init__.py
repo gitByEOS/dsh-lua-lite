@@ -65,6 +65,7 @@ class Application:
         self._children = {}
         self._native_calls = {}
         self._stopped_agents = set()
+        self._agent_changes = {}
         self._is_turn_backend = False
         self._closing: asyncio.Task[None] | None = None
 
@@ -149,7 +150,10 @@ class Application:
     def _publish(self, driver, frame):
         root = driver.identity["root_session_id"]
         if frame["kind"] == "accepted":
-            self._agents[frame["session_id"]] = {"identity": dict(driver.identity), "permission_mode": driver.permission_mode}
+            previous = self._agents.get(frame["session_id"], {})
+            self._agents[frame["session_id"]] = {"identity": dict(driver.identity),
+                "permission_mode": driver.permission_mode,
+                "permission_ceiling": previous.get("permission_ceiling", previous.get("permission_mode", driver.permission_mode))}
         self._trees.publish(root, frame)
 
     def _launch(self, operation, payload, identity, images, permission_mode):
@@ -202,7 +206,8 @@ class Application:
             source = driver.identity["session_id"], driver.identity["turn_id"], payload["id"]
             self._native_calls[task] = source
             try:
-                return await runtime.invoke("execute_tool", runtime.encode(payload), driver.dispatch)
+                invocation = asyncio.create_task(runtime.invoke("execute_tool", runtime.encode(payload), driver.dispatch))
+                return await _settle(invocation)
             finally:
                 self._native_calls.pop(task, None)
         if operation == "native_settled":
@@ -212,47 +217,97 @@ class Application:
                 entry["settled"].set()
             return None
         if operation == "child_identity":
-            if driver.is_interrupted or self._closing is not None:
-                return {"state": "cancelled", "code": "turn_cancelled"}
-            call_id = payload["call_id"]
-            key = driver.identity["turn_id"], call_id
-            if key not in self._children:
-                identity = {"session_id": uuid4().hex, "turn_id": uuid4().hex, "run_id": uuid4().hex,
-                            "root_session_id": driver.identity["root_session_id"],
-                            "root_turn_id": driver.identity["root_turn_id"],
-                            "parent_session_id": driver.identity["session_id"],
-                            "parent_turn_id": driver.identity["turn_id"], "parent_call_id": call_id,
-                            "depth": driver.identity.get("depth", 0) + 1}
-                self._children[key] = {"identity": identity, "owner": driver, "state": "reserved",
-                                       "settled": asyncio.Event()}
-            return dict(self._children[key]["identity"])
+            return self._child_identity(driver, payload)
         if operation == "child_start":
-            identity = payload["identity"]
-            key = driver.identity["turn_id"], identity.get("parent_call_id")
-            reserved = self._children.get(key)
-            if reserved is None or reserved["owner"] is not driver or reserved["identity"] != identity or reserved["state"] != "reserved":
-                return {"state": "rejected", "code": "invalid_child_identity"}
-            if driver.is_interrupted or self._closing is not None:
-                reserved["state"] = "cancelled"
-                return {"state": "cancelled", "code": "turn_cancelled"}
-            mode = payload.get("permission_mode") or driver.permission_mode
-            if mode not in ("read-only", "workspace-write") or (mode == "workspace-write" and driver.permission_mode != mode):
-                return {"state": "rejected", "code": "permission_denied"}
-            reserved["state"] = "started"
-            _, task = self._launch("start_turn", self._turn_options(payload["prompt"]), identity, ImageBudget(()), mode)
-            reserved["task"] = task
-            return {"state": "accepted"}
+            return self._child_start(driver, payload)
         if operation == "agent_wake":
-            if self._closing is not None:
-                return {"state": "cancelled", "code": "application_closed"}
-            session_id = payload["session_id"]
-            agent = self._agents.get(session_id)
-            if agent is None or agent["identity"]["root_session_id"] != driver.identity["root_session_id"]:
-                return {"state": "rejected", "code": "agent_not_found"}
-            identity = {**agent["identity"], "turn_id": uuid4().hex}
-            self._launch("continue_agent", self._turn_options("", session_id), identity, ImageBudget(()), agent["permission_mode"])
-            return {"state": "accepted"}
+            return self._agent_wake(payload, driver.identity["root_session_id"])
         return await self._control_host(operation, payload)
+
+    def _registered_child(self, session_id, root_session_id):
+        agent = self._agents.get(session_id)
+        if agent is None:
+            return None
+        identity = agent["identity"]
+        parent = self._agents.get(identity.get("parent_session_id"))
+        if (identity.get("depth", 0) <= 0 or identity["root_session_id"] != root_session_id
+                or parent is None or parent["identity"]["root_session_id"] != root_session_id
+                or identity["depth"] != parent["identity"].get("depth", 0) + 1):
+            return None
+        return agent
+
+    def _child_identity(self, driver, payload):
+        if (driver is not None and driver.is_interrupted) or self._closing is not None:
+            return {"state": "cancelled", "code": "turn_cancelled"}
+        sender_id = driver.identity["session_id"] if driver is not None else payload.get("parent_session_id")
+        sender = self._agents.get(sender_id)
+        if sender is None:
+            return {"state": "rejected", "code": "agent_not_found"}
+        owner = driver if driver is not None else sender_id
+        source_identity = driver.identity if driver is not None else sender["identity"]
+        source_turn = source_identity["turn_id"] if driver is not None else uuid4().hex
+        session_id, call_id = payload.get("session_id"), payload["call_id"]
+        key = source_turn, call_id
+        reserved = self._children.get(key)
+        if reserved is not None:
+            if reserved["owner"] is not owner or reserved["session_id"] != session_id:
+                return {"state": "rejected", "code": "invalid_child_identity"}
+            return dict(reserved["identity"])
+        root_session_id = source_identity["root_session_id"]
+        original = self._registered_child(session_id, root_session_id) if session_id is not None else None
+        if session_id is not None and original is None:
+            return {"state": "rejected", "code": "invalid_child_identity"}
+        source = original["identity"] if original is not None else {
+            "session_id": uuid4().hex, "parent_session_id": sender_id,
+            "depth": source_identity.get("depth", 0) + 1}
+        identity = {"session_id": source["session_id"], "turn_id": uuid4().hex, "run_id": uuid4().hex,
+                    "root_session_id": root_session_id, "root_turn_id": source_identity["root_turn_id"],
+                    "parent_session_id": source["parent_session_id"], "parent_turn_id": source_turn,
+                    "parent_call_id": call_id, "depth": source["depth"]}
+        self._children[key] = {"identity": identity, "owner": owner, "sender_id": sender_id, "state": "reserved",
+                               "session_id": session_id, "settled": asyncio.Event(),
+                               "permission_mode": original.get("permission_ceiling", original["permission_mode"]) if original else sender["permission_mode"]}
+        return dict(identity)
+
+    def _child_start(self, driver, payload):
+        identity = payload["identity"]
+        key = identity.get("parent_turn_id"), identity.get("parent_call_id")
+        reserved = self._children.get(key)
+        sender = self._agents.get(reserved["sender_id"]) if reserved is not None else None
+        owner = driver if driver is not None else reserved and reserved["sender_id"]
+        is_continuation = payload.get("is_continuation", False)
+        is_owner = reserved is not None and (
+            reserved["owner"] is driver if driver is not None else reserved["owner"] == owner)
+        if (not is_owner or reserved["identity"] != identity
+                or reserved["state"] != "reserved" or type(is_continuation) is not bool
+                or (reserved["session_id"] is not None and not is_continuation)):
+            return {"state": "rejected", "code": "invalid_child_identity"}
+        if (driver is not None and driver.is_interrupted) or self._closing is not None:
+            reserved["state"] = "cancelled"
+            return {"state": "cancelled", "code": "turn_cancelled"}
+        sender_mode = driver.permission_mode if driver is not None else sender["permission_mode"]
+        mode = payload.get("permission_mode") or reserved["permission_mode"]
+        if (mode not in ("read-only", "workspace-write") or
+                (mode == "workspace-write" and reserved["permission_mode"] != mode) or
+                (reserved["session_id"] is None and mode == "workspace-write" and sender_mode != mode)):
+            return {"state": "rejected", "code": "permission_denied"}
+        reserved["state"] = "started"
+        operation = "continue_agent" if is_continuation else "start_turn"
+        options = self._turn_options("", identity["session_id"]) if is_continuation else self._turn_options(payload["prompt"])
+        _, task = self._launch(operation, options, identity, ImageBudget(()), mode)
+        reserved["task"] = task
+        return {"state": "accepted"}
+
+    def _agent_wake(self, payload, root_session_id=None):
+        if self._closing is not None:
+            return {"state": "cancelled", "code": "application_closed"}
+        session_id = payload["session_id"]
+        agent = self._agents.get(session_id)
+        if agent is None or (root_session_id is not None and agent["identity"]["root_session_id"] != root_session_id):
+            return {"state": "rejected", "code": "agent_not_found"}
+        identity = {**agent["identity"], "turn_id": uuid4().hex}
+        self._launch("continue_agent", self._turn_options("", session_id), identity, ImageBudget(()), agent["permission_mode"])
+        return {"state": "accepted"}
 
     async def _storage_write(self, operation, *arguments):
         if self._storage_failure is not None:
@@ -268,6 +323,26 @@ class Application:
         return result
 
     async def _control_host(self, operation: str, payload: Value) -> Value:
+        if operation in ("agent_generation", "agent_notify", "agent_wait"):
+            session_id = payload["session_id"]
+            change = self._agent_changes.setdefault(session_id, {"generation": 0, "event": asyncio.Event()})
+            if operation == "agent_notify":
+                change["generation"] += 1
+                change["event"].set()
+            if operation == "agent_wait":
+                while change["generation"] == payload["generation"]:
+                    if self._closing is not None:
+                        raise ApplicationError("application_closed")
+                    change["event"].clear()
+                    if change["generation"] == payload["generation"]:
+                        await change["event"].wait()
+            return change["generation"]
+        if operation == "child_identity":
+            return self._child_identity(None, payload)
+        if operation == "child_start":
+            return self._child_start(None, payload)
+        if operation == "agent_wake":
+            return self._agent_wake(payload)
         if operation == "storage_info":
             return await self._store.info()
         if operation == "storage_service":
@@ -416,6 +491,8 @@ class Application:
         if self._closing is None:
             self._closing = asyncio.create_task(self._drive(self._close()))
             self._storage_changed.set()
+            for change in self._agent_changes.values():
+                change["event"].set()
         await _settle(self._closing)
 
     async def _open(self, spec: ApplicationSpec) -> None:

@@ -22,7 +22,8 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
     assert(config.permission_mode == nil or config.permission_mode == "read-only"
         or config.permission_mode == "workspace-write", "无效子代理权限模式")
     local providers, listeners, sources, runs, names, closed_sources = {}, {}, {}, {}, {}, {}
-    local service, sequence = {}, 0
+    local resident, admissions = {}, {}
+    local service, message_sequence = {}, 0
 
     local function publish(name, provider)
         for listener in pairs(listeners) do listener(name, provider) end
@@ -36,9 +37,12 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
 
     function service:register_provider(caller, name, provider)
         check_access(caller)
-        assert(type(provider) == "function" and type(name) == "string", "无效子代理提供方")
+        assert(type(name) == "string" and (type(provider) == "function" or type(provider) == "table"), "无效子代理提供方")
         if providers[name] then fail("subagent_provider_already_registered") end
-        local entry = { owner = assert(Fiber.of(caller)), start = provider }
+        local definition = type(provider) == "function" and { start = provider } or provider
+        assert(type(definition.start) == "function" or type(definition.prepare_continuable) == "function", "提供方缺少执行能力")
+        local entry = { owner = assert(Fiber.of(caller)), start = definition.start,
+            prepare_continuable = definition.prepare_continuable }
         return caller:effect(function()
             providers[name] = entry
             publish(name, entry)
@@ -62,18 +66,201 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         end)
     end
 
-    -- 最终清理完成才归还容量；通知入箱与唤醒不复用原工具回执
+    -- 同一驻留期可含多个turn；只有待消息与后续turn均结清才归还容量。
     function service:complete(run_id, result)
         local activation = runs[run_id]
-        if not activation or activation.state == "settled" then return false end
+        if not activation or activation.state == "settled" or activation.state == "closing" then return false end
+        local agent = ctx.agent:get(activation.session_id)
+        local tree = ctx.agent:tree(activation.parent_session_id)
+        if activation.mode == "continuable" and activation.state ~= "cancelling" and tree.state == "open"
+            and agent and (agent.state ~= "idle" or #agent.inbox > 0
+                or (activation.pending_deliveries or 0) > 0) then return false end
+        activation.state = "closing"
         local message_result = { state = result.state, code = result.code, text = result.text,
             session_id = result.session_id, turn_id = result.turn_id }
-        local message = ctx.session.complete_activation(ctx.session.header(activation.session_id), message_result)
+        local identity = Values.copy(activation.identity, 32)
+        identity.parent_session_id = activation.parent_session_id
+        identity.name, identity.omit_closing_text = activation.name, activation.omit_closing_text
+        local message = ctx.session.complete_activation(identity, message_result)
         activation.state, activation.result = "settled", message_result
-        local tree = ctx.agent:tree(activation.parent_session_id)
+        if resident[activation.session_id] == activation then resident[activation.session_id] = nil end
         tree.active_subagents = tree.active_subagents - 1
+        host.await("turn.agent_notify", { session_id = activation.session_id })
         ctx.agent:enqueue(activation.parent_session_id, message)
         return true
+    end
+
+    local function next_message_id(sender)
+        message_sequence = message_sequence + 1
+        local clock = host.await("turn.clock")
+        return sender.session_id .. ":message:" .. clock.monotonic_ns .. ":" .. message_sequence
+    end
+
+    local function message_sender(agent)
+        return { session_id = agent.session_id, root_session_id = agent.root_session_id,
+            name = agent.depth == 0 and "lead" or ctx.session.descriptor(agent.session_id).name }
+    end
+
+    local function queue_message(sender, target, text, is_running)
+        local message_id = next_message_id(sender)
+        if is_running and not is_running() then fail("turn_cancelled") end
+        local notification = ctx.session.queue_message(message_sender(sender), target.session_id, text, message_id)
+        ctx.agent:queue(target.session_id, notification)
+        return message_id
+    end
+
+    function service:provider_mode(name)
+        local provider = providers[name]
+        return provider and provider.prepare_continuable and "continuable" or "one-shot"
+    end
+
+    function service:resolve_name(sender, name)
+        if not is_text(name) then fail("invalid_agent_name") end
+        if name == "lead" then return sender.root_session_id end
+        for _, entry in ipairs(ctx.session.catalog(sender.root_session_id)) do
+            if entry.name == name then return entry.child_session_id end
+        end
+        if name:find("/", 1, true) then fail("agent_name_not_found") end
+        return name
+    end
+
+    local function validate_sender(sender)
+        if not sender or ctx.agent:get(sender.session_id) ~= sender then fail("agent_not_found") end
+        local tree = ctx.agent:tree(sender.session_id)
+        if tree.state ~= "open" then fail("turn_cancelled") end
+        if sender.depth > 0 then
+            local activation = resident[sender.session_id]
+            if not activation or activation.mode ~= "continuable" or activation.state ~= "running" then
+                fail("subagent_not_resumable")
+            end
+        end
+        return tree
+    end
+
+    -- 创建 run 已拒绝的目标保留历史，但不能再被当成可继续会话。
+    local function creation_rejected(session_id)
+        local header = ctx.session.header(session_id)
+        if not header or type(header.run_id) ~= "string" then return false end
+        for _, event in ipairs(ctx.session.raw_events(session_id)) do
+            local run_id = event.run_id or (event.source and event.source.run_id)
+            if event.kind == "activation_rejected" and run_id == header.run_id then return true end
+        end
+        return false
+    end
+
+    local function target_descriptor(sender, target_id)
+        local header, descriptor = ctx.session.header(target_id), ctx.session.descriptor(target_id)
+        if not header or header.root_session_id ~= sender.root_session_id then fail("agent_not_found") end
+        if header.depth == 0 then return nil end
+        if not descriptor or descriptor.mode ~= "continuable" or creation_rejected(target_id) then
+            fail("subagent_not_resumable")
+        end
+        if header.parent_session_id ~= sender.root_session_id then fail("agent_not_found") end
+        for _, entry in ipairs(ctx.session.catalog(header.parent_session_id)) do
+            if entry.child_session_id == target_id and entry.name == descriptor.name
+                and entry.mode == descriptor.mode and entry.provider == descriptor.provider then return descriptor end
+        end
+        fail("subagent_not_resumable")
+    end
+
+    local function start_existing(sender, target_id, descriptor, message, call_id, is_running)
+        local tree = validate_sender(sender)
+        if tree.active_subagents >= maximum then fail("subagent_active_limit") end
+        tree.active_subagents = tree.active_subagents + 1
+        local is_identified, identity = pcall(host.await, "turn.child_identity", {
+            session_id = target_id, call_id = call_id, parent_session_id = sender.session_id })
+        if not is_identified or identity.state == "cancelled" or identity.state == "rejected" then
+            tree.active_subagents = tree.active_subagents - 1
+            if not is_identified then error(identity, 0) end
+            fail(identity.code)
+        end
+        local activation = { name = descriptor.name, mode = "continuable", state = "creating", identity = identity,
+            session_id = target_id, run_id = identity.run_id, root_session_id = sender.root_session_id,
+            parent_session_id = ctx.session.header(target_id).parent_session_id,
+            parent_turn_id = identity.parent_turn_id, call_id = call_id }
+        runs[identity.run_id], resident[target_id] = activation, activation
+        if tree.state ~= "open" or (is_running and not is_running()) then
+            resident[target_id], runs[identity.run_id] = nil, nil
+            tree.active_subagents = tree.active_subagents - 1
+            fail("turn_cancelled")
+        end
+        local is_started, receipt = pcall(function()
+            ctx.session.begin_activation(identity, descriptor)
+            local target = ctx.agent:register_child(identity)
+            ctx.agent:refresh_inbox(target_id)
+            local message_id = queue_message(sender, target, message, is_running)
+            target.state = "scheduled"
+            local outcome = host.await("turn.child_start", { identity = identity, is_continuation = true,
+                prompt = "", permission_mode = descriptor.permission_mode })
+            if outcome.state ~= "accepted" then fail(outcome.code or "turn_cancelled") end
+            activation.state = "running"
+            return message_id
+        end)
+        if is_started then return receipt end
+        local code = type(receipt) == "table" and receipt.code or "subagent_start_failed"
+        if type(code) == "string" and code:match("^storage") then error(receipt, 0) end
+        local target = ctx.agent:get(target_id)
+        if target and target.state == "scheduled" then target.state = "idle" end
+        activation.state = "cancelling"
+        service:complete(identity.run_id, { state = "cancelled", code = code })
+        error(receipt, 0)
+    end
+
+    function service:send_message(sender, arguments, call_id, is_running)
+        validate_sender(sender)
+        if type(arguments) ~= "table" or not is_text(arguments.agent) or not is_text(arguments.message) then
+            fail("invalid_agent_message")
+        end
+        for key in pairs(arguments) do if key ~= "agent" and key ~= "message" then fail("invalid_agent_message") end end
+        local target_id = self:resolve_name(sender, arguments.agent)
+        if target_id == sender.session_id then fail("agent_message_to_self") end
+        local descriptor = target_descriptor(sender, target_id)
+        local function is_waiting()
+            local activation = resident[target_id]
+            return admissions[target_id] or (activation and activation.state == "closing")
+        end
+        while is_waiting() do
+            local generation = host.await("turn.agent_generation", { session_id = target_id })
+            if is_waiting() then
+                host.await("turn.agent_wait", { session_id = target_id, generation = generation })
+            end
+            validate_sender(sender)
+            if is_running and not is_running() then fail("turn_cancelled") end
+        end
+        admissions[target_id] = true
+        local pending_activation = resident[target_id]
+        if pending_activation then pending_activation.pending_deliveries = (pending_activation.pending_deliveries or 0) + 1 end
+        local is_success, message_id = pcall(function()
+            validate_sender(sender)
+            if is_running and not is_running() then fail("turn_cancelled") end
+            local target, activation = ctx.agent:get(target_id), resident[target_id]
+            if descriptor and not activation then
+                return start_existing(sender, target_id, descriptor, arguments.message,
+                    call_id or next_message_id(sender), is_running)
+            end
+            if activation and activation.state ~= "running" then fail("agent_message_busy") end
+            local accepted = queue_message(sender, target, arguments.message, is_running)
+            if sender.depth > 0 and ctx.session.header(sender.session_id).parent_session_id == target_id then
+                resident[sender.session_id].omit_closing_text = true
+            end
+            ctx.agent:schedule(target)
+            return accepted
+        end)
+        admissions[target_id] = nil
+        if pending_activation then
+            pending_activation.pending_deliveries = pending_activation.pending_deliveries - 1
+        end
+        host.await("turn.agent_notify", { session_id = target_id })
+        if not is_success then
+            if pending_activation and pending_activation.state == "running" then
+                local target = ctx.agent:get(target_id)
+                if target and target.state == "idle" and #target.inbox == 0 then
+                    self:complete(pending_activation.run_id, target.latest or { state = "cancelled", code = "turn_cancelled" })
+                end
+            end
+            error(message_id, 0)
+        end
+        return { messageId = message_id }
     end
 
     local function release(activation)
@@ -98,12 +285,25 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         local key = source_key(turn.session_id, turn.turn_id, call.id)
         if sources[key] then fail("subagent_source_already_started") end
         if tree.active_subagents >= maximum then fail("subagent_active_limit") end
-        sequence = sequence + 1
-        local name = arguments.name or ("agent-" .. sequence)
         names[parent.root_session_id] = names[parent.root_session_id] or {}
+        for _, entry in ipairs(ctx.session.catalog(parent.session_id)) do
+            names[parent.root_session_id][entry.name] = names[parent.root_session_id][entry.name] or entry
+        end
+        local sequence = 1
+        while names[parent.root_session_id]["agent-" .. sequence] do sequence = sequence + 1 end
+        local name = arguments.name or ("agent-" .. sequence)
         if names[parent.root_session_id][name] then fail("subagent_name_in_use") end
+        -- 有效权限不得超过当前父 turn 的宿主上限；超限不得先占名额或写创建事实。
+        local ceiling = turn.permission_mode
+        if ceiling ~= "read-only" and ceiling ~= "workspace-write" then ceiling = "read-only" end
+        local permission_mode = config.permission_mode or ceiling
+        if permission_mode == "workspace-write" and ceiling ~= "workspace-write" then
+            fail("permission_denied")
+        end
+        local mode = provider.prepare_continuable and "continuable" or "one-shot"
+        if provider.prepare_continuable then provider.prepare_continuable({ parent = parent }) end
         local activation = { name = name, description = arguments.description, prompt = arguments.prompt,
-            state = "creating", source = key,
+            state = "creating", source = key, mode = mode,
             root_session_id = parent.root_session_id, parent_session_id = turn.session_id,
             parent_turn_id = turn.turn_id, call_id = call.id }
         sources[key], names[parent.root_session_id][name] = activation, activation
@@ -117,13 +317,27 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         activation.identity, activation.session_id, activation.run_id = identity, identity.session_id, identity.run_id
         runs[activation.run_id] = activation
         ctx.session.register_child(identity, { name = name, description = arguments.description,
-            prompt = arguments.prompt, permission_mode = config.permission_mode or turn.permission_mode or "read-only" })
+            prompt = arguments.prompt, permission_mode = permission_mode, mode = mode, provider = provider_name })
+        if mode == "continuable" then
+            resident[identity.session_id] = activation
+            local child = ctx.agent:register_child(identity)
+            queue_message(parent, child, arguments.prompt)
+            child.state = "scheduled"
+        end
         if tree.state ~= "open" or activation.state == "cancelling" or turn.state ~= "running" then
+            activation.state = "cancelling"
+            local child = ctx.agent:get(identity.session_id)
+            if child and child.state == "scheduled" then child.state = "idle" end
             self:complete(activation.run_id, { state = "cancelled", code = "turn_cancelled" })
             fail("turn_cancelled")
         end
-        local is_started, outcome = pcall(provider.start, { identity = identity, prompt = arguments.prompt,
-            permission_mode = config.permission_mode, max_steps = turn.max_steps, max_context = turn.max_context })
+        local function launch()
+            local request = { identity = identity, prompt = arguments.prompt, permission_mode = permission_mode,
+                max_steps = turn.max_steps, max_context = turn.max_context, is_continuation = mode == "continuable" }
+            if mode == "continuable" then return host.await("turn.child_start", request) end
+            return provider.start(request)
+        end
+        local is_started, outcome = pcall(launch)
         if not is_started then
             ctx.session.reject_activation(identity)
             runs[activation.run_id] = nil
@@ -132,6 +346,9 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         end
         if outcome.state ~= "accepted" then
             if outcome.state == "cancelled" then
+                activation.state = "cancelling"
+                local child = ctx.agent:get(identity.session_id)
+                if child and child.state == "scheduled" then child.state = "idle" end
                 self:complete(activation.run_id, { state = "cancelled", code = outcome.code or "turn_cancelled" })
             else
                 ctx.session.reject_activation(identity)
@@ -174,7 +391,10 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
                 if agent.state == "scheduled" then agent.state = "idle" end
             end
         end
-        for _, activation in pairs(sources) do
+        local candidates = {}
+        for _, activation in pairs(runs) do candidates[activation] = true end
+        for _, activation in pairs(sources) do candidates[activation] = true end
+        for activation in pairs(candidates) do
             local is_selected = activation.root_session_id == tree.root_session_id
                 and (turn_id == nil or (activation.parent_session_id == session_id and activation.parent_turn_id == turn_id))
             if is_selected and activation.state ~= "settled" then

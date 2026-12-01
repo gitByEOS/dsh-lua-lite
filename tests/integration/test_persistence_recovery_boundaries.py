@@ -93,9 +93,9 @@ async def test_inbox_claim_failure_keeps_pending_input_and_stops_new_execution(t
         with pytest.raises(ApplicationError):
             await app.invoke("wait", {"session_id": root.session_id})
         facts = await _helpers.tree_events(home, project, root.session_id)
-        pending = [event for event in facts if event["kind"] == "inbox_pending"]
+        pending = _helpers.completion_facts(facts, "inbox_pending")
         assert injected and len(pending) == 1
-        assert not [event for event in facts if event["kind"] == "inbox_claimed"]
+        assert not _helpers.completion_facts(facts, "inbox_claimed")
         live = await app.invoke("agent_history", {"session_id": root.session_id})
         assert len(live["inbox"]) == 1 and live["inbox"][0]["source"]["run_id"] == pending[0]["source"]["run_id"]
         count = len(model.requests)
@@ -113,5 +113,6 @@ async def test_inbox_claim_failure_keeps_pending_input_and_stops_new_execution(t
                                                model_transport=model_after_restart)) as app:
         run = await app.start_turn(RunInput("用户显式恢复", session_id=root.session_id))
         assert (await run.result())["state"] == "succeeded"
-    sources = [message["source"] for message in later[0]["messages"] if message.get("source")]
+    sources = [message["source"] for message in later[0]["messages"]
+               if message.get("source", {}).get("kind") == "subagent"]
     assert len(sources) == 1 and sources[0]["run_id"] == pending[0]["source"]["run_id"]

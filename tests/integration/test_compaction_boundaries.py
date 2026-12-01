@@ -460,7 +460,12 @@ async def test_ac_cp_013_child_compaction_does_not_lock_or_replace_parent(projec
             assert all(event["session_id"] == child for event in child_facts if event["kind"].startswith("compaction/"))
             retry = conversations(requests, child)[-1]["messages"]
             assert any(CHILD_SUMMARY in message.get("text", "") for message in retry)
-            assert {"role": "user", "text": CHILD_PROMPT} in retry
+            initial = [message for message in retry
+                       if message.get("source", {}).get("kind") == "agent-message"]
+            assert len(initial) == 1
+            assert initial[0]["role"] == "user" and initial[0]["text"] == "代理「lead」发送消息：\n" + CHILD_PROMPT
+            assert initial[0]["source"]["sender_session_id"] == session
+            assert initial[0]["source"]["target_session_id"] == child
             assert not any(message.get("tool_call_id") == "child-shadowed" for message in retry)
             assert any(message.get("tool_call_id") == "child-retained" for message in retry)
             parent_facts = await helpers.events(app, session)

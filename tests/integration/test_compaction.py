@@ -899,7 +899,7 @@ async def test_ac_cp_013(project):
                 summary_entered.set()
                 await summary_release.wait()
             await sse(writer, completed(SUMMARY))
-        elif any(item.get("content") == "子任务独立原句" for item in payload["input"]):
+        elif any(item.get("content") == "代理「lead」发送消息：\n子任务独立原句" for item in payload["input"]):
             child_entered.set()
             await child_release.wait()
             await sse(writer, completed("子任务完成且结果原文保留"))
@@ -932,7 +932,8 @@ async def test_ac_cp_013(project):
             assert not selected(before, "compaction/replace")
             child_release.set()
             cursor, observed = 0, []
-            while not any(event["kind"] == "inbox_pending" for event in observed):
+            while not any(event["kind"] == "inbox_pending"
+                          and event.get("source", {}).get("kind") == "subagent" for event in observed):
                 page = await app.invoke("follow_tree_events", {"root_session_id": session,
                     "after_event_id": cursor, "limit": 10000})
                 assert page["events"], "父摘要仍在运行，待消息必须可持久追读"
@@ -949,7 +950,12 @@ async def test_ac_cp_013(project):
             assert len(finished) == 1
             assert finished[0]["source"]["run_id"] == pending[0]["source"]["run_id"]
             child_requests = [request for request in requests if request["session_id"] == relation["child_session_id"]]
-            assert len(child_requests) == 1 and child_requests[0]["messages"] == [{"role": "user", "text": "子任务独立原句"}]
+            assert len(child_requests) == 1 and len(child_requests[0]["messages"]) == 1
+            initial = child_requests[0]["messages"][0]
+            assert initial["role"] == "user" and initial["text"] == "代理「lead」发送消息：\n子任务独立原句"
+            assert initial["source"]["kind"] == "agent-message"
+            assert initial["source"]["sender_session_id"] == session
+            assert initial["source"]["target_session_id"] == relation["child_session_id"]
             summary_release.set()
             assert (await handle.result())["state"] == "succeeded"
             assert (await app.invoke("wait", {"session_id": session}))["state"] == "succeeded"
@@ -960,7 +966,8 @@ async def test_ac_cp_013(project):
             root_requests = [request for request in requests if request["session_id"] == session
                              and request.get("purpose") == "conversation" and request["turn_id"] == handle.turn_id]
             assert not any(message.get("source") for message in root_requests[-2]["messages"])
-            notices = [message for message in root_requests[-1]["messages"] if message.get("source")]
+            notices = [message for message in root_requests[-1]["messages"]
+                       if message.get("source", {}).get("kind") == "subagent"]
             assert len(notices) == 1 and notices[0]["source"]["run_id"] == relation["run_id"]
             with pytest.raises(ApplicationError) as issue:
                 await app.start_turn(RunInput("不得续聊一次性子", session_id=relation["child_session_id"]))

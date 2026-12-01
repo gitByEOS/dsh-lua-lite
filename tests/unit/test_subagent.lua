@@ -76,14 +76,15 @@ local function fixture(options)
         return result
     end
     local function start_child(request)
-        local result = invoke("start_turn", { prompt = request.prompt, session_id = host.null }, request.identity)
+        local result = invoke(request.is_continuation and "continue_agent" or "start_turn",
+            { prompt = request.prompt, session_id = request.is_continuation and request.identity.session_id or host.null }, request.identity)
         invoke("complete_child", { run_id = request.identity.run_id, result = result }, request.identity)
         return result
     end
     dispatch = function(operation, input)
         if operation == "turn.identity" then return Values.copy(identity, 32) end
         if operation == "turn.clock" then clock = clock + 1000000; return { time = "现在", monotonic_ns = clock } end
-        if operation == "turn.storage_frame" then return true end
+        if operation == "turn.storage_frame" or operation == "turn.agent_notify" then return true end
         if operation == "turn.frame" then frames[#frames + 1] = Values.copy(input, 64); return true end
         if operation == "turn.control" or operation == "turn.model_close" or operation == "turn.tool_close" then return host.null end
         if operation == "turn.model_options" then return {} end
@@ -141,7 +142,14 @@ local function asynchronous_receipt()
     assert(messages[3].result.value.name == "worker" and messages[3].result.value.text == nil)
     local child = test.start_child(test.children[1])
     assert(child.text == "子结果" and #test.wakes == 1)
-    assert(#test.inputs[3].messages == 1 and test.inputs[3].messages[1].text == "独立任务")
+    local child_messages = test.inputs[3].messages
+    assert(#child_messages == 1 and child_messages[1].role == "user")
+    assert(child_messages[1].text:find("独立任务", 1, true))
+    local source = child_messages[1].source
+    assert(source.kind == "agent-message" and source.message_id)
+    assert(source.sender_session_id == "root" and source.sender_name == "lead")
+    assert(source.target_session_id == activation.child_session_id)
+    test.services(function(ctx) assert(ctx.session.descriptor(activation.child_session_id).mode == "continuable") end)
     assert(test.continue().text == "通知已处理")
     local history = test.invoke("agent_history", { session_id = "root" })
     assert(#history.turns == 2 and history.messages[5].source.kind == "subagent")
@@ -176,8 +184,9 @@ local function service_fixture(config)
     assert(Fiber.new(root, { agent = true, session = true }, function(ctx)
         require("plugins.subagent").setup(ctx, config)
     end).state == "active")
-    local children, sequence = {}, 0
+    local children, calls, sequence = {}, {}, 0
     dispatch = function(operation, input)
+        calls[#calls + 1] = operation
         if operation == "turn.child_identity" then
             sequence = sequence + 1
             return { session_id = "child-" .. sequence, turn_id = "child-turn-" .. sequence, run_id = "run-" .. sequence,
@@ -186,32 +195,49 @@ local function service_fixture(config)
         if operation == "turn.child_start" then children[#children + 1] = input; return { state = "accepted" } end
         if operation == "turn.agent_wake" then return { state = "accepted" } end
         if operation == "turn.clock" then return { time = "现在", monotonic_ns = 1 } end
-        if operation == "turn.storage_frame" then return true end
+        if operation == "turn.storage_frame" or operation == "turn.agent_notify" then return true end
         error("未知服务操作：" .. operation)
     end
     assert(Fiber.new(root, { subagent = true, agent = true }, require("plugins.subagent_spawn_in_process").setup).state == "active")
+    assert(root.subagent:provider_mode("spawn") == "continuable")
     local agent = root.agent:admit({ session_id = "root", turn_id = "turn", depth = 0 }, host.null)
     local turn = { session_id = "root", root_session_id = "root", turn_id = "turn", state = "running" }
     local function start(name)
         return root.subagent:start("spawn", turn, { id = name, arguments = { name = name, description = "任务", prompt = "输入" } })
     end
-    return root, turn, start, children, agent
+    return root, turn, start, children, agent, calls
+end
+
+local function finish_child_turn(root, identity)
+    local child = root.agent:admit(identity, identity.session_id, true)
+    local turn = root.session.admit({ session_id = child.session_id }, identity)
+    root.session.begin(turn, {}, "lua-unit-project", true)
+    for _, notification in ipairs(root.agent:pending(child.session_id)) do
+        root.session.inbox(turn, notification)
+        root.agent:acknowledge(child.session_id, notification.source.message_id)
+    end
+    root.session.finish(turn, "succeeded", nil, "已接纳初始任务")
+    root.agent:finish(child, { state = "succeeded" })
 end
 
 local function limits_and_cleanup()
-    local root, turn, start = service_fixture()
+    local root, turn, start, children = service_fixture()
     for index = 1, 8 do assert(start("worker-" .. index).state == "succeeded") end
     expect_error("subagent_active_limit", function() start("excess") end)
     assert(root.agent:tree("root").active_subagents == 8)
+    assert(not root.subagent:complete("run-1", { state = "succeeded", text = "仍有初始消息" }))
+    assert(root.agent:tree("root").active_subagents == 8)
+    finish_child_turn(root, children[1].identity)
     assert(root.subagent:complete("run-1", { state = "succeeded", text = "结果" }))
     assert(not root.subagent:complete("run-1", { state = "succeeded", text = "重复" }))
     assert(start("replacement").state == "succeeded")
     expect_error("subagent_active_limit", function() start("excess") end)
-    root.agent:admit({ session_id = "child-1", turn_id = "child-turn", root_session_id = "root", depth = 1 }, host.null)
+    root.agent:admit({ session_id = "child-1", turn_id = "child-turn", run_id = "run-1", root_session_id = "root", depth = 1 }, host.null)
     expect_error("subagent_depth_limit", function()
         root.subagent:start("spawn", { session_id = "child-1", turn_id = "child-turn", state = "running" },
             { id = "nested", arguments = { description = "嵌套", prompt = "不允许" } })
     end)
+    finish_child_turn(root, children[2].identity)
     assert(root.subagent:complete("run-2", { state = "cancelled", code = "turn_cancelled" }))
     turn.turn_id = "another-turn"
     assert(start("another").state == "succeeded")
@@ -234,11 +260,25 @@ local function provider_lifecycle()
     assert(Fiber.new(root, { agent = true, session = true }, require("plugins.subagent").setup).state == "active")
     assert(Fiber.new(root, {}, require("plugins.tools").setup).state == "active")
     assert(Fiber.new(root, { tools = true, subagent = true }, require("plugins.tool_subagent").setup).state == "active")
+    assert(Fiber.new(root, { tools = true, subagent = true, agent = true },
+        require("plugins.tool_subagent_control").setup).state == "active")
     assert(root.tools:get(root, "subagent") == nil)
+    local control = root.tools:get(root, "send_message")
+    assert(control.executor.kind == "lua" and control.input_schema.additionalProperties == false)
+    assert(control.input_schema.properties.agent.type == "string" and control.input_schema.properties.message.type == "string")
     local provider = Fiber.new(root, { subagent = true, agent = true }, require("plugins.subagent_spawn_in_process").setup)
     assert(provider.state == "active" and root.tools:get(root, "subagent").executor.kind == "lua")
+    assert(root.subagent:provider_mode("spawn") == "continuable")
+    assert(root.tools:get(root, "subagent").description:find("send_message", 1, true))
     assert(provider:dispose())
-    assert(root.tools:get(root, "subagent") == nil)
+    assert(root.tools:get(root, "subagent") == nil and root.tools:get(root, "send_message") ~= nil)
+    local once = Fiber.new(root, { subagent = true }, function(ctx)
+        ctx.subagent:register_provider(ctx, "spawn", { start = function() return { state = "accepted" } end })
+    end)
+    assert(once.state == "active" and root.subagent:provider_mode("spawn") == "one-shot")
+    local description = root.tools:get(root, "subagent").description
+    assert(description:find("只执行一次任务", 1, true) and not description:find("send_message", 1, true))
+    assert(once:dispose() and root.tools:get(root, "subagent") == nil)
 end
 
 local function native_identity()
@@ -267,7 +307,7 @@ local function completion_waits_for_cleanup()
     local test = fixture()
     test.start()
     local request = test.children[1]
-    local result = test.invoke("start_turn", { prompt = request.prompt, session_id = host.null }, request.identity)
+    local result = test.invoke("continue_agent", { prompt = request.prompt, session_id = request.identity.session_id }, request.identity)
     test.services(function(ctx) assert(ctx.agent:tree("root").active_subagents == 1) end)
     assert(#test.wakes == 0)
     test.invoke("complete_child", { run_id = request.identity.run_id, result = result }, request.identity)
@@ -314,6 +354,44 @@ local function closed_tree_rejects_unstarted_child()
     test.close()
 end
 
+local function creation_ceiling_rejects_before_reservation()
+    local root, turn, start, children, _, calls = service_fixture({
+        permission_mode = "workspace-write", max_active_subagents = 1 })
+    turn.permission_mode = "read-only"
+    expect_error("permission_denied", function() start("worker") end)
+    expect_error("permission_denied", function() start("worker") end)
+    assert(#children == 0 and root.agent:tree("root").active_subagents == 0)
+    assert(#root.session.catalog("root") == 0 and root.session.header("child-1") == nil)
+    for _, operation in ipairs(calls) do
+        assert(operation ~= "turn.child_identity" and operation ~= "turn.child_start")
+    end
+    turn.permission_mode = "workspace-write"
+    assert(start("writer").state == "succeeded")
+    assert(children[1].permission_mode == "workspace-write" and root.agent:tree("root").active_subagents == 1)
+end
+
+local function rejected_creation_is_not_continuable()
+    local root, _, _, children = service_fixture({ max_active_subagents = 1 })
+    local identity = { session_id = "child-rejected", turn_id = "child-turn", run_id = "run-rejected",
+        root_session_id = "root", depth = 1, parent_session_id = "root",
+        parent_turn_id = "turn", parent_call_id = "rejected-call" }
+    root.session.register_child(identity, { name = "worker", description = "任务", prompt = "输入",
+        permission_mode = "workspace-write", mode = "continuable", provider = "spawn" })
+    root.session.reject_activation(identity)
+    root.agent:register_child(identity)
+    expect_error("subagent_not_resumable", function()
+        root.subagent:send_message(root.agent:get("root"), { agent = "worker", message = "不得恢复被拒创建" }, "resume-call")
+    end)
+    assert(#children == 0 and root.agent:tree("root").active_subagents == 0)
+    assert(root.session.descriptor("child-rejected").mode == "continuable")
+    assert(#root.session.catalog("root") == 1)
+    local kept = false
+    for _, event in ipairs(root.session.raw_events("child-rejected")) do
+        if event.kind == "activation_rejected" and event.run_id == "run-rejected" then kept = true end
+    end
+    assert(kept)
+end
+
 local function child_approval_denied()
     local test = fixture({ policy = function(request)
         return request.depth > 0 and "requires_approval" or "allow"
@@ -327,7 +405,8 @@ local function child_approval_denied()
 end
 
 local tests = { asynchronous_receipt, early_notification_pairing, limits_and_cleanup, provider_lifecycle,
-    native_identity, configured_capacity_and_permission, completion_waits_for_cleanup,
+    native_identity, configured_capacity_and_permission, creation_ceiling_rejects_before_reservation,
+    rejected_creation_is_not_continuable, completion_waits_for_cleanup,
     interrupt_preserves_children, pending_creation_cancelled,
     closed_tree_rejects_unstarted_child, child_approval_denied }
 for _, test in ipairs(tests) do test() end

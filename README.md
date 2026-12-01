@@ -44,7 +44,13 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 
 由 Lua 插件提供轮次、模型、工具、权限、会话与委派，移除必需提供方时拒绝启动。首版保持本地子代理、同批工具并行、同一 Lua 插件的独立调用可重叠，以及指定轮次及其后代取消。发布 CLI 支持流式验收；后端不依赖 CLI 或 TUI，但必须运行 Lua。上游变更按[移植映射](docs/upstream/dsh-port-map.md)对账，未移植或有意不同的行为明确记录。
 
-本地子代理按DSH路径提供`subagent`启动回执与异步完成通知，父正常轮结束不取消子，通知可唤醒父后续轮；默认活跃8、深度1。嵌入方通过`app.invoke("wait", {"session_id": run.session_id})`等待整树，通过`observe`／`get_delegation`查询来源，旧轮`result()`仍只结算该轮。`interrupt_agent`只停当前Agent，`stop_descendants`按来源停止子，`stop_tree`排空本请求树；不支持公开续用子会话。详见[子代理设计](docs/designs/D-SA-001-local-delegation.md)与[验收契约](tests/contracts/subagents_contract.md)。优菈第五轮Pass仅覆盖实例内切片，首版仍有63个失联锚点。
+本地子代理按DSH路径提供`subagent`启动回执与异步完成通知，父正常轮结束不取消子，通知可唤醒父后续轮；默认活跃8、深度1。嵌入方通过`app.invoke("wait", {"session_id": run.session_id})`等待整树，通过`observe`／`get_delegation`查询来源，旧轮`result()`仍只结算该轮。`interrupt_agent`只停当前Agent，`stop_descendants`按来源停止子，`stop_tree`排空本请求树。可继续子使用`send_message`，根`start_turn`仍不能把子ID当根。详见[子代理设计](docs/designs/D-SA-001-local-delegation.md)、[可继续子代理](docs/designs/D-SA-002-continuable-subagents.md)与[验收契约](tests/contracts/subagents_contract.md)。优菈第五轮Pass仅覆盖实例内切片，首版仍有63个失联锚点。
+
+### 继续子代理的会话
+
+默认本地`spawn`支持继续接收任务：模型调用`send_message({agent: "worker", message: "继续核验"})`，只取得送达确认，不阻塞等待答案。嵌入方使用`await app.invoke("send_message", {"session_id": root_id, "agent": "worker", "message": "继续核验"})`，随后通过`wait/observe/agent_history`观察。同一子session保留历史，每次自然结束后重新唤醒使用新的activation；一次性提供方仍拒绝后续输入。
+
+新应用先显式`resume_session`所属根，再向原子发送消息；恢复本身不调用模型、不重跑旧工具。目标原创建权限、压缩表面、父子来源和未消费消息保持，不从当前父或发送者重新授予权限。具体交付状态见子代理契约，不把设计或测试锚点当作验收通过。
 
 ## 目录
 

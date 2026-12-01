@@ -10,6 +10,20 @@ end
 
 local function fail(code) error({ code = code }, 0) end
 
+local function source_key(source)
+    return present(source.message_id) and source.message_id or source.run_id
+end
+
+local function is_text(value)
+    return type(value) == "string" and value ~= "" and utf8.len(value) ~= nil
+end
+
+local function is_descriptor(details)
+    return type(details) == "table" and (details.mode == "continuable" or details.mode == "one-shot")
+        and is_text(details.provider) and is_text(details.name)
+        and (details.permission_mode == "read-only" or details.permission_mode == "workspace-write")
+end
+
 local function model_messages(messages)
     local result = Values.copy(messages, 60)
     for _, message in ipairs(result) do message._source_seq, message._message_index = nil, nil end
@@ -53,7 +67,8 @@ local function snapshot_of(session, turn, input_seq)
         or not same(request.messages, model_messages(session.messages)) then return nil end
     local nodes, retained, latest_input, latest_batch = nodes_of(session.messages), {}, nil, nil
     for _, event in ipairs(session.events) do
-        if event.kind == "input" then latest_input = event.seq end
+        if event.kind == "input" or (event.kind == "inbox" and event.source
+            and event.source.kind == "agent-message") then latest_input = event.seq end
         if event.kind == "message_batch" then latest_batch = event.seq end
         if event.turn_id == turn.turn_id and (event.kind == "input" or event.kind == "inbox") then
             retained[event.seq] = true
@@ -138,7 +153,7 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         end
         local turn = { session_id = event.session_id, root_session_id = event.root_session_id,
             turn_id = event.turn_id, events = {}, state = "running", depth = session.header.depth,
-            run_id = session.header.run_id }
+            run_id = event.run_id }
         session.turns[#session.turns + 1] = turn
         return turn
     end
@@ -228,9 +243,10 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         elseif event.kind == "assistant" then
             append_message(session, event, { role = "assistant", text = event.text }, 1)
         elseif event.kind == "inbox_pending" then
-            session.pending[event.source.run_id] = { text = event.text, source = event.source }
+            session.pending[source_key(event.source)] = { text = event.text, source = event.source, seq = event.seq }
         elseif event.kind == "inbox_claimed" then
-            for _, run_id in ipairs(event.run_ids) do session.pending[run_id] = nil end
+            for _, message_id in ipairs(event.message_ids or {}) do session.pending[message_id] = nil end
+            for _, run_id in ipairs(event.run_ids or {}) do session.pending[run_id] = nil end
         elseif event.kind == "inbox" then
             append_message(session, event, { role = "user", text = event.text, source = event.source }, 1)
         end
@@ -243,7 +259,8 @@ return { inject = { session_persistence = true }, setup = function(ctx)
     end
 
     local storage_facts = { activation_created = true, activation_finished = true,
-        activation_rejected = true, inbox_pending = true, inbox_claimed = true }
+        activation_rejected = true, inbox_pending = true, inbox_claimed = true,
+        ["subagent/descriptor"] = true, ["subagent/catalog"] = true }
 
     local function append(events)
         local session_id = events[1].session_id
@@ -425,19 +442,120 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         return session
     end
 
+    local function agent_identity(identity)
+        return { session_id = identity.session_id, root_session_id = identity.root_session_id, turn_id = host.null }
+    end
+
+    local function creation_source(identity, name)
+        return { run_id = identity.run_id, parent_session_id = identity.parent_session_id,
+            parent_turn_id = identity.parent_turn_id, call_id = identity.parent_call_id,
+            child_session_id = identity.session_id, name = name }
+    end
+
+    local function activation_created(identity, details)
+        return envelope(agent_identity(identity), "activation_created", { event_key = "created:" .. identity.run_id,
+            run_id = identity.run_id, child_session_id = identity.session_id, owner_root = identity.root_session_id,
+            permission_mode = details.permission_mode, source = creation_source(identity, details.name),
+            child_turn_id = identity.turn_id })
+    end
+
+    local function own_descriptor(session)
+        local descriptor
+        for _, event in ipairs(session.events) do
+            if event.kind == "subagent/descriptor" then
+                if descriptor then fail("subagent_descriptor_invalid") end
+                descriptor = event
+            end
+        end
+        if not descriptor then return nil end
+        local header = session.header
+        if not is_descriptor(descriptor) or descriptor.child_session_id ~= header.session_id
+            or descriptor.parent_session_id ~= header.parent_session_id
+            or descriptor.root_session_id ~= header.root_session_id or descriptor.name ~= header.name
+            or descriptor.permission_mode ~= header.permission_mode or header.depth ~= 1 then
+            fail("subagent_descriptor_invalid")
+        end
+        return descriptor
+    end
+
+    local function matching_catalog(header, descriptor)
+        local parent, entry = sessions[header.parent_session_id], nil
+        if not parent or parent.header.root_session_id ~= header.root_session_id then fail("subagent_descriptor_invalid") end
+        for _, event in ipairs(parent.events) do
+            if event.kind == "subagent/catalog" and (event.child_session_id == header.session_id
+                or event.name == descriptor.name) then
+                if entry or event.child_session_id ~= header.session_id then fail("subagent_descriptor_invalid") end
+                entry = event
+            end
+        end
+        local source = entry and entry.source
+        if not entry or entry.parent_session_id ~= header.parent_session_id or entry.root_session_id ~= header.root_session_id
+            or entry.name ~= descriptor.name or entry.mode ~= descriptor.mode or entry.provider ~= descriptor.provider
+            or not source or source.parent_session_id ~= header.parent_session_id
+            or source.parent_turn_id ~= header.parent_turn_id or source.call_id ~= header.parent_call_id
+            or source.child_session_id ~= header.session_id or source.run_id ~= header.run_id
+            or source.name ~= descriptor.name then
+            fail("subagent_descriptor_invalid")
+        end
+        return entry
+    end
+
+    function service.descriptor(session_id)
+        local session = sessions[session_id]
+        if not session then return nil end
+        local descriptor = own_descriptor(session)
+        if not descriptor then return nil end
+        matching_catalog(session.header, descriptor)
+        return { mode = descriptor.mode, provider = descriptor.provider, name = descriptor.name,
+            permission_mode = descriptor.permission_mode }
+    end
+
+    function service.catalog(parent_id)
+        local result, parent = host.array(), sessions[parent_id]
+        if not parent then return result end
+        for _, event in ipairs(parent.events) do
+            if event.kind == "subagent/catalog" then
+                local header = service.header(event.child_session_id)
+                if not header or header.parent_session_id ~= parent_id or event.parent_session_id ~= parent_id
+                    or event.root_session_id ~= parent.header.root_session_id
+                    or not service.descriptor(event.child_session_id) then fail("subagent_descriptor_invalid") end
+                result[#result + 1] = { child_session_id = event.child_session_id, name = event.name,
+                    mode = event.mode, provider = event.provider }
+            end
+        end
+        return result
+    end
+
     function service.register_child(identity, details)
+        if not is_descriptor(details) then fail("subagent_descriptor_invalid") end
         local header = Values.copy(identity, 32)
         header.turn_id, header.root_turn_id = nil, nil
         header.child_turn_id, header.name = identity.turn_id, details.name
         header.description, header.prompt = details.description, details.prompt
         header.permission_mode = details.permission_mode
         service.register(header)
-        local turn = { session_id = identity.session_id, root_session_id = identity.root_session_id,
-            turn_id = host.null }
-        service.event(turn, "activation_created", { event_key = "created:" .. identity.run_id,
-            source = { run_id = identity.run_id, parent_session_id = identity.parent_session_id,
-                parent_turn_id = identity.parent_turn_id, call_id = identity.parent_call_id,
-                child_session_id = identity.session_id, name = details.name } })
+        local descriptor = { event_key = "subagent:descriptor:" .. identity.session_id, child_session_id = identity.session_id,
+            parent_session_id = identity.parent_session_id, mode = details.mode, provider = details.provider,
+            name = details.name, permission_mode = details.permission_mode }
+        local parent = { session_id = identity.parent_session_id, root_session_id = identity.root_session_id }
+        return commit({
+            envelope(agent_identity(identity), "subagent/descriptor", descriptor),
+            envelope(parent, "subagent/catalog", { event_key = "subagent:catalog:" .. identity.session_id,
+                child_session_id = identity.session_id, parent_session_id = identity.parent_session_id,
+                name = details.name, mode = details.mode, provider = details.provider,
+                source = creation_source(identity, details.name) }),
+            activation_created(identity, details),
+        })
+    end
+
+    function service.begin_activation(identity, details)
+        local descriptor, header = service.descriptor(identity.session_id), service.header(identity.session_id)
+        if not descriptor or descriptor.mode ~= "continuable" then fail("subagent_not_resumable") end
+        if not is_descriptor(details) or details.mode ~= descriptor.mode or details.provider ~= descriptor.provider
+            or details.name ~= descriptor.name or (descriptor.permission_mode == "read-only" and details.permission_mode ~= "read-only")
+            or identity.parent_session_id ~= header.parent_session_id or identity.root_session_id ~= header.root_session_id
+            or not is_text(identity.run_id) then fail("subagent_descriptor_invalid") end
+        return public(commit({ activation_created(identity, details) })[1])
     end
 
     function service.admit(input, identity)
@@ -461,8 +579,9 @@ return { inject = { session_persistence = true }, setup = function(ctx)
     end
 
     function service.begin(turn, input, project_id, is_continuation)
-        local events = { envelope(turn, "accepted", { project_id = project_id }) }
-        if not is_continuation then
+        local events = { envelope(turn, "accepted", { project_id = project_id, run_id = turn.run_id }) }
+        local descriptor = service.descriptor(turn.session_id)
+        if not is_continuation and not (descriptor and descriptor.mode == "continuable") then
             local images = input.images and host.array() or nil
             for index, image in ipairs(input.images or {}) do
                 images[index] = { media_type = image.media_type, size_bytes = image.size_bytes, sha256 = image.sha256 }
@@ -512,36 +631,57 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         return public(stored[#stored]), #stored == 2 and public(stored[1]) or nil
     end
 
-    function service.complete_activation(header, result)
-        local source = { kind = "subagent", child_session_id = header.session_id, run_id = header.run_id,
-            parent_session_id = header.parent_session_id, parent_turn_id = header.parent_turn_id,
-            call_id = header.parent_call_id, name = header.name, state = result.state, code = result.code }
-        local text = "子代理「" .. header.name .. "」已结束（" .. result.state .. "）\n"
-            .. (present(result.text) and result.text or (present(result.code) and result.code or ""))
-        local child = { session_id = header.session_id, root_session_id = header.root_session_id, turn_id = host.null }
-        local parent = { session_id = header.parent_session_id, root_session_id = header.root_session_id, turn_id = host.null }
+    function service.complete_activation(identity, result)
+        local source = creation_source(identity, identity.name)
+        source.kind, source.state, source.code = "subagent", result.state, result.code
+        local closing = identity.omit_closing_text and "" or (present(result.text) and result.text or "")
+        if closing == "" and present(result.code) then closing = result.code end
+        local text = "子代理「" .. identity.name .. "」已结束（" .. result.state .. "）\n" .. closing
+        local parent = { session_id = identity.parent_session_id, root_session_id = identity.root_session_id }
         commit({
-            envelope(child, "activation_finished", { event_key = "finished:" .. header.run_id, result = result, source = source }),
-            envelope(parent, "inbox_pending", { event_key = "pending:" .. header.run_id .. ":" .. header.parent_session_id,
+            envelope(agent_identity(identity), "activation_finished", { event_key = "finished:" .. identity.run_id,
+                run_id = identity.run_id, result = result, source = source }),
+            envelope(parent, "inbox_pending", { event_key = "pending:" .. identity.run_id .. ":" .. identity.parent_session_id,
                 text = text, source = source }),
         })
         return { text = text, source = source }
     end
 
+    function service.queue_message(sender, target_id, text, message_id)
+        local target, source_session = sessions[target_id], sessions[sender.session_id]
+        if not target or not source_session or sender.root_session_id ~= target.header.root_session_id
+            or sender.root_session_id ~= source_session.header.root_session_id or not is_text(sender.name)
+            or not is_text(text) or not is_text(message_id) then fail("subagent_message_invalid") end
+        local source = { kind = "agent-message", message_id = message_id, sender_session_id = sender.session_id,
+            sender_name = sender.name, target_session_id = target_id }
+        local turn = { session_id = target_id, root_session_id = target.header.root_session_id }
+        local event = commit({ envelope(turn, "inbox_pending", { event_key = "message:" .. message_id,
+            text = "代理「" .. sender.name .. "」发送消息：\n" .. text, source = source }) })[1]
+        return { text = event.text, source = Values.copy(event.source, 32) }
+    end
+
     function service.inbox(turn, notification)
-        local fields = { text = notification.text, source = notification.source }
-        local stored = commit({
-            envelope(turn, "inbox_claimed", { run_ids = host.array({ notification.source.run_id }) }),
-            envelope(turn, "subagent_completed", Values.copy(fields, 32)),
-            envelope(turn, "inbox", fields),
-        })
-        return public(stored[2]), public(stored[3])
+        local fields = { text = notification.text, source = Values.copy(notification.source, 32) }
+        local key = source_key(notification.source)
+        local claimed = present(notification.source.message_id) and { message_ids = host.array({ key }) }
+            or { run_ids = host.array({ key }) }
+        claimed.source = Values.copy(notification.source, 32)
+        local events = { envelope(turn, "inbox_claimed", claimed) }
+        if notification.source.kind ~= "agent-message" then
+            events[#events + 1] = envelope(turn, "subagent_completed", Values.copy(fields, 32))
+        end
+        events[#events + 1] = envelope(turn, "inbox", fields)
+        local stored = commit(events)
+        return public(stored[2]), stored[3] and public(stored[3]) or nil
     end
 
     function service.pending(session_id)
-        local entries = host.array()
-        for _, notification in pairs(sessions[session_id].pending) do entries[#entries + 1] = notification end
-        table.sort(entries, function(left, right) return left.source.run_id < right.source.run_id end)
+        local ordered, entries = {}, host.array()
+        for _, notification in pairs(sessions[session_id].pending) do ordered[#ordered + 1] = notification end
+        table.sort(ordered, function(left, right) return left.seq < right.seq end)
+        for _, notification in ipairs(ordered) do
+            entries[#entries + 1] = { text = notification.text, source = Values.copy(notification.source, 32) }
+        end
         return entries
     end
 
@@ -559,8 +699,11 @@ return { inject = { session_persistence = true }, setup = function(ctx)
                 and header.parent_call_id == input.call_id then
                 local result
                 for _, event in ipairs(session.events) do
-                    if event.kind == "activation_rejected" then return host.null end
-                    if event.kind == "activation_finished" then result = event.result end
+                    local run_id = event.run_id or (event.source and event.source.run_id)
+                    if run_id == header.run_id then
+                        if event.kind == "activation_rejected" then return host.null end
+                        if event.kind == "activation_finished" then result = event.result end
+                    end
                 end
                 return { name = header.name, description = header.description, prompt = header.prompt,
                     run_id = header.run_id, child_session_id = header.session_id, child_turn_id = header.child_turn_id,

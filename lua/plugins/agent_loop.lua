@@ -157,9 +157,9 @@ return {
         local function accept_inbox(turn)
             for _, notification in ipairs(ctx.agent:pending(turn.session_id)) do
                 local completed, accepted = session.inbox(turn, notification)
-                ctx.agent:acknowledge(turn.session_id, notification.source.run_id)
+                ctx.agent:acknowledge(turn.session_id, notification.source.message_id or notification.source.run_id)
                 emit(completed)
-                emit(accepted)
+                if accepted then emit(accepted) end
             end
         end
 

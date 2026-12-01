@@ -109,7 +109,7 @@ async def recorded_tree(tmp_path):
 
     async def reply(writer):
         request = requests[-1]
-        is_child = user_text(request) == _CHILD_PROMPT
+        is_child = user_text(request) == "代理「lead」发送消息：\n" + _CHILD_PROMPT
         outputs = [item for item in request["input"] if item.get("type") == "function_call_output"]
         if outputs:
             await send(writer, complete("子结果011" if is_child else "根结果011"))
@@ -177,7 +177,12 @@ async def test_ac_cl_030(tmp_path):
             assert any(event["kind"] == "tool_queued" and event["call_id"] == call_id for event in facts)
             tool = next(event for event in facts if event["kind"] == "tool_result" and event["call_id"] == call_id)
             assert tool["result"]["state"] == "succeeded" and tool["result"]["value"]["text"] == text
-        assert _CHILD_PROMPT in json.dumps(events, ensure_ascii=False)
+        initial = [event for event in events if event["kind"] == "inbox" and event["session_id"] == child
+                   and event.get("source", {}).get("kind") == "agent-message"]
+        assert len(initial) == 1 and initial[0]["text"] == "代理「lead」发送消息：\n" + _CHILD_PROMPT
+        assert initial[0]["source"]["sender_session_id"] == root
+        assert initial[0]["source"]["target_session_id"] == child
+        assert not any(event["kind"] == "input" and event["session_id"] == child for event in events)
 
 
 @bounded

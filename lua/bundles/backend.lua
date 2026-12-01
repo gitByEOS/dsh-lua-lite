@@ -12,5 +12,6 @@ return {
     { op = "add", id = "permission-policy", plugin = "permission-policy" },
     { op = "add", id = "agent-loop", plugin = "agent-loop" },
     { op = "add", id = "tool-subagent", plugin = "tool-subagent" },
+    { op = "add", id = "tool-subagent-control", plugin = "tool-subagent-control" },
     { op = "add", id = "application", plugin = "application" },
 }

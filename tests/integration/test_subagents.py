@@ -65,7 +65,12 @@ async def test_ac_sa_024(tmp_path):
     facts = await helpers.tree_events(home, initial["project_id"], initial["session_id"])
     assert [event for event in facts if event["kind"] == "tool_result" and event["name"] == "subagent"] == old
     ended = [event for event in facts if event["kind"] == "activation_finished"]
-    pending = [event for event in facts if event["kind"] == "inbox_pending"]
+    pending = [event for event in facts if event["kind"] == "inbox_pending"
+               and event.get("source", {}).get("kind") == "subagent"]
+    initial_messages = [event for event in facts if event["kind"] == "inbox_pending"
+                        and event.get("source", {}).get("kind") == "agent-message"]
+    assert len(initial_messages) == 1
+    assert initial_messages[0]["source"]["sender_session_id"] == initial["session_id"]
     assert len(ended) == len(pending) == 1
     assert ended[0]["result"]["state"] == "cancelled"
     assert ended[0]["event_id"] < pending[0]["event_id"]
@@ -152,8 +157,8 @@ class Script:
         self.parent_continued = asyncio.Event()
 
     async def __call__(self, request):
-        first = request["messages"][0]["text"]
-        if not first.startswith(CHILD_PREFIX):
+        first = request["messages"][0]
+        if first.get("source", {}).get("kind") != "agent-message":
             requests = self.roots[request["session_id"]]
             requests.append(request)
             if self.root_reply is not None:
@@ -165,7 +170,12 @@ class Script:
                 answer = "父接纳子通知" if notifications(request) else "父首轮结束"
             yield answer
             return
-        name = first.removeprefix(CHILD_PREFIX)
+        source = first["source"]
+        assert first["role"] == "user"
+        assert source["sender_name"] == "lead" and source["sender_session_id"] in self.roots
+        assert source["target_session_id"] == request["session_id"] and source["message_id"]
+        assert CHILD_PREFIX in first["text"]
+        name = first["text"].split(CHILD_PREFIX, 1)[1]
         requests = self.children[name]
         requests.append(request)
         self.entered[name].set()
@@ -293,7 +303,19 @@ async def test_ac_sa_011():
             assert linked["root_session_id"] == handle.session_id and linked["run_id"]
             child = script.children["worker"][0]
             assert child["session_id"] == linked["child_session_id"]
-            assert child["messages"] == [{"role": "user", "text": CHILD_PREFIX + "worker"}]
+            assert len(child["messages"]) == 1
+            first = child["messages"][0]
+            assert first["role"] == "user" and CHILD_PREFIX + "worker" in first["text"]
+            assert "父私有上下文，不得自动复制" not in str(child["messages"])
+            source = first["source"]
+            assert source["kind"] == "agent-message" and source["message_id"]
+            assert source["sender_session_id"] == handle.session_id and source["sender_name"] == "lead"
+            assert source["target_session_id"] == linked["child_session_id"]
+            tools = {tool["name"]: tool for tool in child["tools"]}
+            assert "send_message" in tools["subagent"]["description"]
+            assert set(tools["send_message"]["input_schema"]["properties"]) == {"agent", "message"}
+            assert set(tools["send_message"]["input_schema"]["required"]) == {"agent", "message"}
+            assert tools["send_message"]["input_schema"]["additionalProperties"] is False
             assert await relation(app, handle, "forged") is None
             assert len(await agents(app, handle)) == 2
         finally:
@@ -1026,20 +1048,42 @@ async def test_qa010_child_session_cannot_resume_with_parent_authority(tmp_path)
         else:
             yield "父完成"
 
+    source = """
+local catalog = require('profiles.backend')
+local host = require('bridge.host')
+catalog.plugins.once_spawn = { inject = { subagent = true }, setup = function(ctx)
+    ctx.subagent:register_provider(ctx, 'spawn', { start = function(request)
+        return host.await('turn.child_start', request)
+    end })
+end }
+return catalog
+"""
     spec = ApplicationSpec(model_transport=model, workspace=tmp_path, permission_mode="workspace-write",
-                           caller_overlay=[{"op": "replace", "id": "subagent", "plugin": "subagent",
-                                            "config": {"permission_mode": "read-only"}}])
+                           catalog_source=source, caller_overlay=[
+                               {"op": "replace", "id": "subagent", "plugin": "subagent",
+                                "config": {"permission_mode": "read-only"}},
+                               {"op": "replace", "id": "subagent-spawn-in-process", "plugin": "once_spawn"},
+                           ])
     async with open_application(spec) as app:
         handle = await app.start_turn(RunInput("创建只读子"))
         await tree_wait(app, handle)
         linked = await relation(app, handle, "worker")
+        child_request = next(request for request in requests if request["session_id"] == linked["child_session_id"])
+        assert child_request["messages"] == [{"role": "user", "text": CHILD_PREFIX + "worker"}]
+        descriptor = {tool["name"]: tool for tool in requests[0]["tools"]}["subagent"]
+        assert "只执行一次任务" in descriptor["description"] and "send_message" not in descriptor["description"]
         before = len(requests)
+        with pytest.raises(ApplicationError) as rejected:
+            await app.invoke("send_message", {"session_id": handle.session_id,
+                                             "agent": "worker", "message": "一次性子不得再次执行"})
+        assert rejected.value.code == "subagent_not_resumable"
+        assert await relation(app, handle, "worker") == linked
         try:
             await app.start_turn(RunInput("以子会话继续并写文件", session_id=linked["child_session_id"]))
         except ApplicationError as error:
             assert error.code == "subagent_not_resumable"
         else:
-            raise AssertionError("首版不支持子会话跟进，不能借父应用权限续子轮")
+            raise AssertionError("根入口不得借父应用权限续子轮")
         assert len(requests) == before
         assert not list(tmp_path.iterdir())
         child = next(item for item in await agents(app, handle) if item["session_id"] == linked["child_session_id"])
