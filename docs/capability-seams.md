@@ -35,6 +35,8 @@ flowchart LR
     spawn["subagent-spawn-in-process"] -.-> subagentSvc
     delegate["tool-subagent<br/>启动回执，不等子答案"] -.-> toolsSvc
     delegate -.-> subagentSvc
+    message["tool-subagent-control<br/>send_message送达确认"] -.-> toolsSvc
+    message -.-> subagentSvc
     subagent -.-> agentSvc
     loop -.-> agentSvc
     loop -.-> subagentSvc
@@ -62,6 +64,7 @@ flowchart LR
   bundle -.-> subagent
   bundle -.-> spawn
   bundle -.-> delegate
+  bundle -.-> message
   bundle -.-> model
   bundle -.-> compaction
   bundle -.-> tools
@@ -76,15 +79,15 @@ flowchart LR
 | 已支持 | 当前边界 |
 |---|---|
 | Cordis 装配与有序更新 | 更新由 Lua Loader 显式驱动，不等于自动热重载 |
-| Lua 轮次、内存会话、模型流与人工审批 | 嵌入方可答复审批；非交互 CLI 拒绝待审请求；不支持跨进程恢复 |
+| Lua 轮次、项目 SQLite 会话、模型流与人工审批 | 嵌入方可答复审批；非交互 CLI 拒绝待审请求。`--session` 恢复根会话；子会话 id 不能 `start_turn` |
 | 安装版 POSIX CLI | 已通过真实管道首帧、中断与写出超时的切片验收，未通过首版全量验收 |
 | [行为与耗时轨迹](designs/D-CL-002-time-trace.md) | 从会话事实投影步骤、文件目标、许可、结果和耗时，按 seq／调用 ID 核对；不含供应商首 token、历史存储或界面 |
-| [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码，图片只在实例内保存 |
+| [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码。用户附图与读图写入同一对象库，公开轨迹只有摘要 |
 | Lua 工具注册与执行 | 按服务域发现工具，模型按原调用顺序收到结果；默认 10 槽滚动并发、独立 64 调用预算与常驻 worker 已通过安装包切片验收 |
 | 工作区文件工具 | 完整读取根目录文本与摘要；`workspace-write` 可新建及按摘要编辑，不执行 Shell。权限仅两档，第三档等 Shell |
 | 可配置模型步数 | `--max-steps`／`DSH_MAX_STEPS`／`ApplicationSpec.max_steps`；省略不限制 |
 | [同会话上下文切换](designs/D-CP-001-same-session-context-switch.md) | backend 新装配 `compaction`，agent_loop 在明确超限后调用；保留当前意图及最近完整工具交换，最多 64 次辅助请求与同一步一次恢复；session 原子替换并可冷重放。优菈独立验收Pass，53个压缩场景及完整安装包322项通过；不包含阈值预压 |
-| 本地一级子代理 | 启动回执、子清理后通知、父后续turn、活跃8／深度1、树wait／来源停止；实例内验收通过，不支持子公开续轮或持久恢复 |
+| 本地一级子代理 | 启动回执、子清理后通知、父后续turn、活跃8／深度1、树wait／来源停止；新增默认spawn prepare_continuable、同session消息续聊与新activation、持久descriptor/catalog及冷恢复，TASK-015 已通过。根 `start_turn` 对子仍拒绝，一次性 provider 不可续聊 |
 | 本地上游对账 | 单轮文本与本地spawn异步路径已做双端实际发布入口切片对照；不代表完整行为等价 |
 
 ## 工具池契约与验收边界
@@ -97,4 +100,4 @@ flowchart LR
 
 TASK-010优菈第5轮Pass：完整安装包独立回归171项、41子测试，22个本任务AC匹配；全库77/140匹配、63失联、0幽灵，不放行首版。模型与能力许可可独立配置，取消覆盖pending创建且不误等同轮普通工具。
 
-尚未交付：上游精简组合的持久 Shell、项目持久化与附件、TUI、CLI `--config`，以及远程／多级／续聊／冷恢复子代理。llm 尚未分发瀑布，不能在发送前改写请求。工具及子取消只验证实例内结算与资源回收，持久唯一终态、恢复及通知投递留TASK-011。任务状态以[任务队列](task.md)为准。
+尚未交付：进程内后台任务、持久 Shell、TUI、CLI `--config`，以及远程／多级子代理。llm 尚未分发瀑布，不能在发送前改写请求。任务状态以[任务队列](task.md)为准。

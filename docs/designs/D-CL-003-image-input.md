@@ -6,7 +6,7 @@
 |---|---|
 | 要解决的问题 | 文本入口无法把参考图交给模型，人工描述不能验证识图链路 |
 | 技术背景 | 上游 [SDK](../../../deepseek-harness/packages/sdk/client/README.zh.md)接受内联图片内容块；本地仍使用独立 Lua 会话与平台传输 |
-| 目标边界 | 支持多张 JPEG／PNG 与模型 `read_image` 工具，共用图片管线；不实现附件库、历史恢复或远程图片 URL |
+| 目标边界 | 支持多张 JPEG／PNG 与模型 `read_image` 工具，共用图片管线。用户附图与 `read_image` 写入 [D-PS-001](D-PS-001-project-storage.md) 的对象库。不实现远程图片 URL |
 
 ## 关联功能
 
@@ -53,7 +53,6 @@ dsh-lua run --workspace ./workspace --image /absolute/path/reference.jpg --image
 |---|---|
 | 由编码代理看图后转述给产品模型 | 无法证明产品的图片识别路径可用 |
 | 给模型任意文件读取或网络图片地址 | 无必要扩大授权与网络范围 |
-| 将内联图片标为已持久化附件 | 尚无附件事务与恢复契约 |
 
 ## 不变量与约束
 

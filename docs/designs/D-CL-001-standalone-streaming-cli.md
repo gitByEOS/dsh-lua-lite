@@ -34,7 +34,7 @@ DSH_BASE_URL=http://localhost:11434 MODEL=gpt-6.1-terra EFFORT=high \
 
 `--max-parallel-tool-calls` 覆盖 `DSH_MAX_PARALLEL_TOOL_CALLS`，两者省略时默认 10；只接受正整数，非法环境值在模型请求前输出 `invalid_max_parallel_tool_calls` 并退出 2；非法参数语法沿用 argparse，只向 stderr 输出诊断并退出 2。参数覆盖非法环境值后可正常运行。该配置同时用于 Lua 滚动调度与应用 worker 池，不改变独立的每批 64 调用预算；Responses 仍限制 64 个输出项，不再另设 8 调用上限。CLI 不提供任意工具源码或模块导入旗标。
 
-`--max-steps` 限制本轮模型往返次数；省略或未设 `DSH_MAX_STEPS` 时不限制。达到上限时若模型仍要调工具，轮次以 `model_step_limit` 失败。`--write-timeout` 限制单次写出等待。当前 profile 的会话仍存于进程内，`--session` 不支持跨进程恢复；项目存储和 `--config` 装配入口仍待交付。
+`--max-steps` 限制本轮模型往返次数；省略或未设 `DSH_MAX_STEPS` 时不限制。达到上限时若模型仍要调工具，轮次以 `model_step_limit` 失败。`--write-timeout` 限制单次写出等待。当前 backend profile 使用项目 SQLite。`--session` 对根会话 id 跨进程恢复，子会话 id 报 `subagent_not_resumable`。`--config` 装配入口仍待交付。
 
 `--permission-mode` 默认为 `read-only`，可通过 `read_file` 完整读取工作区根目录文本。显式选择 `workspace-write` 后，模型可通过 `create_file` 新建文件或用 `edit_file` 按读取摘要和唯一原文修改已有文件；摘要不符时拒绝写入。许可不按文件类型划分，也不授权通用 Shell。文件边界和冲突语义见 [D-TL-001](D-TL-001-parallel-tools.md#完整读取与前置条件编辑)。
 
@@ -55,7 +55,7 @@ CLI仍只接收一条用户prompt，不增加长期双工服务；同一次请�
 | 文本 | 仅显示根Agent正文；每次根turn／stream切换重置累积预览基线，不把子原始正文混入或把不同根turn当同一累积字符串 |
 | 完成 | 根idle、pending创建、子执行／清理及待处理通知均检查，父后续自动turn完成后再次验证水位稳定；最终text取最新根turn的助手正文，失败／取消无正文时保持空值，不拼子答案或覆盖旧轮事实；终帧trace只投影最新根turn，完整分轮轨迹从agent_history查询，不混用各轮step／call_id |
 | SIGINT／写失败 | CLI显式停止本请求拥有的活动及后代，等待树收尾；不同于仅interrupt某个Agent当前轮次 |
-| 持久化 | TASK-010只验实例内事件与进程退出；项目event_id、崩溃后通知和重放留TASK-011 |
+| 持久化 | TASK-010 当时只验实例内事件与进程退出。项目 event_id、崩溃后通知和重放已由 TASK-011 交付 |
 
 树观察与等待、子来源过滤、根turn预览重置已在安装版真实管道通过；普通轮次句柄仍不跨turn。旧AC-CL-008保留退役，027–029通过；已有TASK-009工具和流断言保持，完整发布门禁仍缺63项。
 

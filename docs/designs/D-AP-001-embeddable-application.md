@@ -16,7 +16,7 @@
 
 ### 当前嵌入接口
 
-安装 `dsh-lua` 后，可信 Python 调用方用 `ApplicationSpec(model_transport=...)` 装配包内 `backend`，也可显式指定 `catalog_source`、`profile`、`host_operations` 和两层覆盖。自定义 Lua 目录返回 `plugins`、`bundles`、`profiles`，可通过 `require("profiles.backend")` 复用默认目录，再用覆盖替换提供方。自定义非轮次应用仍通过 `application` 服务接收 `await app.invoke(operation, payload)`，返回单个结构化值；Python 不提供业务默认值。每实例的切片会话保存在内存，尚不支持跨实例恢复。
+安装 `dsh-lua` 后，可信 Python 调用方用 `ApplicationSpec(model_transport=...)` 装配包内 `backend`，也可显式指定 `catalog_source`、`profile`、`host_operations` 和两层覆盖。自定义 Lua 目录返回 `plugins`、`bundles`、`profiles`，可通过 `require("profiles.backend")` 复用默认目录，再用覆盖替换提供方。自定义非轮次应用仍通过 `application` 服务接收 `await app.invoke(operation, payload)`，返回单个结构化值；Python 不提供业务默认值。backend 的会话写入项目 SQLite，跨进程恢复经 `restore` 加载所属树。
 
 同一事件循环上可并发调用，一个应用不共享另一应用的 VM 或宿主操作。`aclose()` 一开始就停止接纳，排空已接纳调用后按依赖顺序卸载 Fiber，重复调用观察同一个关闭结果。取消打开、关闭或调用等待时，先等已启动的驱动结算再交还取消；取消打开还会卸载已装配插件。调用失败与卸载失败同时发生时保留两项异常。适配器不能重入自己的应用实例；适配器不返回时不会强停进程内 Lua 或宣称关闭成功。
 
@@ -30,7 +30,7 @@
 
 ### 轮次切片与发布边界
 
-包内 `backend` profile 使用实例内会话。Lua 在请求模型传输前完成接纳、许可和审批，终态固定公开流的结束边界。调用方可用 `get_approval(request_id)` 查询，用 `respond_approval(request_id, "allow" | "deny")` 响应；重复、越实例或过期答复不生效。默认 Lua 策略只许可模型传输，不授权工具。以 Lua provider 返回 `requires_approval` 可触发人工审批。Python 仅提供异步模型传输、等待、中断、标识生成与帧递送原语，不裁定权限或轮次结果。发布阶段再替换项目存储并接通工具与委派。
+包内 `backend` profile 使用项目 SQLite 会话。Lua 在请求模型传输前完成接纳、许可和审批，终态固定公开流的结束边界。调用方可用 `get_approval(request_id)` 查询，用 `respond_approval(request_id, "allow" | "deny")` 响应；重复、越实例或过期答复不生效。默认 Lua 策略只许可模型传输，不授权工具。以 Lua provider 返回 `requires_approval` 可触发人工审批。Python 仅提供异步模型传输、等待、中断、标识生成与帧递送原语，不裁定权限或轮次结果。项目存储、工具与委派已接在该 profile。
 
 ### 轮次接口用法
 
@@ -64,6 +64,12 @@ async with open_application(spec) as app:
 宿主私有启动原语复用同一runtime和驱动；公开重入保护保持。子ID绑定可信host identity并按新会话准入，不拿普通非空`RunInput.session_id`冒充创建。模型等槽纳入可取消I/O，获槽后重验状态，任何退出恰好释放许可。
 
 通知在父下一步骤或后续turn被采纳，按会话事实重建模型输入；不能把子最终答案回填原subagent的启动回执。`max_steps`继续每轮独立，不新增必需RunBudget或grant配置。跨进程树观察与通知恢复归TASK-011。
+
+### 可继续子代理（TASK-015）
+
+可继续目标通过同一Lua应用操作发送消息：`await app.invoke("send_message", {"session_id": root_id, "agent": "worker", "message": "继续核验"})`，只返回`{"messageId": ...}`；随后用原`wait/observe/agent_history`等待或观察。模型工具使用同名`send_message({agent,message})`，按统一工具权限执行。完整生命周期、来源与冷恢复见[D-SA-002](D-SA-002-continuable-subagents.md)。
+
+`start_turn(RunInput(session_id=child_id))`仍拒绝，不把子当根。新应用先显式`resume_session`所属根，再发消息唤醒原continuable子；one-shot或缺少合法descriptor/catalog的目标拒绝。子保留原权限、session及压缩表面，新的驻留期使用新run_id；恢复本身不发送模型，不重跑旧副作用。
 
 ### 持久执行与只读查询（目标接口）
 
