@@ -44,11 +44,27 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 | AC-SA-032 | F-SA-019 | 活跃容量按当前activation计，忙碌发信不重复占槽，settle后可复用 | 容量1挂子，发多消息保持一槽，另子拒绝；清理屏障前不释放，settle后原子续聊或新子可准入；保留原20秒SA014回归 | `tests/integration/test_continuable_subagents.py` | `test_ac_sa_032` |
 | AC-SA-033 | F-SA-020 | 发信取消/目标interrupt/树关闭与接纳竞争不丢已确认消息 | 在接纳前、持久化后、自然settle和新run创建屏障交错；接纳前零写，接纳后保持队列，取消只控所属turn，stop_tree拒绝新消息并回收资源 | `tests/integration/test_continuable_subagents.py` | `test_ac_sa_033` |
 | AC-SA-034 | F-SA-020、F-SA-017 | 原provider卸载后合法子仍可继续，不走创建准备 | 首次spawn后撤销provider，send_message仍复用descriptor和同session；未新增子及prepare调用，一次性仍拒绝；缺必需业务服务不兜底 | `tests/integration/test_continuable_subagents.py` | `test_ac_sa_034` |
-| AC-SA-035 | F-SA-015、F-SA-017 | 子自身压缩后再续聊和冷重放得到相同表面 | 子产生工具历史并明确超限，完成后再send_message和新进程恢复；核对摘要与原子输入、call_id、图片及原文日志，父表面不复制给子 | `tests/integration/test_continuable_subagents.py` | `test_ac_sa_035` |
-| AC-SA-036 | F-SA-016、F-SA-019 | 子给lead/兄弟送信，完成通知不重复closing正文，CLI来源脱敏 | 模型调用send_message，检查{messageId}工具结果、source及父新turn；真实CLI一请求多activation保持唯一result、原文不泄漏base64/令牌/provider私有 | `tests/integration/test_continuable_subagents.py` | `test_ac_sa_036` |
+| AC-SA-035 | F-SA-015、F-SA-017 | 子自身压缩后再续聊和冷重放得到相同表面 | 子产生工具历史并明确超限，完成后再send_message和新进程恢复；核对摘要与原子输入、call_id、图片及原文日志，父表面不复制给子 | `tests/integration/test_continuable_subagents_extended.py` | `test_ac_sa_035` |
+| AC-SA-036 | F-SA-016、F-SA-019 | 子给lead/兄弟送信，完成通知不重复closing正文，CLI来源脱敏 | 模型调用send_message，检查{messageId}工具结果、source及父新turn；真实CLI一请求多activation保持唯一result、原文不泄漏base64/令牌/provider私有 | `tests/integration/test_continuable_subagents_extended.py` | `test_ac_sa_036` |
 | AC-SA-037 | F-SA-017、F-SA-016 | 持久化失败/未知不返回假messageId或继续模型 | 在descriptor/catalog/activation及inbox批次提交注入故障，独立读者只见合法前缀；不自动重发，新进程按已提交事实幂等恢复 | `tests/integration/test_continuable_subagents.py` | `test_ac_sa_037` |
-| AC-SA-038 | F-SA-015、F-SA-019 | DSH与本地实际发布入口对同一续聊任务行为一致 | 真实上游SDK/CLI及本地安装CLI共用回环：先subagent再send_message，核对原子身份/历史、接纳回执及最终答案；另进程恢复仅对两端支持的公开入口验证，不伪造trace | `tests/integration/test_continuable_subagents.py` | `test_ac_sa_038` |
+| AC-SA-038 | F-SA-015、F-SA-019 | DSH与本地实际发布入口对同一续聊任务行为一致 | 真实上游SDK/CLI及本地安装CLI共用回环：先subagent再send_message，核对原子身份/历史、接纳回执及最终答案；另进程恢复仅对两端支持的公开入口验证，不伪造trace | `tests/integration/test_continuable_subagent_parity.py` | `test_ac_sa_038` |
 | AC-SA-039 | F-SA-018 | 只读父不能被插件配置提成可写子，被拒创建不能冷恢复执行 | 安装包：父 read-only、subagent 配置 workspace-write；创建工具 permission_denied 且子模型 0；无子会话/目录/descriptor，或仅有 activation_rejected 时新进程 send_message 失败且零新模型；无 forbidden.txt，容量 1 的再次创建仍是 permission_denied | `tests/integration/test_continuable_subagent_creation_ceiling.py` | `test_ac_sa_039_creation_ceiling_rejects_before_persist` |
+
+## 三态权限补充验收（TASK-016）
+
+| AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
+|---|---|---|---|---|---|
+| AC-SA-040 | F-SA-018、F-PM-003 | 三乘三父子创建上限在落盘和占额前拒绝越权 | 安装包参数化三档父／子：read-only→write/full、write→full拒绝且零子模型、无descriptor/catalog；合法同档和降档成功，容量可再次使用 | `tests/integration/test_permission.py` | `test_ac_sa_040` |
+| AC-SA-041 | F-SA-018、F-PM-003 | 真新进程续聊不扩大原目标权限 | 原read-only／write子换full应用后核对实际命令效果与原descriptor | `tests/integration/test_permission.py` | `test_ac_sa_041` |
+| AC-SA-042 | F-SA-018、F-PM-003 | 新低档宿主拒绝执行原full目标 | 独立进程恢复后向原full子发信，检查执行拒绝、零模型及原descriptor未变 | `tests/integration/test_permission.py` | `test_ac_sa_042` |
+
+041中的新宿主拒绝结果拆入042，保留旧编号和原要求。上述说明仅覆盖本轮新增040–042，不改历史记录。SA模块仍有退役AC-SA-001–005、008失联，全模块门禁不因此放行。2026-12-02 同一非可编辑 wheel 重跑 AC-SA-029、030、031、039，7 项 PASSED，0 skip；加上 040–042 后，F-SA-018 的关联 AC 均已通过。旧执行行不改写。
+
+| 日期 | AC 编号 | 结果 | 证据 |
+|---|---|---|---|
+| 2026-12-02 | AC-SA-040 | 通过 | 非可编辑wheel；`tests/integration/test_permission.py::test_ac_sa_040` 全部参数PASSED，0 skip。JB/PM模块门禁已通过；SA退役失联仍在 |
+| 2026-12-02 | AC-SA-041 | 通过 | 非可编辑wheel；`test_ac_sa_041` 全部参数PASSED，0 skip。不以旧031代替 |
+| 2026-12-02 | AC-SA-042 | 通过 | 非可编辑wheel；`test_ac_sa_042` 全部参数PASSED，0 skip。不以旧041复合结果代替 |
 
 原 AC-SA-006–025继续验证原义；默认spawn的新agent-message前缀与可续能力由新AC表达，不将原一次性拒绝断言删除，改为明确的一次性provider夹具。
 

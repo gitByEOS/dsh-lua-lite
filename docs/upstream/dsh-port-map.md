@@ -48,6 +48,17 @@
 
 sdk-minimal的[发布组合](../../../deepseek-harness/packages/bundle/sdk-minimal/cordis.patch.yml)默认使用JSONL持久提供方与checkpoint-policy，并非SQLite。既有发布入口文本／spawn对照不能证明SQLite、跨会话事务、附件恢复或整树导出等价；新增行为需分别提供实际证据。
 
+## TASK-016设计映射
+
+| 上游依据 | 本地目标与差异 |
+|---|---|
+| `packages/jobs/jobs`、`jobs-local`、`tool-jobs` | Lua jobs与控制工具；只接受本进程真实owner，不接受无主桶；登记成功后才执行done；本地事务保证settled与inbox同批，不跨重启续跑 |
+| `packages/shell/tool-bash-persistent`、`terminal/terminal-bash` | 每owner真实持久Bash、前台结果／后台id；不依赖长期server，不做pwsh／交互stdin；活Shell档位不可变 |
+| `packages/sandbox/sandbox-local/src/profiles.ts` | macOS Seatbelt与Linux系统bwrap；三态沿文件效果词汇，不承诺根外禁读／禁网；不引入Landlock发行物与隐式回退，不搬上游临时目录写例外 |
+| `packages/interaction/permission-presets`、`user-approval` | 两预设和ask／never；never拒绝待审不是自动允许；本地默认read-only＋ask，与上游默认选择不等价；不做auto／custom可选项 |
+
+本节是源码对账，没有与上游发布入口的双端行为对照，不推进审计或发布水位。macOS 安装包已完成 JB/PM 产品验收；Linux bwrap 仍无实机。状态见[Jobs契约](../../tests/contracts/jobs_contract.md)和[权限契约](../../tests/contracts/permission_contract.md)，旧单轮文本／子代理对照不能代替。
+
 ## 本地对账与轨迹输入
 
 在本仓库根目录运行；`BASE`、`CANDIDATE` 必须是上游本地对象库中已存在的完整提交 ID，`UPSTREAM` 是其仓库根或裸仓路径。清单检查使用 Python 标准库及支持 `--no-lazy-fetch` 的 Git，不拉取缺失对象。只有显式为 `release` 指定两端发布入口才启动产品。

@@ -102,6 +102,7 @@ send_message({agent:"worker-a",message:"继续核验"}) → {messageId}
 | 旧待收消息 | durable未claim消息保持；显式唤醒时可连同新消息接纳。已claim旧输入不自动重发；不以“只接新输入”为由丢弃已确认队列 |
 | 原provider卸载 | descriptor合法的continuable仍由服务恢复，不重新调用prepare_continuable；one-shot／缺descriptor／坏descriptor拒绝 |
 | 权限 | 创建时有效权限不得超过当前父 turn 的宿主 permission_mode；插件配置不能把只读父提成可写子。超限在写 header、descriptor、catalog、activation 和占名额之前以 permission_denied 失败。已留下 activation_rejected 的创建不再是 continuable，不删历史、不做迁移。已创建子的持久权限仍是续聊上限：后续父或应用的 workspace-write 不能扩大旧只读子，只读发送者也不能降低合法写子。可信宿主启动新 turn 前再校验已登记身份及该上限 |
+| 三态扩展 | 权限等级与宿主执行边界由[D-PM-001](D-PM-001-sandbox-presets.md)统一决定；子代理保留原descriptor作为执行上限，不因发送者或新应用配置重写身份与权限事实 |
 | 持久故障 | 创建descriptor/catalog/activation必须在子模型I/O前确认；消息接纳先确认持久化，失败或提交未知阻断后续模型，不重发事务，不返回假messageId |
 | 应用关闭 | 关准入，取消并等已登记执行／消息准入结算，释放供给及写权；已持久消息不因关闭静默删除 |
 

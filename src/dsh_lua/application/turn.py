@@ -16,6 +16,7 @@ class TurnDriver:
     def __init__(self, transport: ModelTransport | None, tools, image_budget, *, identity=None,
                  model_slots=None, internal=None, publish=None, permission_mode="read-only"):
         self.identity = dict(identity or {"session_id": uuid4().hex, "turn_id": uuid4().hex})
+        self.task: asyncio.Task | None = None
         self.model_slots = model_slots or asyncio.Semaphore(8)
         self.internal = internal
         self._publish = publish
@@ -35,6 +36,7 @@ class TurnDriver:
         self.stream: AsyncGenerator[str | dict[str, Value], None] | None = None
         self.reading: asyncio.Task | None = None
         self.jobs: dict[asyncio.Task, tuple[str, ExecutionTiming]] = {}
+        self.interruptible = set()
         self.is_interrupted = False
         self.is_observation_closed = False
 
@@ -46,7 +48,7 @@ class TurnDriver:
                 self.acquiring.cancel()
             if self.reading is not None:
                 self.reading.cancel()
-            for job in self.jobs:
+            for job in (*self.jobs, *self.interruptible):
                 if not job.done() and not job.cancelling():
                     job.cancel()
 
@@ -122,7 +124,7 @@ class TurnDriver:
         if self.is_interrupted or not self.allow_capability(operation):
             return False
         if operation in ("create_file", "edit_file", "replace_file"):
-            return self.permission_mode == "workspace-write"
+            return self.permission_mode in ("workspace-write", "danger-full-access")
         return True
 
     def capabilities(self):

@@ -71,7 +71,9 @@ class ApplicationSpec:
     model_transport: ModelTransport | None = None
     workspace: Path | None = None
     project_home: Path | None = None
-    permission_mode: str = "read-only"
+    permission_mode: str | None = None
+    approval_policy: str | None = None
+    permission_preset: str | None = None
     max_context: int | None = None
     max_steps: int | None = None
     max_parallel_tool_calls: int = 10

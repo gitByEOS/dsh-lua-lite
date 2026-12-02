@@ -48,4 +48,4 @@ F-CL-013已通过安装包真实管道验收，优菈第五轮Pass；F-CL-006仍
 |---|---|
 | 双工审批协议、长期应用服务器 | 交互走 TUI 或嵌入式接口，无需另建会话传输 |
 | 测试专用生产参数 | 进程验收必须覆盖用户实际发布入口 |
-| 无通用 Shell 时提供 `danger-full-access` | 与 `workspace-write` 无行为差异；等 Shell 再按上游沙箱三态对齐 |
+| 无通用 Shell 时提供 `danger-full-access` | 与 `workspace-write` 无行为差异。第三档见 [D-PM-001](../designs/D-PM-001-sandbox-presets.md) |

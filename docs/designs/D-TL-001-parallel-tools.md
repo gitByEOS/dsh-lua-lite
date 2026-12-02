@@ -94,7 +94,7 @@ local results = ctx.tools:run_batch(turn, model_calls)
 | 每插件一个队列，完整调用串行 | 同一插件的独立调用无法重叠 |
 | 在共享 Lua state 里并发运行多个调用 | 隔离取消困难，回收一个失控调用可能牵连其他调用 |
 | 用一个许可池覆盖 Lua、模型和委派等待 | 并发饱和时父调用可能长期占住后代所需的许可 |
-| 无通用 Shell 时提供 `danger-full-access` | 本地没有原样 spawn 与绕过 `dir_fd` 的可观测差异；等 Shell 再按沙箱三态与审批两钮对齐 |
+| 无通用 Shell 时提供 `danger-full-access` | 本地没有原样 spawn 与绕过 `dir_fd` 的可观测差异。三态与审批的拆分见 [D-PM-001](D-PM-001-sandbox-presets.md) |
 
 ## 不变量与约束
 

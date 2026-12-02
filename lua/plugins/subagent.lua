@@ -1,6 +1,7 @@
 local host = require("bridge.host")
 local Fiber = require("cordis.fiber")
 local Values = require("cordis.values")
+local Permission = require("plugins.permission")
 
 local function fail(code)
     error({ code = code }, 0)
@@ -19,11 +20,12 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
     local maximum = config.max_active_subagents or 8
     assert(type(maximum) == "number" and maximum % 1 == 0 and maximum > 0
         and maximum <= math.maxinteger, "子代理活跃容量必须是正整数")
-    assert(config.permission_mode == nil or config.permission_mode == "read-only"
-        or config.permission_mode == "workspace-write", "无效子代理权限模式")
+    assert(config.permission_mode == nil or Permission.is_mode(config.permission_mode), "无效子代理权限模式")
     local providers, listeners, sources, runs, names, closed_sources = {}, {}, {}, {}, {}, {}
-    local resident, admissions = {}, {}
+    local resident, admissions, pending_jobs, closed_job_notifications = {}, {}, {}, {}
+    local is_jobs_closing = false
     local service, message_sequence = {}, 0
+    local disposed = {}
 
     local function publish(name, provider)
         for listener in pairs(listeners) do listener(name, provider) end
@@ -87,6 +89,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         tree.active_subagents = tree.active_subagents - 1
         host.await("turn.agent_notify", { session_id = activation.session_id })
         ctx.agent:enqueue(activation.parent_session_id, message)
+        self:retry_job_notifications(activation.root_session_id)
         return true
     end
 
@@ -125,7 +128,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
     end
 
     local function validate_sender(sender)
-        if not sender or ctx.agent:get(sender.session_id) ~= sender then fail("agent_not_found") end
+        if not sender or ctx.agent:get(sender.session_id) ~= sender or disposed[sender.session_id] then fail("agent_not_found") end
         local tree = ctx.agent:tree(sender.session_id)
         if tree.state ~= "open" then fail("turn_cancelled") end
         if sender.depth > 0 then
@@ -149,6 +152,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
     end
 
     local function target_descriptor(sender, target_id)
+        if disposed[target_id] then fail("agent_not_found") end
         local header, descriptor = ctx.session.header(target_id), ctx.session.descriptor(target_id)
         if not header or header.root_session_id ~= sender.root_session_id then fail("agent_not_found") end
         if header.depth == 0 then return nil end
@@ -163,8 +167,14 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         fail("subagent_not_resumable")
     end
 
-    local function start_existing(sender, target_id, descriptor, message, call_id, is_running)
+    local function check_host_permission(descriptor)
+        local options = host.await("turn.host_permission_options")
+        if not Permission.allows(descriptor.permission_mode, options.permission_mode) then fail("permission_denied") end
+    end
+
+    local function start_existing(sender, target_id, descriptor, deliver, call_id, is_running)
         local tree = validate_sender(sender)
+        check_host_permission(descriptor)
         if tree.active_subagents >= maximum then fail("subagent_active_limit") end
         tree.active_subagents = tree.active_subagents + 1
         local is_identified, identity = pcall(host.await, "turn.child_identity", {
@@ -186,14 +196,16 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         end
         local is_started, receipt = pcall(function()
             ctx.session.begin_activation(identity, descriptor)
+            if disposed[target_id] or activation.state ~= "creating" or tree.state ~= "open"
+                or (is_running and not is_running()) then fail("turn_cancelled") end
             local target = ctx.agent:register_child(identity)
             ctx.agent:refresh_inbox(target_id)
-            local message_id = queue_message(sender, target, message, is_running)
+            local message_id = deliver(target)
             target.state = "scheduled"
             local outcome = host.await("turn.child_start", { identity = identity, is_continuation = true,
                 prompt = "", permission_mode = descriptor.permission_mode })
             if outcome.state ~= "accepted" then fail(outcome.code or "turn_cancelled") end
-            activation.state = "running"
+            if activation.state == "creating" then activation.state = "running" end
             return message_id
         end)
         if is_started then return receipt end
@@ -206,6 +218,62 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         error(receipt, 0)
     end
 
+    function service:close_job_notifications(selected)
+        if not selected then is_jobs_closing = true; return end
+        for session_id in pairs(selected) do closed_job_notifications[session_id] = true end
+    end
+
+    function service:notify_job(session_id, notification)
+        if is_jobs_closing or closed_job_notifications[session_id] then return false end
+        local target = ctx.agent:require_agent(session_id)
+        local tree = ctx.agent:tree(session_id)
+        if tree.state ~= "open" then return false end
+        if target.depth == 0 then ctx.agent:enqueue(session_id, notification); return true end
+        local activation = resident[session_id]
+        if admissions[session_id] or (activation and activation.state ~= "running") then
+            pending_jobs[session_id] = notification
+            return false
+        end
+        if activation then
+            activation.pending_deliveries = (activation.pending_deliveries or 0) + 1
+            local is_delivered, issue = pcall(function()
+                ctx.agent:queue(session_id, notification)
+                ctx.agent:refresh_inbox(session_id)
+                ctx.agent:schedule(target)
+            end)
+            activation.pending_deliveries = activation.pending_deliveries - 1
+            if not is_delivered then error(issue, 0) end
+            return true
+        end
+        local parent = ctx.agent:require_agent(ctx.session.header(session_id).parent_session_id)
+        local descriptor = target_descriptor(parent, session_id)
+        if tree.active_subagents >= maximum then pending_jobs[session_id] = notification; return false end
+        admissions[session_id] = true
+        local is_started, issue = pcall(start_existing, parent, session_id, descriptor,
+            function() return notification.source.message_id end, notification.source.message_id, function()
+                return not is_jobs_closing and not closed_job_notifications[session_id]
+            end)
+        admissions[session_id] = nil
+        host.await("turn.agent_notify", { session_id = session_id })
+        if not is_started then
+            pending_jobs[session_id] = notification
+            if type(issue) == "table" and issue.code == "subagent_active_limit" then return false end
+            error(issue, 0)
+        end
+        pending_jobs[session_id] = nil
+        return true
+    end
+
+    function service:retry_job_notifications(root_id)
+        if is_jobs_closing then return end
+        local selected = {}
+        for session_id, notification in pairs(pending_jobs) do
+            local agent = ctx.agent:get(session_id)
+            if agent and agent.root_session_id == root_id then selected[session_id] = notification end
+        end
+        for session_id, notification in pairs(selected) do self:notify_job(session_id, notification) end
+    end
+
     function service:send_message(sender, arguments, call_id, is_running)
         validate_sender(sender)
         if type(arguments) ~= "table" or not is_text(arguments.agent) or not is_text(arguments.message) then
@@ -215,6 +283,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         local target_id = self:resolve_name(sender, arguments.agent)
         if target_id == sender.session_id then fail("agent_message_to_self") end
         local descriptor = target_descriptor(sender, target_id)
+        if descriptor then check_host_permission(descriptor) end
         local function is_waiting()
             local activation = resident[target_id]
             return admissions[target_id] or (activation and activation.state == "closing")
@@ -235,7 +304,8 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
             if is_running and not is_running() then fail("turn_cancelled") end
             local target, activation = ctx.agent:get(target_id), resident[target_id]
             if descriptor and not activation then
-                return start_existing(sender, target_id, descriptor, arguments.message,
+                return start_existing(sender, target_id, descriptor,
+                    function(target) return queue_message(sender, target, arguments.message, is_running) end,
                     call_id or next_message_id(sender), is_running)
             end
             if activation and activation.state ~= "running" then fail("agent_message_busy") end
@@ -260,6 +330,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
             end
             error(message_id, 0)
         end
+        self:retry_job_notifications(sender.root_session_id)
         return { messageId = message_id }
     end
 
@@ -295,9 +366,9 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         if names[parent.root_session_id][name] then fail("subagent_name_in_use") end
         -- 有效权限不得超过当前父 turn 的宿主上限；超限不得先占名额或写创建事实。
         local ceiling = turn.permission_mode
-        if ceiling ~= "read-only" and ceiling ~= "workspace-write" then ceiling = "read-only" end
+        if not Permission.is_mode(ceiling) then ceiling = "read-only" end
         local permission_mode = config.permission_mode or ceiling
-        if permission_mode == "workspace-write" and ceiling ~= "workspace-write" then
+        if not Permission.allows(permission_mode, ceiling) then
             fail("permission_denied")
         end
         local mode = provider.prepare_continuable and "continuable" or "one-shot"
@@ -361,7 +432,19 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         return { state = "succeeded", value = { kind = "activation", name = name } }
     end
 
+    function service:dispose_owner(session_id)
+        disposed[session_id], closed_job_notifications[session_id], pending_jobs[session_id] = true, true, nil
+        local activation = resident[session_id]
+        if activation and activation.state ~= "settled" then activation.state = "cancelling" end
+        while admissions[session_id] do
+            local generation = host.await("turn.agent_generation", { session_id = session_id })
+            if admissions[session_id] then host.await("turn.agent_wait", { session_id = session_id, generation = generation }) end
+        end
+        return true
+    end
+
     function service:admit(identity)
+        if disposed[identity.session_id] then return false end
         if not identity.run_id or rawequal(identity.run_id, host.null) then return true end
         local activation = runs[identity.run_id]
         return activation ~= nil and activation.session_id == identity.session_id

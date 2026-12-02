@@ -6,7 +6,7 @@ local function fail(code)
 end
 
 return {
-    inject = { agent_loop = true, agent = true, subagent = true, session_query = true, session_persistence = true },
+    inject = { agent_loop = true, agent = true, subagent = true, session_query = true, session_persistence = true, jobs = false },
     setup = function(ctx)
         assert(type(ctx.agent_loop) == "function", "缺少轮次提供方")
 
@@ -34,6 +34,7 @@ return {
                 ctx.agent_loop("interrupt_agent", { session_id = child_id })
                 host.await("turn.stop_driver", { session_id = child_id })
             end
+            if ctx.jobs then ctx.jobs:close_tree(session_id, "tree_drained") end
             wait(session_id)
             return true
         end
@@ -54,7 +55,50 @@ return {
             until false
         end
 
+        local function require_jobs()
+            return ctx.jobs or fail("jobs_unavailable")
+        end
+
+        local function dispose_session(session_id)
+            local agent = ctx.agent:require_agent(session_id)
+            if agent.depth == 0 then
+                stop_tree(session_id)
+            else
+                ctx.subagent:dispose_owner(session_id)
+                ctx.agent_loop("interrupt_agent", { session_id = session_id })
+                host.await("turn.stop_driver", { session_id = session_id })
+                if ctx.jobs then ctx.jobs:close_owner(session_id, "owner_disposed") end
+                host.await("turn.owner_wait", { session_id = session_id })
+            end
+            host.await("turn.shell_dispose", { owner = session_id })
+            return true
+        end
+
+        local function job_arguments(input)
+            local arguments = Values.copy(input, 16)
+            arguments.session_id = nil
+            return arguments
+        end
+
         local routes = {
+            permission_options = function() return host.await("turn.host_permission_options") end,
+            job_list = function(input)
+                ctx.agent:require_agent(input.session_id)
+                return require_jobs():list(input.session_id)
+            end,
+            job_output = function(input)
+                ctx.agent:require_agent(input.session_id)
+                return require_jobs():output(input.session_id, job_arguments(input))
+            end,
+            job_kill = function(input)
+                ctx.agent:require_agent(input.session_id)
+                return require_jobs():kill(input.session_id, job_arguments(input))
+            end,
+            job_observe = function(input)
+                ctx.agent:require_agent(input.session_id)
+                return require_jobs():observe(input.session_id, job_arguments(input))
+            end,
+            dispose_session = function(input) return dispose_session(input.session_id) end,
             wait = function(input) return wait(input.session_id) end,
             observe = function(input)
                 ctx.agent:require_agent(input.session_id)
@@ -95,11 +139,18 @@ return {
             close_turns = function()
                 for _, session_id in ipairs(ctx.agent:roots()) do ctx.subagent:stop(session_id) end
                 ctx.agent_loop("close_turns", {})
+                if ctx.jobs then ctx.jobs:close_all("application_closed") end
                 for _, session_id in ipairs(ctx.agent:roots()) do stop_tree(session_id) end
                 return true
             end,
         }
         ctx:provide("application", function(operation, input)
+            if operation == "drive_job" or operation == "job_append" then
+                local identity = host.await("turn.background_identity")
+                if type(input) ~= "table" or identity.job_id ~= input.job_id then fail("invalid_background_identity") end
+                if operation == "drive_job" then return require_jobs():drive(input.job_id) end
+                return require_jobs():append(input.job_id, input.channel, input.text)
+            end
             if operation == "project_info" then return ctx.session_persistence:info() end
             local queried, is_query = ctx.session_query(operation, input)
             if is_query then return queried end
@@ -112,6 +163,7 @@ return {
                 fail("invalid_application_input")
             end
             if operation ~= "close_turns" and operation ~= "get_delegation" and operation ~= "follow_tree_events"
+                and operation ~= "permission_options"
                 and (type(input.session_id) ~= "string" or input.session_id == "") then
                 fail("invalid_application_input")
             end

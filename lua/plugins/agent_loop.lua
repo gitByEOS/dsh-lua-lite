@@ -16,7 +16,7 @@ end
 
 return {
     inject = { session = true, session_persistence = true, agent = true, subagent = true,
-        llm = true, permission_policy = true, tools = true, compaction = true },
+        llm = true, permission_policy = true, tools = true, compaction = true, jobs = false },
     setup = function(ctx)
         local session, model, policy = ctx.session, ctx.llm, ctx.permission_policy
         assert(type(session) == "table" and type(model) == "function" and type(policy) == "function",
@@ -57,7 +57,8 @@ return {
             end
             record(turn, "permission", { operation = request.operation, decision = decision, call_id = request.call_id })
             if decision == "requires_approval" then
-                decision = turn.depth > 0 and "deny" or ask(turn, request)
+                local permission = host.await("turn.permission_options")
+                decision = (turn.depth > 0 or permission.approval_policy == "never") and "deny" or ask(turn, request)
             end
             return decision == "allow"
         end
@@ -170,6 +171,7 @@ return {
             local file_tools = { preview_text = true, read_file = true, read_image = true, create_file = true, edit_file = true }
             local function access(name)
                 if file_tools[name] then return capabilities[name] end
+                if name == "bash" then return "execute" end
                 return "compute"
             end
             for _, descriptor in ipairs(registry:list(ctx)) do
@@ -269,6 +271,7 @@ return {
             local agent = ctx.agent:admit(identity, input.session_id, is_continuation)
             identity.root_session_id = agent.root_session_id
             local turn = session.admit(input, identity)
+            if ctx.jobs and not is_continuation then ctx.jobs:notify_input(turn.session_id) end
             ctx.agent:bind_turn(agent, turn)
             turn.max_context = input.max_context
             if input.max_steps ~= host.null then turn.max_steps = input.max_steps end

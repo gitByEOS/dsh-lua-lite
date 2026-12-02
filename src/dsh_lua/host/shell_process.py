@@ -1,0 +1,403 @@
+"""每所有者真实 Bash、FIFO 执行与有界输出，不保存 Job 业务状态。"""
+
+import asyncio
+import codecs
+from dataclasses import dataclass, field
+import os
+import shlex
+
+from dsh_lua.api import ApplicationError
+from dsh_lua.host.sandbox import CLOSE_TIMEOUT, Sandbox, clean_environment, finish_cleanup, stop_process_group
+
+
+OUTPUT_LIMIT = 256 * 1024
+
+
+class _Capture:
+    def __init__(self, append, resume):
+        self.append = append
+        self.resume = resume
+        self.decoders = {channel: codecs.getincrementaldecoder("utf-8")("replace")
+                         for channel in ("stdout", "stderr")}
+        self.parts = {"stdout": [], "stderr": []}
+        self.remaining = OUTPUT_LIMIT
+        self.is_truncated = False
+        self.queue = asyncio.Queue(maxsize=16)
+        self.pump = asyncio.create_task(self._pump())
+
+    def feed(self, channel, data):
+        text = self.decoders[channel].decode(data)
+        self._store(channel, text)
+
+    def _store(self, channel, text):
+        if not text:
+            return
+        encoded = text.encode("utf-8")
+        kept = encoded[:self.remaining].decode("utf-8", "ignore")
+        if kept:
+            self.parts[channel].append(kept)
+        kept_bytes = len(kept.encode("utf-8"))
+        self.remaining -= kept_bytes
+        self.is_truncated |= len(encoded) > kept_bytes
+        self.queue.put_nowait((channel, text))
+
+    async def _pump(self):
+        while True:
+            item = await self.queue.get()
+            if item is None:
+                return
+            self.resume()
+            try:
+                await self.append(*item)
+            finally:
+                self.queue.task_done()
+
+    async def _join(self):
+        joining = asyncio.create_task(self.queue.join())
+        try:
+            done, _ = await asyncio.wait({joining, self.pump}, return_when=asyncio.FIRST_COMPLETED)
+            if self.pump in done:
+                self.pump.result()
+            await joining
+        finally:
+            joining.cancel()
+            await asyncio.gather(joining, return_exceptions=True)
+
+    async def finish(self, code):
+        await self._join()
+        for channel, decoder in self.decoders.items():
+            self._store(channel, decoder.decode(b"", final=True))
+        if self.pump.done():
+            self.pump.result()
+        enqueuing = asyncio.create_task(self.queue.put(None))
+        try:
+            done, _ = await asyncio.wait({enqueuing, self.pump}, return_when=asyncio.FIRST_COMPLETED)
+            if self.pump in done:
+                self.pump.result()
+            await enqueuing
+            await self.pump
+        finally:
+            enqueuing.cancel()
+            await asyncio.gather(enqueuing, return_exceptions=True)
+        return {"exit_code": code, "stdout": "".join(self.parts["stdout"]),
+                "stderr": "".join(self.parts["stderr"]), "is_truncated": self.is_truncated}
+
+    async def aclose(self):
+        self.pump.cancel()
+        await asyncio.gather(self.pump, return_exceptions=True)
+
+
+class _Pipe:
+    def __init__(self, descriptor, consume, can_read=lambda: True):
+        self.descriptor = descriptor
+        self.consume = consume
+        self.can_read = can_read
+        self.is_paused = True
+        os.set_blocking(descriptor, False)
+        self.resume()
+
+    def resume(self):
+        if self.descriptor is not None and self.is_paused:
+            asyncio.get_running_loop().add_reader(self.descriptor, self.drain)
+            self.is_paused = False
+
+    def pause(self):
+        if self.descriptor is not None and not self.is_paused:
+            asyncio.get_running_loop().remove_reader(self.descriptor)
+            self.is_paused = True
+
+    def drain(self):
+        if self.descriptor is None:
+            return True
+        for _ in range(16):
+            if not self.can_read():
+                self.pause()
+                return False
+            try:
+                data = os.read(self.descriptor, 16384)
+            except BlockingIOError:
+                return True
+            if not data:
+                self.close()
+                return True
+            self.consume(data)
+        return False
+
+    def close(self):
+        if self.descriptor is not None:
+            self.pause()
+            os.close(self.descriptor)
+            self.descriptor = None
+
+
+class _Shell:
+    def __init__(self, profile, process, descriptors, control_descriptor):
+        self.profile = profile
+        self.process = process
+        self.control_descriptor = control_descriptor
+        self.capture = None
+        self.completion = None
+        self.token = None
+        self.control = bytearray()
+        self.pipes = [_Pipe(descriptors[0], lambda data: self._output("stdout", data), self._can_read),
+                      _Pipe(descriptors[1], lambda data: self._output("stderr", data), self._can_read),
+                      _Pipe(descriptors[2], self._control)]
+        self.waiter = asyncio.create_task(self._wait())
+        self.closing = None
+
+    @classmethod
+    async def start(cls, profile):
+        pipes = [os.pipe() for _ in range(3)]
+        control_descriptor = pipes[2][1]
+        spawning = asyncio.create_task(asyncio.create_subprocess_exec(
+            *profile.arguments, cwd=profile.root, env=clean_environment(),
+            stdin=asyncio.subprocess.PIPE, stdout=pipes[0][1], stderr=pipes[1][1],
+            pass_fds=(control_descriptor,), close_fds=True, start_new_session=True))
+        try:
+            process = await asyncio.shield(spawning)
+            return cls(profile, process, [pipe[0] for pipe in pipes], control_descriptor)
+        except BaseException:
+            try:
+                process = await finish_cleanup(spawning)
+                await finish_cleanup(asyncio.create_task(stop_process_group(process)))
+            finally:
+                for descriptor, _ in pipes:
+                    os.close(descriptor)
+            raise
+        finally:
+            for _, descriptor in pipes:
+                os.close(descriptor)
+
+    def _can_read(self):
+        return self.capture is None or not self.capture.queue.full()
+
+    def _resume_output(self):
+        for pipe in self.pipes[:2]:
+            pipe.resume()
+
+    def _output(self, channel, data):
+        if self.capture is not None:
+            self.capture.feed(channel, data)
+
+    def _drain_output(self):
+        return [pipe.drain() for pipe in self.pipes[:2]]
+
+    async def _flush_output(self):
+        # 控制已到，仍须显式排空背压暂停的管道，不能依赖就绪回调顺序。
+        await self.capture._join()
+        while True:
+            is_drained = all(self._drain_output())
+            await self.capture._join()
+            if is_drained:
+                return
+
+    def _control(self, data):
+        if len(self.control) + len(data) > 256:
+            self.control.clear()
+            self._protocol_failed()
+            return
+        self.control.extend(data)
+        if b"\n" not in self.control:
+            return
+        line, _, remaining = self.control.partition(b"\n")
+        self.control[:] = remaining
+        try:
+            token, code = line.decode("ascii").split(":")
+            code = int(code)
+            if token != self.token or not 0 <= code <= 255 or remaining:
+                raise ValueError("控制管道状态不匹配")
+        except (ValueError, UnicodeError):
+            self._protocol_failed()
+            return
+        self._drain_output()
+        if self.completion is not None and not self.completion.done():
+            self.completion.set_result(code)
+
+    def _protocol_failed(self):
+        if self.completion is not None and not self.completion.done():
+            self.completion.set_exception(ApplicationError("shell_protocol_failed"))
+
+    async def _wait(self):
+        code = await self.process.wait()
+        self._drain_output()
+        if self.completion is not None and not self.completion.done():
+            self.completion.set_result(code)
+
+    async def execute(self, token, command, append):
+        self.capture = _Capture(append, self._resume_output)
+        self.completion = asyncio.get_running_loop().create_future()
+        self.token = token
+        # eval 在当前 Bash 执行；用户 stdin 不得消费宿主随后送入的控制语句。
+        script = (f"builtin eval -- {shlex.quote(command)} </dev/null\n"
+                  "__dsh_exit_code=$?\n"
+                  "builtin wait\n"
+                  f"builtin printf '%s:%d\\n' {shlex.quote(token)} \"$__dsh_exit_code\" >&{self.control_descriptor}\n")
+        try:
+            self.process.stdin.write(script.encode("utf-8"))
+            await self.process.stdin.drain()
+            if self.process.returncode is not None and not self.completion.done():
+                self.completion.set_result(self.process.returncode)
+            done, _ = await asyncio.wait({self.completion, self.capture.pump}, return_when=asyncio.FIRST_COMPLETED)
+            if self.capture.pump in done:
+                self.capture.pump.result()
+                raise ApplicationError("shell_output_failed")
+            code = self.completion.result()
+            await self._flush_output()
+            return await self.capture.finish(code)
+        finally:
+            await self.capture.aclose()
+            self.capture = None
+            self.completion = None
+            self.token = None
+
+    async def _close(self):
+        try:
+            await stop_process_group(self.process)
+            await self.waiter
+        finally:
+            self._drain_output()
+            for pipe in self.pipes:
+                pipe.close()
+            self.process.stdin.close()
+            try:
+                async with asyncio.timeout(CLOSE_TIMEOUT):
+                    await self.process.stdin.wait_closed()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    async def aclose(self):
+        if self.closing is None:
+            self.closing = asyncio.create_task(self._close())
+        await finish_cleanup(self.closing)
+
+
+@dataclass(slots=True)
+class _Owner:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    shell: _Shell | None = None
+    state: str = "open"
+    closing: asyncio.Task | None = None
+
+
+class ShellProcesses:
+    def __init__(self, workspace, permission_mode):
+        self.sandbox = Sandbox(workspace, permission_mode)
+        self.owners = {}
+        self.requests = {}
+        self.closing = None
+
+    async def prepare(self, mode):
+        if self.closing is not None:
+            raise ApplicationError("shell_closed")
+        profile = await self.sandbox.prepare(mode)
+        return {"state": "available", "backend": profile.backend}
+
+    def _validate(self, owner, token, command, timeout_ms, append):
+        if (type(owner) is not str or not owner or type(token) is not str or not token
+                or len(token) > 128 or ":" in token or "\n" in token or not token.isascii()
+                or type(command) is not str or not command.strip() or "\x00" in command
+                or (timeout_ms is not None and (type(timeout_ms) is not int or not 1 <= timeout_ms <= 86400000))
+                or not callable(append)):
+            raise ApplicationError("invalid_shell_arguments")
+        try:
+            command.encode("utf-8")
+        except UnicodeError as error:
+            raise ApplicationError("invalid_shell_arguments") from error
+        if token in self.requests:
+            raise ApplicationError("shell_token_in_use")
+        if self.closing is not None:
+            raise ApplicationError("shell_closed")
+
+    async def _reset(self, owner):
+        if owner.shell is not None:
+            shell = owner.shell
+            try:
+                await shell.aclose()
+            except BaseException:
+                owner.state = "closed"
+                raise
+            owner.shell = None
+
+    async def _execute(self, owner, token, command, mode, timeout_ms, append):
+        async with owner.lock:
+            if owner.state != "open":
+                raise ApplicationError("shell_closed")
+            profile = await self.sandbox.prepare(mode)
+            if owner.shell is not None and owner.shell.profile != profile:
+                raise ApplicationError("shell_permission_mismatch")
+            try:
+                async with asyncio.timeout(None if timeout_ms is None else timeout_ms / 1000):
+                    if owner.shell is None:
+                        owner.shell = await _Shell.start(profile)
+                    result = await owner.shell.execute(token, command, append)
+                if owner.shell.process.returncode is not None:
+                    await self._reset(owner)
+                return result
+            except TimeoutError as error:
+                await self._reset(owner)
+                raise ApplicationError("shell_timeout") from error
+            except BaseException:
+                await self._reset(owner)
+                raise
+
+    async def execute(self, owner, token, command, mode, timeout_ms, append):
+        self._validate(owner, token, command, timeout_ms, append)
+        slot = self.owners.setdefault(owner, _Owner())
+        self.requests[token] = (owner, asyncio.current_task())
+        try:
+            return await self._execute(slot, token, command, mode, timeout_ms, append)
+        except OSError as error:
+            raise ApplicationError("shell_unavailable") from error
+        finally:
+            self.requests.pop(token, None)
+
+    async def cancel(self, token):
+        request = self.requests.get(token)
+        if request is None:
+            return
+        task = request[1]
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=CLOSE_TIMEOUT)
+        if not done:
+            raise ApplicationError("shell_cleanup_failed")
+        if not task.cancelled() and task.exception() is not None:
+            raise task.exception()
+
+    async def _dispose(self, owner, slot):
+        tasks = {task for request_owner, task in tuple(self.requests.values()) if request_owner == owner}
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            done, pending = await asyncio.wait(tasks, timeout=CLOSE_TIMEOUT)
+            if pending:
+                raise ApplicationError("shell_cleanup_failed")
+            for task in done:
+                if not task.cancelled() and task.exception() is not None:
+                    raise ApplicationError("shell_cleanup_failed") from task.exception()
+        await self._reset(slot)
+        slot.state = "closed"
+
+    async def dispose(self, owner):
+        slot = self.owners.setdefault(owner, _Owner())
+        if slot.closing is None:
+            slot.state = "closing"
+            slot.closing = asyncio.create_task(self._dispose(owner, slot))
+        await asyncio.shield(slot.closing)
+
+    async def _close(self):
+        tasks = [asyncio.create_task(self.dispose(owner)) for owner in tuple(self.owners)]
+        if not tasks:
+            return
+        done, pending = await asyncio.wait(tasks, timeout=CLOSE_TIMEOUT)
+        if pending:
+            for task in pending:
+                task.cancel()
+            raise ApplicationError("shell_cleanup_failed")
+        errors = [task.exception() for task in done if not task.cancelled() and task.exception() is not None]
+        if errors:
+            raise ApplicationError("shell_cleanup_failed") from errors[0]
+
+    async def aclose(self):
+        if self.closing is None:
+            self.closing = asyncio.create_task(self._close())
+        await asyncio.shield(self.closing)

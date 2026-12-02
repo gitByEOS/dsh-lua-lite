@@ -1,0 +1,115 @@
+"""平台沙箱必须由真实文件效果验证，所有写入局限临时目录。"""
+
+import asyncio
+import os
+from pathlib import Path
+import shlex
+import sys
+
+import pytest
+
+from dsh_lua.api import ApplicationError
+from dsh_lua.host import sandbox
+from dsh_lua.host.sandbox import Sandbox, clean_environment
+from dsh_lua.host.shell_process import ShellProcesses
+
+
+async def ignore_output(channel, text):
+    pass
+
+
+def test_missing_workspace_and_unknown_mode_are_rejected(tmp_path):
+    async def scenario():
+        with pytest.raises(ApplicationError, match="shell_workspace_required"):
+            await Sandbox(None, "read-only").prepare("read-only")
+        with pytest.raises(ApplicationError, match="invalid_permission_mode"):
+            Sandbox(tmp_path, "unknown")
+        with pytest.raises(ApplicationError, match="invalid_permission_mode"):
+            await Sandbox(tmp_path, "read-only").prepare("unknown")
+    asyncio.run(scenario())
+
+
+def test_environment_removes_shell_injection(monkeypatch):
+    monkeypatch.setenv("BASH_ENV", "/forbidden")
+    monkeypatch.setenv("ENV", "/forbidden")
+    monkeypatch.setenv("BASH_FUNC_bad%%", "() { :; }")
+    monkeypatch.setenv("legacy_function", "() { :; }")
+    monkeypatch.setenv("PYTHONPATH", "/injected/python")
+    monkeypatch.setenv("LD_PRELOAD", "/injected/loader.so")
+    monkeypatch.setenv("DYLD_INSERT_LIBRARIES", "/injected/loader.dylib")
+    monkeypatch.setenv("SECRET_TOKEN", "不得继承")
+    monkeypatch.setenv("LC_CTYPE", "zh_CN.UTF-8")
+    environment = clean_environment()
+    assert "legacy_function" not in environment
+    assert not {"PYTHONPATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "SECRET_TOKEN"} & environment.keys()
+    assert environment["LC_CTYPE"] == "zh_CN.UTF-8"
+    assert environment["HOME"] == os.environ["HOME"]
+    assert environment["PATH"] == os.environ["PATH"]
+    assert "BASH_ENV" not in environment and "ENV" not in environment
+    assert not any(name.startswith("BASH_FUNC_") for name in environment)
+
+
+def test_unsupported_backend_is_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox.sys, "platform", "unsupported")
+    async def scenario():
+        with pytest.raises(ApplicationError, match="sandbox_unavailable"):
+            await Sandbox(tmp_path, "read-only").prepare("read-only")
+        profile = await Sandbox(tmp_path, "danger-full-access").prepare("danger-full-access")
+        assert profile.backend == "bash"
+    asyncio.run(scenario())
+
+
+def test_seatbelt_uses_parameter_not_profile_interpolation(tmp_path):
+    root = tmp_path / 'quoted" (allow file-write*) ; 中文'
+    root.mkdir()
+    policy = sandbox.launch_profile(root.resolve(), "workspace-write", platform="darwin")
+    assert policy.backend == "seatbelt"
+    assert "WORKSPACE=" + str(root.resolve()) in policy.arguments
+    assert str(root.resolve()) not in policy.arguments[policy.arguments.index("-p") + 1]
+    assert '(param "WORKSPACE")' in policy.arguments[policy.arguments.index("-p") + 1]
+
+
+def test_bubblewrap_root_is_read_only_and_workspace_is_explicit(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/bwrap")
+    profile = sandbox.launch_profile(tmp_path.resolve(), "workspace-write", platform="linux")
+    assert profile.backend == "bubblewrap"
+    arguments = profile.arguments
+    assert "--die-with-parent" in arguments and "--unshare-pid" in arguments
+    assert arguments[arguments.index("--ro-bind"):arguments.index("--ro-bind") + 3] == ("--ro-bind", "/", "/")
+    assert arguments[arguments.index("--bind"):arguments.index("--bind") + 3] == ("--bind", str(tmp_path.resolve()), str(tmp_path.resolve()))
+    assert arguments[arguments.index("--proc"):arguments.index("--proc") + 2] == ("--proc", "/proc")
+    assert arguments[arguments.index("--tmpfs"):arguments.index("--tmpfs") + 2] == ("--tmpfs", "/dev")
+    assert arguments.count("--dev-bind") == 1
+    assert arguments[arguments.index("--dev-bind"):arguments.index("--dev-bind") + 3] == ("--dev-bind", "/dev/null", "/dev/null")
+    assert arguments[arguments.index("--remount-ro"):arguments.index("--remount-ro") + 2] == ("--remount-ro", "/proc")
+    assert arguments[arguments.index("--dev-bind") + 3:arguments.index("--dev-bind") + 5] == ("--remount-ro", "/dev")
+
+
+@pytest.mark.parametrize("mode", ["read-only", "workspace-write", "danger-full-access"])
+def test_real_platform_file_effect_matrix(tmp_path, mode):
+    root = tmp_path / '工作区"root'
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    paths = [root / "inside", outside / "absolute", root / ".." / "parent", root / "link" / "symbolic"]
+    async def scenario():
+        shells = ShellProcesses(root, "danger-full-access")
+        try:
+            assert (await shells.prepare(mode))["state"] == "available"
+            for index, path in enumerate(paths):
+                result = await shells.execute("owner", f"write-{index}", f"printf changed > {shlex.quote(str(path))}", mode, 2000, ignore_output)
+                is_allowed = mode == "danger-full-access" or (mode == "workspace-write" and index == 0)
+                assert (result["exit_code"] == 0) is is_allowed
+                assert path.exists() is is_allowed
+            python = shlex.quote(sys.executable)
+            target = outside / "interpreter"
+            source = f"from pathlib import Path; Path({str(target)!r}).write_text('changed')"
+            result = await shells.execute("owner", "python", f"{python} -c {shlex.quote(source)}", mode, 2000, ignore_output)
+            assert (result["exit_code"] == 0) is (mode == "danger-full-access")
+            assert target.exists() is (mode == "danger-full-access")
+            null = await shells.execute("owner", "null", "printf discarded > /dev/null", mode, 1000, ignore_output)
+            assert null["exit_code"] == 0
+        finally:
+            await shells.aclose()
+    asyncio.run(scenario())

@@ -160,6 +160,7 @@ return function(sources, source)
     return {
         open = function(config) return drive(open, config) end,
         invoke = function(operation, input) return drive(invoke, operation, input) end,
+        permission = function(input) return drive(require_module("plugins.permission").normalize, input) end,
         close = function() return drive(function() assert_success(loader:close()) end) end,
         array = Values.array,
         null = Values.null,

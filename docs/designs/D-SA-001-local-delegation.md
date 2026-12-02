@@ -99,7 +99,7 @@ subagent({description:"提取模块", prompt:"从以下文本提取模块名…�
 | 累计次数、全树期限、子答案64KiB、收尾5秒 | 不纳入必需核心默认 | 若将来确需，另立可装配策略与验收，不冒充DSH默认 |
 | 权限 | 复用当前装配及委派时显式策略覆盖；不继承父一次性审批 | 子不交互审批，待审请求明确拒绝；本地仍只有read-only／workspace-write宿主边界 |
 
-子装配及权限覆盖属于受信配置，不向模型开放任意 preset、路径或权限扩张。首版不引入独立 `delegated_capabilities`／grant表，也不为对齐上游默认而增加 Shell 或 `danger-full-access`。每次实际能力仍核对当前子作用域、有效策略与撤销，无法确认就拒绝。
+子装配及权限覆盖属于受信配置，不向模型开放任意 preset、路径或权限扩张。首版不引入独立 `delegated_capabilities`／grant表，也不为对齐上游默认而增加 Shell 或 `danger-full-access`。后续同批见 [D-JB-003](D-JB-003-jobs-and-shell-batch.md)，档位见 [D-PM-001](D-PM-001-sandbox-presets.md)。每次实际能力仍核对当前子作用域、有效策略与撤销，无法确认就拒绝。
 
 模型获取许可是受管可取消等待，不能只在同步 `_open_model` 内加 Semaphore：取消、关闭与期限策略可打断排队；获槽后重验状态，初始化失败／流异常／取消／重复关闭均恰好释放一次。深度、容量与取消拒绝以结构化 outcome 通过桥接，未知宿主异常仍收敛为 `host_operation_failed`。
 

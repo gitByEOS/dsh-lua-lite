@@ -1,14 +1,14 @@
 # DSH Lua
 
-DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 Lua 5.4 替代 JS／TS 插件层，Python 只负责嵌入与平台原语。项目先交付可定制后端，再交付独立渠道。当前可[嵌入执行 Lua 轮次](docs/designs/D-AP-001-embeddable-application.md#轮次接口用法)，也可安装构建包使用[单请求流式命令](docs/designs/D-CL-001-standalone-streaming-cli.md#用法与接口)。会话仍在实例内，不支持跨进程恢复。
+DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 Lua 5.4 替代 JS／TS 插件层，Python 只负责嵌入与平台原语。项目先交付可定制后端，再交付独立渠道。当前可[嵌入执行 Lua 轮次](docs/designs/D-AP-001-embeddable-application.md#轮次接口用法)，也可安装构建包使用[单请求流式命令](docs/designs/D-CL-001-standalone-streaming-cli.md#用法与接口)。会话事实已写入项目存储，可显式恢复；进程内后台工作和Shell环境不跨重启。
 
 ## 核心诉求
 
 [四项核心诉求与验收边界](docs/core-requirements.md)独立维护。优先级：Lua Cordis 与上游同步 → 可嵌入后端 → Cursor 式会话结构 → 独立 TUI／CLI。
 
-## 当前交付：无持久化后端预览版
+## 当前交付：可嵌入后端预览版
 
-当前构建包版本为 `0.1.0`，本次交付是可嵌入后端与 POSIX CLI 的初始实现，不是下方原规划首版的完整发布。已提供 Lua 插件装配、轮次与流式模型、工作区文件和图片工具、同批只读并行、取消、会话事实轨迹，以及可配置的模型步数上限。本地一级子代理可返回启动回执并在完成后通知父代理，CLI等待本请求的树稳定后结束。会话、子任务和图片只保存在应用实例内，进程退出后不能恢复；项目持久化、持久 Shell、TUI 仍未交付。权限只有 `read-only` 与 `workspace-write`；第三档等 Shell。任务状态以[任务队列](docs/task.md)为准。
+当前构建包版本为 `0.1.0`，本次交付是可嵌入后端与 POSIX CLI 的初始实现，不是下方原规划首版的完整发布。已提供 Lua 插件装配、轮次与流式模型、工作区文件和图片工具、同批只读并行、取消、会话事实轨迹，以及可配置的模型步数上限。本地一级子代理可返回启动回执并在完成后通知父代理，CLI等待本请求的树稳定后结束。项目会话、附件、显式历史查询及可继续子代理冷恢复已交付。进程内后台任务、持久Shell与权限三态已在 macOS 安装包通过产品验收；活工作不跨重启，Linux bwrap 仍无实机，TUI仍未交付。任务状态以[任务队列](docs/task.md)为准。
 
 ### 本地安装与运行
 
@@ -28,7 +28,7 @@ dsh-lua run --workspace /tmp/dsh-lua-workspace --format jsonl \
 jq 'select(.kind == "result") | .trace' run.jsonl
 ```
 
-默认权限为只读；`workspace-write` 允许新建和按读取摘要编辑根目录文本，不授权 Shell。`--max-steps` 或 `DSH_MAX_STEPS` 可限制本轮模型往返，省略则不限制。多图可重复指定 `--image /path/reference.jpg`；模型也可调用 `read_image`。网关必须实际支持所选模型与图片输入；`[1m]` 只声明本地上下文上限，不向网关请求扩容。
+默认权限为`read-only + ask`。`read-only`拒绝路径写，`workspace-write`允许工作区路径写，`danger-full-access`原样启动；后两档不会扩大有限文件工具的路径模型。macOS依赖系统Seatbelt，Linux依赖系统bwrap，受限执行不可用则拒绝，不降级裸Bash；这不是根外禁读或禁网承诺，Linux bwrap 尚无实机证据。`--approval-policy never`直接拒绝待审请求，不是自动允许；`--permission-preset`不能与显式权限／审批同时指定，完整状态见[权限契约](tests/contracts/permission_contract.md)。`--max-steps` 或 `DSH_MAX_STEPS` 可限制本轮模型往返，省略则不限制。多图可重复指定 `--image /path/reference.jpg`；模型也可调用 `read_image`。网关必须实际支持所选模型与图片输入；`[1m]` 只声明本地上下文上限，不向网关请求扩容。
 
 配置 `模型名[上限]` 或嵌入 `ApplicationSpec.max_context` 后，网关明确报告上下文超限时，后端会尝试在同一会话压缩旧历史，保留当前输入和最近完整工具交换，再重试当前步骤一次。摘要请求有次数及输出上限，不提前按比例压缩，不截断无法容纳的当前输入；原文与图片仍保留在日志和附件中。辅助模型记录标记 `purpose=compaction`，不会显示为普通回答；切片验收状态见[压缩契约](tests/contracts/compaction_contract.md)。
 
@@ -36,9 +36,15 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 
 预览版已验证的切片和证据见[CLI 契约](tests/contracts/cli_contract.md)、[工具契约](tests/contracts/tools_contract.md)。首版全量门禁仍有未实现的验收锚点，不能以预览提交代替发布验收。
 
+### 进程内后台与持久Shell
+
+模型工具`bash({command, background?, timeout_ms?})`前台交回退出码与有界输出，后台立即交回`bash-`任务标识；`job_list`、`job_output({job_id, wait_ms?})`和`job_kill({job_id})`仅控制所属会话。同一所有者前后台共享真实Shell目录和环境，exit／执行超时／取消运行命令后重建干净环境，排队取消不杀正在执行的命令。
+
+嵌入方通过`app.invoke("job_list", {"session_id": owner})`及同名控制读取，也可用`job_observe`按绝对偏移观察而不消耗模型游标；`dispose_session`释放所属会话资源。普通turn结束或单Agent中断不取消后台，释放／树关闭／应用关闭会收口。活任务和环境不跨重启；一次性CLI不等全部后台工作，完成水位到达就关闭并停止剩余命令，不是长期后台server。分项证据与未通过边界见[Jobs契约](tests/contracts/jobs_contract.md)。
+
 ### 持久化设计边界
 
-[项目存储设计](docs/designs/D-PS-001-project-storage.md)规划会话事件真源、append／flush耐久边界、根子历史查询、附件与显式导出；[上游映射](docs/upstream/dsh-port-map.md#持久化语义对账目标与有意差异)区分DSH服务语义和本地项目事务增强。`project_home`、`history`、`export`及跨进程`--session`均未实现，设计示例不是当前可运行命令；现有安装与运行方式不变。
+[项目存储设计](docs/designs/D-PS-001-project-storage.md)规划会话事件真源、append／flush耐久边界、根子历史查询、附件与显式导出；[上游映射](docs/upstream/dsh-port-map.md#持久化语义对账目标与有意差异)区分DSH服务语义和本地项目事务增强。`project_home`、`history`、`export`及跨进程`--session`已有安装入口；恢复只读取与修复会话事实，不自动重放旧副作用，也不复活进程内Job或Shell。
 
 ## 原规划首版门槛
 
@@ -89,6 +95,8 @@ tests/
 | 持久化 | [D-PS-001](docs/designs/D-PS-001-project-storage.md) | [持久化](docs/features/persistence.md) | [持久化契约](tests/contracts/persistence_contract.md) |
 | 并行工具 | [D-TL-001](docs/designs/D-TL-001-parallel-tools.md) | [并行工具](docs/features/tools.md) | [工具契约](tests/contracts/tools_contract.md) |
 | 子代理 | [D-SA-001](docs/designs/D-SA-001-local-delegation.md) | [子代理](docs/features/subagents.md) | [子代理契约](tests/contracts/subagents_contract.md) |
+| 后台任务与持久Shell | [D-JB-003](docs/designs/D-JB-003-jobs-and-shell-batch.md) | [后台任务](docs/features/jobs.md) | [Jobs契约](tests/contracts/jobs_contract.md) |
+| 权限三态 | [D-PM-001](docs/designs/D-PM-001-sandbox-presets.md) | [权限](docs/features/permission.md) | [权限契约](tests/contracts/permission_contract.md) |
 | 上下文切换 | [D-CP-001](docs/designs/D-CP-001-same-session-context-switch.md) | [上下文切换](docs/features/compaction.md) | [压缩契约](tests/contracts/compaction_contract.md) |
 | 终端界面 | [D-UI-001](docs/designs/D-UI-001-event-driven-tui.md) | [终端界面](docs/features/tui.md) | [终端界面契约](tests/contracts/tui_contract.md) |
 

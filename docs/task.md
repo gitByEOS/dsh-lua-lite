@@ -2,7 +2,6 @@
 按[四项核心诉求](core-requirements.md)递进。进程内后台任务完成前不领取 TUI。本文件只记队列状态。一次只领取一项；中途交接或派发写入 [task_progress.md](task_progress.md)。上游 DSH 仅作只读对照。
 
 ## 未领取
-- [ ] TASK-016: 实现进程内后台任务登记、立即返回的任务生产者与所属会话生命周期；活任务随进程结束，不跨重启续跑，不接入持久 Shell
 - [ ] TASK-012: 实现独立 TUI 输入、视图模型与结构化审批
 - [ ] TASK-013: 对照上游并执行首版全部验收，确认嵌入与独立渠道发布边界
 
@@ -35,9 +34,11 @@
   - 轮次1：超限恢复已优菈Pass并合并。53个压缩场景、安装包322项及172子测试、Lua5.4七文件通过。窗口阈值预压按 D-CP-001 明确不做，未验证，不用字节估计冒充 token。首版39历史失联不放行；<dirs:README.md;docs;lua;src;tests;>
 - [x] TASK-015 [e3e9cb2]: 实现可继续子代理的再次开轮与冷恢复；一次性子代理仍拒绝续聊
   - 轮次1：优菈复验Pass。只读父不能被插件配置提成可写子，拒绝发生在落盘和占额之前；被拒目标换可写应用、真新进程恢复后 send_message 为 agent_not_found，零子模型、零文件。可写父仍可创建可写子。安装包380项、172子测试、Lua5.4八文件通过。wheel SHA256 1ed6562089c1d393ffa170ebd2c6a35f8cd235bc71b2430a61a2686dfd513ddf。首版39历史失联不放行；<dirs:docs;lua;src;tests;>
+- [x] TASK-016: 同批实现后台任务登记、持久 Shell、权限三态，见 [D-JB-003](designs/D-JB-003-jobs-and-shell-batch.md)。活任务与 Shell 随进程结束，不跨重启，不做常驻 server。CLI 默认仍只读；不能离开工作区隔离时不接受 `danger-full-access`
+  - 轮次1：JB/PM模块门禁44/44与12/12通过。非可编辑wheel上pytest 121项通过、0跳过；Lua 5.4的jobs、permission、job_ring通过。F-JB-001–007与F-PM-001–003标✓。SA-040–042通过，并重跑SA-029/030/031/039共7项通过，F-SA-018恢复✓。全仓39个历史失联不放行首版。Linux bwrap无实机。wheel SHA256 bd5d569b5bd89d4b78dfe9ddf73bfe6f3abf891ba9f8bdea745ed64259a7699a；<dirs:README.md;docs;lua;src;tests;>
 
 ## 远期规划
-- [ ] 接入持久 Shell 后再对齐 DSH 权限预设：沙箱三态（`read-only` / `workspace-write` / `danger-full-access`）与审批策略分开，预设只做捆绑；CLI 默认仍只读，不对齐上游默认全放开。无 Shell 前不加第三档。
+- [ ] 替换codex-app-server
 
 ## 确认不做
 - 无通用 Shell、工作区仍 `dir_fd` 隔离时，不把 `--permission-mode` 加成无行为差异的 `danger-full-access`

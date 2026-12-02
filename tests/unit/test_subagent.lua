@@ -2,6 +2,10 @@ local Values = require("cordis.values")
 local dispatch
 local host = { null = Values.null, array = Values.array }
 function host.await(operation, input)
+    if operation == "turn.host_permission_options" or operation == "turn.permission_options" then
+        return { permission_mode = "danger-full-access", approval_policy = "ask" }
+    end
+    if operation == "turn.shell_dispose" or operation == "turn.job_signal" then return true end
     return dispatch(operation, input)
 end
 package.preload["bridge.host"] = function() return host end
@@ -134,7 +138,8 @@ end
 local function asynchronous_receipt()
     local test = fixture()
     local result = test.start()
-    assert(result.text == "父先完成" and #test.children == 1 and #test.wakes == 0)
+    assert(result.text == "父先完成" and #test.children == 1 and #test.wakes == 0,
+        "父轮次结果不符：" .. tostring(result.text) .. " / " .. tostring(result.code) .. " / " .. #test.children)
     local activation = test.invoke("get_delegation", { parent_session_id = "root", parent_turn_id = "root-turn", call_id = "launch" })
     assert(activation.state == "running" and activation.name == "worker")
     local messages = test.inputs[2].messages

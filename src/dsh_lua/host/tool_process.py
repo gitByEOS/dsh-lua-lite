@@ -29,7 +29,7 @@ class CommittedToolResult(Exception):
 
 class ToolProcesses:
     def __init__(self, workspace, permission_mode, *, max_parallel_tool_calls=10, tool_modules=None):
-        if permission_mode not in ("read-only", "workspace-write"):
+        if permission_mode not in ("read-only", "workspace-write", "danger-full-access"):
             raise ApplicationError("invalid_permission_mode")
         if type(max_parallel_tool_calls) is not int or not 1 <= max_parallel_tool_calls <= MAX_CONTEXT:
             raise ApplicationError("invalid_max_parallel_tool_calls")
@@ -72,7 +72,7 @@ class ToolProcesses:
         if self.root is None:
             return {}
         capabilities = {"preview_text": "read", "read_file": "read", "read_image": "read"}
-        if self.permission_mode == "workspace-write":
+        if self.permission_mode in ("workspace-write", "danger-full-access"):
             capabilities.update(create_file="write", edit_file="write")
         return capabilities
 

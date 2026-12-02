@@ -693,7 +693,7 @@ class ProjectStore:
             identifier(header.get(field))
         if type(header.get("depth")) is not int or header["depth"] not in (0, 1):
             raise ApplicationError("invalid_request")
-        if header.get("permission_mode") not in ("read-only", "workspace-write"):
+        if header.get("permission_mode") not in ("read-only", "workspace-write", "danger-full-access"):
             raise ApplicationError("invalid_request")
         for field in _PARENT_FIELDS + _CHILD_FIELDS:
             header.setdefault(field, None)

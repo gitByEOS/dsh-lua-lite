@@ -6,16 +6,19 @@ import asyncio
 from collections.abc import Coroutine, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
 from dsh_lua.api import MAX_CONTEXT, ApplicationError, ApplicationSpec, RunInput, Value
 from dsh_lua.application.turn import TurnDriver, TurnHandle
 from dsh_lua.application.tree import TreeTasks
+from dsh_lua.application.background import BackgroundTasks
 from dsh_lua.application.trace import sample_clock
 from dsh_lua.bootstrap import EmbeddedRuntime, check_text
 from dsh_lua.host.image_input import ImageBudget, validate_images
 from dsh_lua.host.tool_process import ToolProcesses
+from dsh_lua.host.shell_process import ShellProcesses
 from dsh_lua.host.project_store import ProjectStore
 
 
@@ -59,6 +62,10 @@ class Application:
         self._storage_generation = 0
         self._storage_changed = asyncio.Event()
         self._permission_mode = spec.permission_mode
+        self._approval_policy = spec.approval_policy
+        self._background = BackgroundTasks()
+        self._shells = ShellProcesses(spec.workspace, spec.permission_mode)
+        self._resource_changes = {}
         self._model_slots = asyncio.Semaphore(spec.max_parallel_model_calls)
         self._trees = TreeTasks()
         self._agents = {}
@@ -99,7 +106,18 @@ class Application:
         task = asyncio.create_task(self._drive(runtime.invoke(operation, encoded, self._control_host)))
         self._invocations.add(task)
         try:
+            if operation == "job_output":
+                return await asyncio.shield(task)
             return await _settle(task)
+        except asyncio.CancelledError:
+            if operation == "job_output":
+                task.cancel()
+                try:
+                    await _settle(task)
+                except ApplicationError as error:
+                    if error.code != "background_cancelled":
+                        raise
+            raise
         finally:
             self._invocations.remove(task)
 
@@ -179,6 +197,7 @@ class Application:
             return result
 
         task = self._track(run())
+        driver.task = task
         self._trees.track(task, identity["root_session_id"])
 
         def release(completed):
@@ -201,6 +220,19 @@ class Application:
     async def _driver_host(self, driver, operation, payload):
         runtime = self._runtime
         assert runtime is not None
+        if operation == "permission_options":
+            return {"permission_mode": driver.permission_mode, "approval_policy": self._approval_policy}
+        if operation.startswith("shell_"):
+            return await self._resource_host(operation, payload, driver)
+        if operation == "job_wait":
+            waiting = asyncio.create_task(self._resource_signal(operation, payload))
+            driver.interruptible.add(waiting)
+            if driver.is_interrupted:
+                waiting.cancel()
+            try:
+                return await waiting
+            finally:
+                driver.interruptible.discard(waiting)
         if operation == "execute_tool":
             task = asyncio.current_task()
             source = driver.identity["session_id"], driver.identity["turn_id"], payload["id"]
@@ -287,9 +319,11 @@ class Application:
             return {"state": "cancelled", "code": "turn_cancelled"}
         sender_mode = driver.permission_mode if driver is not None else sender["permission_mode"]
         mode = payload.get("permission_mode") or reserved["permission_mode"]
-        if (mode not in ("read-only", "workspace-write") or
-                (mode == "workspace-write" and reserved["permission_mode"] != mode) or
-                (reserved["session_id"] is None and mode == "workspace-write" and sender_mode != mode)):
+        levels = {"read-only": 0, "workspace-write": 1, "danger-full-access": 2}
+        ceiling = levels.get(reserved["permission_mode"], -1)
+        if (mode not in levels or levels[mode] > ceiling
+                or levels[mode] > levels[self._permission_mode]
+                or (reserved["session_id"] is None and levels[mode] > levels.get(sender_mode, -1))):
             return {"state": "rejected", "code": "permission_denied"}
         reserved["state"] = "started"
         operation = "continue_agent" if is_continuation else "start_turn"
@@ -309,6 +343,101 @@ class Application:
         self._launch("continue_agent", self._turn_options("", session_id), identity, ImageBudget(()), agent["permission_mode"])
         return {"state": "accepted"}
 
+    async def _resource_host(self, operation, payload, driver=None):
+        if operation in ("shell_prepare", "shell_execute") and (self._closing is not None or self._storage_failure is not None):
+            raise ApplicationError("application_closed")
+        if operation == "shell_prepare":
+            mode = payload["permission_mode"]
+            if driver is not None and mode != driver.permission_mode:
+                raise ApplicationError("permission_denied")
+            return await self._shells.prepare(mode)
+        if operation == "shell_execute":
+            return await self._execute_shell(payload, driver)
+        if operation == "shell_cancel":
+            await self._shells.cancel(payload["token"])
+            return True
+        if operation == "shell_dispose":
+            return await self._shells.dispose(payload["owner"])
+        raise ApplicationError("host_operation_denied")
+
+    async def _execute_shell(self, payload, driver):
+        owner, token, mode = payload["owner"], payload["token"], payload["permission_mode"]
+        agent = self._agents.get(owner)
+        if agent is None or agent["permission_mode"] != mode or owner in self._stopped_agents:
+            raise ApplicationError("permission_denied")
+        if driver is not None and (driver.identity["session_id"] != owner or driver.permission_mode != mode):
+            raise ApplicationError("permission_denied")
+
+        async def append(channel, text):
+            if token.startswith("bash-"):
+                await self._append_job(token, channel, text)
+
+        executing = asyncio.create_task(self._shells.execute(owner, token, payload["command"], mode,
+                                                             payload.get("timeout_ms"), append))
+        if driver is None:
+            return await executing
+        driver.interruptible.add(executing)
+        if driver.is_interrupted:
+            executing.cancel()
+        try:
+            return await executing
+        finally:
+            driver.interruptible.discard(executing)
+
+    async def _append_job(self, job_id, channel, text):
+        runtime = self._runtime
+        assert runtime is not None
+        encoded = runtime.encode({"job_id": job_id, "channel": channel, "text": text})
+
+        async def output_host(operation, value):
+            if operation == "background_identity":
+                return {"job_id": job_id}
+            return await self._control_host(operation, value)
+
+        await runtime.invoke("job_append", encoded, output_host)
+
+    def _start_background(self, payload):
+        if self._closing is not None or self._storage_failure is not None:
+            raise ApplicationError("application_closed")
+        if payload.get("operation") != "drive_job" or type(payload.get("payload")) is not dict:
+            raise ApplicationError("host_operation_denied")
+        runtime = self._runtime
+        assert runtime is not None
+        request = payload["payload"]
+        encoded = runtime.encode(request)
+
+        async def background_host(operation, value):
+            if operation == "background_identity":
+                return {"job_id": request["job_id"]}
+            if operation == "shell_execute" and value.get("token") != request["job_id"]:
+                raise ApplicationError("permission_denied")
+            return await self._control_host(operation, value)
+
+        return self._background.start(self._drive(runtime.invoke("drive_job", encoded, background_host)))
+
+    async def _resource_signal(self, operation, payload):
+        key = payload["key"]
+        if type(key) is not str or not key:
+            raise ApplicationError("invalid_resource_key")
+        change = self._resource_changes.setdefault(key, {"generation": 0, "event": asyncio.Event()})
+        if operation == "job_signal":
+            change["generation"] += 1
+            change["event"].set()
+        if operation != "job_wait":
+            return change["generation"]
+        timeout_ms = payload.get("timeout_ms")
+        if timeout_ms is not None and (type(timeout_ms) is not int or timeout_ms < 0):
+            raise ApplicationError("invalid_background_timeout")
+        try:
+            async with asyncio.timeout(None if timeout_ms is None else timeout_ms / 1000):
+                while change["generation"] == payload["generation"]:
+                    change["event"].clear()
+                    if change["generation"] == payload["generation"]:
+                        await change["event"].wait()
+        except TimeoutError:
+            pass
+        return change["generation"]
+
     async def _storage_write(self, operation, *arguments):
         if self._storage_failure is not None:
             raise self._storage_failure
@@ -323,6 +452,20 @@ class Application:
         return result
 
     async def _control_host(self, operation: str, payload: Value) -> Value:
+        if operation in ("permission_options", "host_permission_options"):
+            return {"permission_mode": self._permission_mode, "approval_policy": self._approval_policy}
+        if operation == "resource_id":
+            return uuid4().hex
+        if operation.startswith("shell_"):
+            return await self._resource_host(operation, payload)
+        if operation in ("job_signal", "job_generation", "job_wait"):
+            return await self._resource_signal(operation, payload)
+        if operation == "background_start":
+            return self._start_background(payload)
+        if operation == "background_wait":
+            return await self._background.wait(payload["token"], payload.get("timeout_ms"))
+        if operation == "background_cancel":
+            return self._background.cancel(payload["token"])
         if operation in ("agent_generation", "agent_notify", "agent_wait"):
             session_id = payload["session_id"]
             change = self._agent_changes.setdefault(session_id, {"generation": 0, "event": asyncio.Event()})
@@ -426,6 +569,13 @@ class Application:
                 if jobs:
                     await asyncio.wait(jobs)
             return None
+        if operation == "owner_wait" and isinstance(payload, dict):
+            session_id = payload["session_id"]
+            active = [driver.task for driver in tuple(self._turns.values())
+                      if driver.identity["session_id"] == session_id]
+            if active:
+                await asyncio.wait(active)
+            return None
         if operation == "stop_driver" and isinstance(payload, dict):
             self._stopped_agents.add(payload["session_id"])
             for driver in tuple(self._turns.values()):
@@ -459,15 +609,28 @@ class Application:
         """答复一次未决审批；过期或未知请求返回 False。"""
         return (await self._control("respond_approval", {"request_id": request_id, "decision": decision})) is True
 
+    async def _close_resources(self):
+        errors = []
+        for close in (self._shells.aclose, self._background.aclose, self._tools.aclose, self._store.close):
+            try:
+                await close()
+            except Exception as error:
+                errors.append(error)
+        if errors:
+            raise ExceptionGroup("应用资源未能全部释放", errors)
+
     async def _close(self):
         runtime = self._runtime
         assert runtime is not None
+        failure = None
         try:
             if self._is_turn_backend and self._storage_failure is None:
                 await runtime.invoke("close_turns", runtime.encode(None), self._control_host)
             if self._storage_failure is not None:
                 for driver in tuple(self._turns.values()):
                     driver.wake(True)
+                await self._shells.aclose()
+                await self._background.aclose()
             while self._invocations:
                 await asyncio.wait(tuple(self._invocations))
             try:
@@ -476,14 +639,18 @@ class Application:
                 if self._storage_failure is not None:
                     raise self._storage_failure from None
                 raise
+        except Exception as error:
+            failure = error
+            raise
         finally:
             try:
-                await self._tools.aclose()
+                await self._close_resources()
+            except Exception as cleanup:
+                if isinstance(failure, ApplicationError):
+                    raise ApplicationError(failure.code, {"cleanup_failed": True}) from cleanup
+                raise
             finally:
-                try:
-                    await self._store.close()
-                finally:
-                    self._runtime = None
+                self._runtime = None
 
     async def aclose(self) -> None:
         """停止接纳并等待在途调用；重复关闭观察同一个释放结果。"""
@@ -526,12 +693,16 @@ async def open_application(spec: ApplicationSpec):
     if spec.max_parallel_model_calls is None:
         raise ApplicationError("invalid_max_parallel_model_calls")
     runtime = EmbeddedRuntime(spec)
+    permission = await runtime.permission(spec)
+    spec = replace(spec, permission_mode=permission["permission_mode"],
+                   approval_policy=permission["approval_policy"], permission_preset=None)
     workspace = None
     if spec.workspace is not None:
         try:
             workspace = Path(spec.workspace).expanduser().resolve(strict=True)
         except (OSError, ValueError, TypeError, RuntimeError) as error:
             raise ApplicationError("invalid_workspace") from error
+    spec = replace(spec, workspace=workspace)
     tools = ToolProcesses(workspace, spec.permission_mode,
                           max_parallel_tool_calls=parallel, tool_modules=spec.tool_modules)
     if spec.max_parallel_capability_calls is not None:

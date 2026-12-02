@@ -1,5 +1,6 @@
 local host = require("bridge.host")
 local Values = require("cordis.values")
+local Permission = require("plugins.permission")
 local Trajectory = require("plugins.trajectory")
 local Recovery = require("plugins.session_recovery")
 local Surface = require("plugins.session_surface")
@@ -21,7 +22,7 @@ end
 local function is_descriptor(details)
     return type(details) == "table" and (details.mode == "continuable" or details.mode == "one-shot")
         and is_text(details.provider) and is_text(details.name)
-        and (details.permission_mode == "read-only" or details.permission_mode == "workspace-write")
+        and Permission.is_mode(details.permission_mode)
 end
 
 local function model_messages(messages)
@@ -260,7 +261,8 @@ return { inject = { session_persistence = true }, setup = function(ctx)
 
     local storage_facts = { activation_created = true, activation_finished = true,
         activation_rejected = true, inbox_pending = true, inbox_claimed = true,
-        ["subagent/descriptor"] = true, ["subagent/catalog"] = true }
+        ["subagent/descriptor"] = true, ["subagent/catalog"] = true,
+        ["job/registered"] = true, ["job/settled"] = true }
 
     local function append(events)
         local session_id = events[1].session_id
@@ -552,7 +554,7 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         local descriptor, header = service.descriptor(identity.session_id), service.header(identity.session_id)
         if not descriptor or descriptor.mode ~= "continuable" then fail("subagent_not_resumable") end
         if not is_descriptor(details) or details.mode ~= descriptor.mode or details.provider ~= descriptor.provider
-            or details.name ~= descriptor.name or (descriptor.permission_mode == "read-only" and details.permission_mode ~= "read-only")
+            or details.name ~= descriptor.name or not Permission.allows(details.permission_mode, descriptor.permission_mode)
             or identity.parent_session_id ~= header.parent_session_id or identity.root_session_id ~= header.root_session_id
             or not is_text(identity.run_id) then fail("subagent_descriptor_invalid") end
         return public(commit({ activation_created(identity, details) })[1])
@@ -660,6 +662,22 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         return { text = event.text, source = Values.copy(event.source, 32) }
     end
 
+    function service.register_job(turn, fields)
+        local record = Values.copy(fields, 60)
+        record.event_key = "job:registered:" .. record.job_id
+        return public(commit({ envelope(turn, "job/registered", record) })[1])
+    end
+
+    function service.settle_job(turn, fields, notification)
+        local record = Values.copy(fields, 60)
+        record.event_key = "job:settled:" .. record.job_id
+        local message = Values.copy(notification, 32)
+        commit({ envelope(turn, "job/settled", record),
+            envelope(turn, "inbox_pending", { event_key = "pending:job:" .. record.job_id,
+                text = message.text, source = message.source }) })
+        return message
+    end
+
     function service.inbox(turn, notification)
         local fields = { text = notification.text, source = Values.copy(notification.source, 32) }
         local key = source_key(notification.source)
@@ -668,7 +686,8 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         claimed.source = Values.copy(notification.source, 32)
         local events = { envelope(turn, "inbox_claimed", claimed) }
         if notification.source.kind ~= "agent-message" then
-            events[#events + 1] = envelope(turn, "subagent_completed", Values.copy(fields, 32))
+            local kind = notification.source.kind == "job" and "job_completed" or "subagent_completed"
+            events[#events + 1] = envelope(turn, kind, Values.copy(fields, 32))
         end
         events[#events + 1] = envelope(turn, "inbox", fields)
         local stored = commit(events)

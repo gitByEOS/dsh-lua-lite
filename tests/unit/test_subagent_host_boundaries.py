@@ -269,7 +269,7 @@ def test_task010_supply_limits_reject_invalid_signed64_positive_integers(field, 
 def host_application(tmp_path):
     from dsh_lua.application import Application
 
-    app = Application(object(), ApplicationSpec(project_home=tmp_path), None)
+    app = Application(object(), ApplicationSpec(project_home=tmp_path, permission_mode="workspace-write", approval_policy="ask"), None)
     parent = SimpleNamespace(identity={"session_id": "parent", "turn_id": "sender-turn",
         "root_session_id": "parent", "root_turn_id": "root-turn", "depth": 0},
         permission_mode="workspace-write", is_interrupted=False)

@@ -426,7 +426,7 @@ async def process(configuration, workspace):
     child = await asyncio.create_subprocess_exec(
         sys.executable, str(Path(__file__).resolve()), "--continuable-worker", json.dumps(configuration),
         cwd=workspace, env=environment, stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=1024 * 1024)
     try:
         yield child
     finally:

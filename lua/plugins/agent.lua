@@ -10,7 +10,16 @@ local function present(value)
 end
 
 return { inject = { session = true }, setup = function(ctx)
-    local agents, trees, service = {}, {}, {}
+    local agents, trees, service, inbox_listeners = {}, {}, {}, {}
+
+    function service:watch_inbox(listener)
+        inbox_listeners[listener] = true
+        return function() inbox_listeners[listener] = nil end
+    end
+
+    local function notify_inbox(session_id, notification)
+        for listener in pairs(inbox_listeners) do listener(session_id, notification) end
+    end
 
     function service:get(session_id)
         return agents[session_id]
@@ -96,8 +105,7 @@ return { inject = { session = true }, setup = function(ctx)
     end
 
     function service:enqueue(session_id, notification)
-        local agent = self:require_agent(session_id)
-        agent.inbox[#agent.inbox + 1] = notification
+        local agent = self:queue(session_id, notification)
         self:schedule(agent)
     end
 
@@ -141,7 +149,12 @@ return { inject = { session = true }, setup = function(ctx)
 
     function service:queue(session_id, notification)
         local agent = self:require_agent(session_id)
+        local key = notification.source.message_id or notification.source.run_id
+        for _, pending in ipairs(agent.inbox) do
+            if (pending.source.message_id or pending.source.run_id) == key then return agent end
+        end
         agent.inbox[#agent.inbox + 1] = notification
+        notify_inbox(session_id, notification)
         return agent
     end
 

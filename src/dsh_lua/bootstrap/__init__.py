@@ -115,7 +115,7 @@ class EmbeddedRuntime:
             payload = self._decode(encoded)
             result = await (operation(name[5:], payload) if is_internal else operation(payload))
         except (Exception, asyncio.CancelledError) as error:
-            code = "host_operation_failed"
+            code = "background_cancelled" if isinstance(error, asyncio.CancelledError) else "host_operation_failed"
             if name in ("turn.model_open", "turn.model_next") and isinstance(error, ModelGatewayError):
                 code = error.code
             if name.startswith("turn.storage_") and isinstance(error, ApplicationError):
@@ -126,6 +126,11 @@ class EmbeddedRuntime:
                 return False, self.encode(details)
             if name in ("turn.model_open", "turn.model_next") and isinstance(error, ApplicationError) and error.code == "turn_interrupted":
                 code = error.code
+            if name.startswith(("turn.shell_", "turn.background_", "turn.job_")):
+                if isinstance(error, ApplicationError):
+                    code = error.code
+                elif isinstance(error, asyncio.CancelledError):
+                    code = "background_cancelled"
             return False, self._lua.table(code=code, operation=name)
         try:
             return True, self.encode(result)
@@ -145,6 +150,12 @@ class EmbeddedRuntime:
                 raise ApplicationError(fields[0], self._decode(fields[1]))
             assert state == "host", "未知 Lua 驱动状态"
             args = await self._dispatch(*fields, internal)
+
+    async def permission(self, spec: ApplicationSpec) -> Value:
+        """权限配置由同一Lua模型归一化，不在宿主复制预设表。"""
+        request = {name: value for name in ("permission_mode", "approval_policy", "permission_preset")
+                   if (value := getattr(spec, name)) is not None}
+        return await self._drive(self._runtime.permission(self.encode(request)))
 
     async def open(self, spec: ApplicationSpec) -> Value:
         """校验配置并通过 Cordis 装配必要的应用服务。"""

@@ -58,4 +58,4 @@ F-TL-010–014 已通过安装包切片验收，证据见工具契约；持久�
 | 排除事项 | 排除原因 |
 |---|---|
 | 自动推断工具调用依赖 | 模型给出的顺序不是可靠依赖关系 |
-| 无通用 Shell 时提供 `danger-full-access` | 本地没有绕过工作区 `dir_fd` 的可观测差异；完整权限预设未承诺 |
+| 无通用 Shell 时提供 `danger-full-access` | 本地没有绕过工作区 `dir_fd` 的可观测差异。三态见 [D-PM-001](../designs/D-PM-001-sandbox-presets.md) |

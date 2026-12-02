@@ -23,6 +23,12 @@ flowchart LR
     compaction -.-> modelSvc
     tools["tools 插件"] --> toolsSvc["ctx.tools<br/>按域注册与发现"]
     workspaceTools["workspace-tools 插件<br/>文本与图片读取 · 新建与编辑"] -.-> toolsSvc
+    jobs["jobs 插件"] --> jobsSvc["ctx.jobs<br/>登记 · 所有者 · 输出环 · 结算"]
+    jobTools["tool-jobs 插件"] -.-> toolsSvc
+    jobTools -.-> jobsSvc
+    bashTool["tool-bash 插件"] -.-> toolsSvc
+    bashTool -.-> jobsSvc
+    jobs -.-> sessionSvc
     policy["permission-policy 插件"] --> policySvc["ctx.permission_policy<br/>模型与工具许可 · 拒绝 · 要求审批"]
     loop["agent-loop 插件"] --> loopSvc["ctx.agent_loop<br/>轮次 · 审批查询与答复 · 取消"]
     loop -.-> sessionSvc
@@ -52,10 +58,12 @@ flowchart LR
     bridge["Lua 5.4 协程桥<br/>结构化数据 · 异步宿主调用"]
     transport["模型传输<br/>文本与工具调用 · HTTP SSE"]
     worker["独立 Lua worker<br/>同批只读并行 · 工作区文件原语"]
+    shell["Shell宿主原语<br/>持久Bash · 系统文件效果沙箱"]
     cli -.-> python
     python -.-> bridge
     bridge -.-> transport
     bridge -.-> worker
+    bridge -.-> shell
   end
 
   loader -.-> bundle
@@ -69,6 +77,9 @@ flowchart LR
   bundle -.-> compaction
   bundle -.-> tools
   bundle -.-> workspaceTools
+  bundle -.-> jobs
+  bundle -.-> jobTools
+  bundle -.-> bashTool
   bundle -.-> policy
   bundle -.-> loop
   bundle -.-> app
@@ -84,7 +95,7 @@ flowchart LR
 | [行为与耗时轨迹](designs/D-CL-002-time-trace.md) | 从会话事实投影步骤、文件目标、许可、结果和耗时，按 seq／调用 ID 核对；不含供应商首 token、历史存储或界面 |
 | [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码。用户附图与读图写入同一对象库，公开轨迹只有摘要 |
 | Lua 工具注册与执行 | 按服务域发现工具，模型按原调用顺序收到结果；默认 10 槽滚动并发、独立 64 调用预算与常驻 worker 已通过安装包切片验收 |
-| 工作区文件工具 | 完整读取根目录文本与摘要；`workspace-write` 可新建及按摘要编辑，不执行 Shell。权限仅两档，第三档等 Shell |
+| 工作区文件工具 | 保留原有限路径模型；Bash由独立生产方和宿主原语执行，不由文件工具扩权。三态见[权限清单](features/permission.md)，macOS安装包已验收，Linux bwrap仍无实机 |
 | 可配置模型步数 | `--max-steps`／`DSH_MAX_STEPS`／`ApplicationSpec.max_steps`；省略不限制 |
 | [同会话上下文切换](designs/D-CP-001-same-session-context-switch.md) | backend 新装配 `compaction`，agent_loop 在明确超限后调用；保留当前意图及最近完整工具交换，最多 64 次辅助请求与同一步一次恢复；session 原子替换并可冷重放。优菈独立验收Pass，53个压缩场景及完整安装包322项通过；不包含阈值预压 |
 | 本地一级子代理 | 启动回执、子清理后通知、父后续turn、活跃8／深度1、树wait／来源停止；新增默认spawn prepare_continuable、同session消息续聊与新activation、持久descriptor/catalog及冷恢复，TASK-015 已通过。根 `start_turn` 对子仍拒绝，一次性 provider 不可续聊 |
@@ -100,4 +111,6 @@ flowchart LR
 
 TASK-010优菈第5轮Pass：完整安装包独立回归171项、41子测试，22个本任务AC匹配；全库77/140匹配、63失联、0幽灵，不放行首版。模型与能力许可可独立配置，取消覆盖pending创建且不误等同轮普通工具。
 
-尚未交付：进程内后台任务、持久 Shell、TUI、CLI `--config`，以及远程／多级子代理。llm 尚未分发瀑布，不能在发送前改写请求。任务状态以[任务队列](task.md)为准。
+后台任务、持久Shell与权限三态已接入当前装配。JB/PM模块门禁与 macOS 安装包验收已通过；全仓历史失联仍不放行首版，Linux bwrap仍无实机。实际边界见[后台任务](features/jobs.md)、[权限](features/permission.md)与对应契约。
+
+尚未接入：TUI、CLI `--config`及远程／多级子代理。llm尚未分发瀑布，不能在发送前改写请求。任务状态只以[任务队列](task.md)为准。

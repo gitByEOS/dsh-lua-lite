@@ -52,6 +52,14 @@ _MESSAGES = {
     "asset_not_found": "会话引用的附件不存在",
     "asset_integrity_error": "会话附件校验失败，无法完整读取或导出",
     "permission_denied": "没有执行该操作的权限",
+    "invalid_permission_mode": "文件权限无效，请选择只读、工作区可写或不限制文件访问",
+    "invalid_approval_policy": "审批策略无效，请选择请求批准或直接拒绝待审操作",
+    "invalid_permission_preset": "权限预设无效",
+    "permission_configuration_conflict": "权限预设不能与文件权限或审批策略同时指定",
+    "sandbox_unavailable": "当前系统无法强制执行所选文件限制，命令未启动",
+    "shell_timeout": "命令已超时并停止，下一条命令将使用干净环境",
+    "shell_cleanup_failed": "无法确认命令及其资源已全部停止",
+    "background_cleanup_failed": "无法确认后台工作已全部停止",
     "host_operation_failed": "无法完成模型传输，请检查端点和模型配置",
     "turn_cancelled": "轮次已取消",
     "application_failed": "应用未能完成操作",
@@ -91,8 +99,12 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--effort", choices=EFFORTS, default=os.environ.get("EFFORT"), help="推理档位，默认读取 EFFORT")
     run.add_argument("--session", help="已有会话标识")
     run.add_argument("--image", type=Path, action="append", default=[], help="随提示词提交的本地 JPEG／PNG，可重复指定")
-    run.add_argument("--permission-mode", choices=("read-only", "workspace-write"), default="read-only",
-                     help="工作区权限：只读，或允许新建和按摘要编辑文本文件")
+    run.add_argument("--permission-mode", choices=("read-only", "workspace-write", "danger-full-access"),
+                     help="文件权限：只读、工作区可写或不限制文件访问；默认只读")
+    run.add_argument("--approval-policy", choices=("ask", "never"),
+                     help="待审操作：请求批准或直接拒绝；默认请求批准，本命令不接受交互答复")
+    run.add_argument("--permission-preset", choices=("workspace-write", "danger-full-access"),
+                     help="权限预设，不能与文件权限或审批策略同时指定")
     run.add_argument("--format", choices=("text", "jsonl"), default="text", help="输出格式")
     run.add_argument("--max-steps", type=_positive_int, default=None, help="本轮模型步骤上限；省略则不限制")
     run.add_argument("--max-parallel-tool-calls", type=_positive_int, default=None,
@@ -203,7 +215,8 @@ async def _turn(args, client, output, interrupted):
         transport = make_transport(client, args.endpoint, args.model, args.api_key, effort=args.effort)
         spec = ApplicationSpec(model_transport=transport, workspace=args.workspace.resolve(),
                                project_home=_project_home(),
-                               permission_mode=args.permission_mode, max_context=args.max_context,
+                               permission_mode=args.permission_mode, approval_policy=args.approval_policy,
+                               permission_preset=args.permission_preset, max_context=args.max_context,
                                max_steps=args.max_steps, max_parallel_tool_calls=args.max_parallel_tool_calls)
         async with open_application(spec) as app:
             handle = await app.start_turn(RunInput(prompt=args.prompt, session_id=args.session, images=args.image_inputs))
@@ -219,7 +232,8 @@ async def _turn(args, client, output, interrupted):
 _INPUT_ERRORS = {"invalid_turn_input", "invalid_value", "invalid_workspace", "session_not_found",
                  "invalid_auth_token", "invalid_max_steps", "invalid_max_parallel_tool_calls",
                  "invalid_project_home", "invalid_project_id", "invalid_session_id", "invalid_max_bytes",
-                 "invalid_request", "invalid_storage_path",
+                 "invalid_request", "invalid_storage_path", "invalid_permission_mode",
+                 "invalid_approval_policy", "invalid_permission_preset", "permission_configuration_conflict",
                  "project_not_found", "project_in_use", "session_project_mismatch", "subagent_not_resumable"}
 
 
