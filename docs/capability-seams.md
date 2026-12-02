@@ -113,4 +113,6 @@ TASK-010优菈第5轮Pass：完整安装包独立回归171项、41子测试，22
 
 后台任务、持久Shell与权限三态已接入当前装配。JB/PM模块门禁与 macOS 安装包验收已通过；全仓历史失联仍不放行首版，Linux bwrap仍无实机。实际边界见[后台任务](features/jobs.md)、[权限](features/permission.md)与对应契约。
 
-尚未接入：TUI、CLI `--config`及远程／多级子代理。llm尚未分发瀑布，不能在发送前改写请求。任务状态只以[任务队列](task.md)为准。
+CLI `run --config` 已接入显式 JSON 的 `user_overlay`／`caller_overlay`，仍由现有 Lua Loader 校验及装配；`permission-policy.config.tools` 可声明已知工具的许可／拒绝／待审策略，不改变宿主文件硬上限。JSONL 后续根／子接纳使用顶层 `turn_accepted`，不再包装为普通 `event`。本轮实现单测与产品验收分开记录，见 [TUI 前核验](upstream/tui-readiness.md)。
+
+尚未接入：TUI及远程／多级子代理。llm尚未分发瀑布，不能在发送前改写请求。任务状态只以[任务队列](task.md)为准。

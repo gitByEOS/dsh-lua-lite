@@ -1,6 +1,6 @@
 # 验收契约：命令行
 
-> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)
+> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)
 > 先运行 `feat-verify check`；通过后，在项目根目录执行 `python -m pytest` 加表中 `文件::测试名`。进程用例启动已安装的 `dsh-lua`；工具计时用例通过安装包嵌入后端运行真实 worker。模型请求只发往回环夹具，不需要真实凭据。
 
 ## 验收清单
@@ -45,6 +45,9 @@
 | AC-CL-032 | F-CL-015 | 成功export返回已发布目录，清单与同水位根子日志和附件逐项一致 | 安装版CLI：显式指定项目、根ID与字节上限，核对退出0、结果路径及manifest；与公开查询和对象读取比对，不从stdout反造导出文件 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_032` |
 | AC-CL-033 | F-CL-015 | 导出失败或发布结果未知时CLI非零退出，不输出成功结果 | 安装版CLI：分别触发总量超限、附件损坏和发布后确认失败，检查唯一结果及stderr、退出码1和原件状态，保留结果未知事实 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_033` |
 | AC-CL-034 | F-CL-001 | 持久run的接纳与末帧结果携带同一真实project_id | 安装版CLI：记录成功run的原始帧，按结果project_id从新进程查到该session，核对项目绑定与session归属一致 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_034` |
+| AC-CL-035 | F-CL-016 | 无效配置拒绝 | 安装版CLI参数化：用未知字段、非法JSON、重复键、非法插件／工具策略／覆盖及FIFO，核对F定义的启动拒绝；保留退出2、唯一失败result、网关零请求与有界结束断言 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_035` |
+| AC-CL-036 | F-CL-016 | 覆盖优先级 | 安装版CLI参数化：对同一工具配置相反的两层策略，核对模型收到的该调用结果是否符合F定义的最终策略 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_036` |
+| AC-CL-037 | F-CL-016 | 文件权限保护 | 安装版CLI参数化：显式只读权限下配置放行写工具，检查调用结果与磁盘副作用；两组相反的读取策略均作为输入，不对读取结果断言 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_037` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
@@ -72,4 +75,7 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-11-27 | AC-CL-024–026 | 安装包切片通过 | 主代理独立运行真实 CLI 管道和回环 Responses，核对环境单槽、参数覆盖的事件顺序、非法配置零请求及 11 调用原序往返。完整回归 117 项、41 子测试通过，包含上游实际发布入口单轮文本对照；55 个已实现 AC 匹配，首版全量 116 项仍缺 61，不宣称首版发布通过 |
 | 2026-11-27 | AC-CL-008 | 文档退役，非通过 | 原轮次终态强制晚于子终态与异步语义不符，原编号保留，027承接请求树中断 |
 | 2026-11-30 | AC-CL-030–034 | 未执行 | 无对应测试锚点，未运行产品验收 |
+| 2026-12-02 | AC-CL-001／002／005–007／009–011／027／030–036 | 阻塞，未执行 | 当前锚点已存在，新增010与035–036；官方全量247项匹配209、38失联、0幽灵，CL匹配35/36、退役008失联。未绕过门禁运行产品节点；配置与帧内部单测不计产品通过，详见[TUI前核验](../../docs/upstream/tui-readiness.md) |
+| 2026-12-02 | AC-CL-036 | 职责拆分后阻塞，未执行 | 保留原编号及覆盖优先级要求，原文件权限保护断言迁至新037，未删原场景；本轮CL／PM门禁48/49匹配、退役008失联，停止产品执行 |
+| 2026-12-02 | AC-CL-037 | 阻塞，未执行 | 承接原036的写拒绝及文件不存在要求，两组原覆盖输入均保留，并显式配置允许写工具；可收集2个参数化节点，不计动态通过 |
 | 2026-11-27 | AC-CL-027–029 | 安装包真实管道通过，优菈Pass | 父已idle时SIGINT仍停止子并退出130；子通知唤醒父新turn，唯一末帧result；文本无子原始正文且预览跨turn重置。171项、41子测试完整回归含双端实际文本入口，另有本地spawn动态双端4请求证据；旧退役008、持久条款和首版63失联不计通过 |

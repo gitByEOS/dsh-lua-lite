@@ -125,6 +125,25 @@ local function default_policy()
         permission_preset = "unknown" }) == "allow", "默认策略不负责审批与预设")
 end
 
+local function configured_policy()
+    local policy
+    local config = { tools = { read_file = "requires_approval", bash = "deny" } }
+    assert(Policy.validate(config))
+    Policy.setup({ provide = function(_, _, value) policy = value end }, config)
+    assert(policy({ operation = "read_file", access = "read" }) == "requires_approval")
+    assert(policy({ operation = "read_file", access = "write" }) == "deny", "配置不能绕过访问类别")
+    assert(policy({ operation = "bash", access = "execute" }) == "deny")
+    assert(policy({ operation = "model" }) == "allow")
+    assert(policy({ operation = "preview_text", access = "read" }) == "allow")
+    local invalid = { false, Values.null, Values.array(), { unknown = true }, { tools = false },
+        { tools = Values.null }, { tools = Values.array() }, { tools = { model = "deny" } },
+        { tools = { unknown = "allow" } }, { tools = { read_file = "ask" } } }
+    for _, value in ipairs(invalid) do
+        local is_success, is_valid = pcall(Policy.validate, value)
+        assert(not is_success or is_valid ~= true, "非法策略配置不能被接纳")
+    end
+end
+
 local function replaceable_policy()
     local replacement = function() return "requires_approval" end
     local loader = Loader.new({
@@ -146,11 +165,11 @@ end
 
 local suite = { defaults = defaults, explicit_options = explicit_options, presets = presets,
     invalid_options = invalid_options, levels = levels, default_policy = default_policy,
-    replaceable_policy = replaceable_policy }
+    configured_policy = configured_policy, replaceable_policy = replaceable_policy }
 if arg[1] then
     assert(suite[arg[1]], "未知权限测试")()
 else
     for _, name in ipairs({ "defaults", "explicit_options", "presets", "invalid_options", "levels",
-        "default_policy", "replaceable_policy" }) do suite[name]() end
+        "default_policy", "configured_policy", "replaceable_policy" }) do suite[name]() end
 end
 print("权限单测通过")

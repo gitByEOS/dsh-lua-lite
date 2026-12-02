@@ -63,35 +63,74 @@ async def test_ac_ap_013(tmp_path, monkeypatch):
 
 @persistence_bounded
 async def test_ac_ap_014(tmp_path):
-    home = tmp_path / "home"
+    import json
+    import os
+    import sys
+
+    script = """
+import asyncio, json, sys
+from pathlib import Path
+from dsh_lua import ApplicationError, ApplicationSpec, RunInput, open_application
+
+async def run():
+    data = json.loads(sys.argv[1])
     calls = []
     async def model(request):
         calls.append(request)
-        first = request["messages"][0]
-        if first.get("source", {}).get("kind") == "agent-message":
-            assert first["text"] == "代理「lead」发送消息：\n独立子011"
-            yield "子答案011"
-        elif len(request["messages"]) == 1:
-            yield {"kind": "tool_calls", "calls": [{"id": "child011", "name": "subagent",
-                "arguments": {"description": "记录子来源", "prompt": "独立子011", "name": "child011"}}]}
+        first = request['messages'][0]
+        if first.get('source', {}).get('kind') == 'agent-message':
+            assert first['text'] == '代理「lead」发送消息：\\n独立子011'
+            yield '子答案011'
+        elif data['phase'] == 'create' and len(request['messages']) == 1:
+            yield {'kind': 'tool_calls', 'calls': [{'id': 'child011', 'name': 'subagent',
+                'arguments': {'description': '记录子来源', 'prompt': '独立子011', 'name': 'child011'}}]}
         else:
-            yield "根答案011"
-    spec = ApplicationSpec(project_home=home, model_transport=model)
+            yield '根答案011'
+    spec = ApplicationSpec(project_home=Path(data['home']), model_transport=model)
     async with open_application(spec) as app:
-        first = await app.start_turn(RunInput("根原文011"))
-        await app.invoke("wait", {"session_id": first.session_id})
-        source = await app.invoke("get_delegation", {"parent_session_id": first.session_id,
-            "parent_turn_id": first.turn_id, "call_id": "child011"})
-    calls.clear()
-    async with open_application(spec) as app:
-        later = await app.start_turn(RunInput("新用户输入011", session_id=first.session_id))
-        assert later.turn_id != first.turn_id and (await later.result())["state"] == "succeeded"
-        assert calls[0]["messages"][-1] == {"role": "user", "text": "新用户输入011"}
-        assert any(message.get("text") == "根原文011" for message in calls[0]["messages"])
+        if data['phase'] == 'create':
+            turn = await app.start_turn(RunInput('根原文011'))
+            await app.invoke('wait', {'session_id': turn.session_id})
+            source = await app.invoke('get_delegation', {'parent_session_id': turn.session_id,
+                'parent_turn_id': turn.turn_id, 'call_id': 'child011'})
+            return {'root': turn.session_id, 'turn': turn.turn_id, 'child': source['child_session_id']}
+        turn = await app.start_turn(RunInput('新用户输入011', session_id=data['root']))
+        result = await turn.result()
+        assert result['state'] == 'succeeded' and turn.turn_id != data['turn']
+        assert calls[0]['messages'][-1] == {'role': 'user', 'text': '新用户输入011'}
+        assert any(item.get('text') == '根原文011' for item in calls[0]['messages'])
+        assert any(item.get('text') == '根答案011' for item in calls[0]['messages'])
         count = len(calls)
-        with pytest.raises(ApplicationError, match="subagent_not_resumable"):
-            await app.start_turn(RunInput("禁止续子", session_id=source["child_session_id"]))
+        try:
+            await app.start_turn(RunInput('禁止续子', session_id=data['child']))
+        except ApplicationError as error:
+            assert error.code == 'subagent_not_resumable'
+        else:
+            raise AssertionError('子会话不能作为根续聊')
         assert len(calls) == count
+        return {'root': turn.session_id, 'state': result['state']}
+print(json.dumps(asyncio.run(run()), ensure_ascii=False))
+"""
+    environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+
+    async def process(data):
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", script, json.dumps(data), cwd=tmp_path, env=environment,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await child.communicate()
+            assert child.returncode == 0, stderr.decode()
+            return json.loads(stdout)
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.communicate()
+
+    data = {"home": str(tmp_path / "home")}
+    first = await process({**data, "phase": "create"})
+    later = await process({**data, **first, "phase": "continue"})
+    assert later == {"root": first["root"], "state": "succeeded"}
 
 
 @persistence_bounded

@@ -30,7 +30,7 @@
 
 ### 轮次切片与发布边界
 
-包内 `backend` profile 使用项目 SQLite 会话。Lua 在请求模型传输前完成接纳、许可和审批，终态固定公开流的结束边界。调用方可用 `get_approval(request_id)` 查询，用 `respond_approval(request_id, "allow" | "deny")` 响应；重复、越实例或过期答复不生效。默认 Lua 策略只许可模型传输，不授权工具。以 Lua provider 返回 `requires_approval` 可触发人工审批。Python 仅提供异步模型传输、等待、中断、标识生成与帧递送原语，不裁定权限或轮次结果。项目存储、工具与委派已接在该 profile。
+包内 `backend` profile 使用项目 SQLite 会话。Lua 在请求模型传输前完成接纳、许可和审批，终态固定公开流的结束边界。调用方可用 `get_approval(request_id)` 查询，用 `respond_approval(request_id, "allow" | "deny")` 响应；重复、越实例或过期答复不生效。默认 Lua 策略许可模型传输及访问类别匹配的已知工具，实际文件效果仍受宿主硬权限限制。可通过替换 Lua provider，或配置默认 `permission-policy.config.tools` 返回 `requires_approval` 触发人工审批。Python 仅提供异步模型传输、等待、中断、标识生成与帧递送原语，不裁定权限或轮次结果。项目存储、工具与委派已接在该 profile。
 
 ### 轮次接口用法
 

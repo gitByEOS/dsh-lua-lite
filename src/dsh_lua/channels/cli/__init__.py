@@ -12,6 +12,7 @@ from pathlib import Path
 
 from dsh_lua import ApplicationError, ApplicationSpec, RunInput, open_application
 from dsh_lua.api import MAX_CONTEXT
+from dsh_lua.channels.cli.configuration import read_configuration
 from dsh_lua.channels.cli.output import Output, OutputError, output_mode
 from dsh_lua.host.image_input import read_images
 from dsh_lua.host.model_http import EFFORTS, make_transport, responses_endpoint
@@ -19,6 +20,11 @@ from dsh_lua.host.model_http import EFFORTS, make_transport, responses_endpoint
 
 _MESSAGES = {
     "invalid_workspace": "工作区不是可访问的目录",
+    "invalid_cli_config": "装配文件必须是有效的 JSON 覆盖配置，且不超过 1 MiB",
+    "invalid_assembly": "插件装配配置无效，请检查覆盖条目及工具策略",
+    "assembly_not_ready": "插件依赖不完整，请检查是否移除了必需提供方",
+    "application_service_missing": "装配缺少应用服务，请保留后端应用插件",
+    "turn_backend_missing": "装配不支持执行轮次，请保留后端轮次插件",
     "invalid_endpoint": "模型端点必须是 HTTPS 或回环 HTTP 地址",
     "invalid_model": "请指定有效的模型名称",
     "invalid_max_context": "上下文上限必须是有效的正整数，例如 [128k] 或 [1m]",
@@ -95,6 +101,7 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="在工作区运行一轮")
     run.add_argument("--workspace", type=Path, required=True, help="工作区目录")
+    run.add_argument("--config", type=Path, help="显式 JSON 插件装配覆盖文件")
     run.add_argument("--model", default=os.environ.get("MODEL"), help="模型名称，可附加上下文上限（如 [128k]），默认读取 MODEL")
     run.add_argument("--effort", choices=EFFORTS, default=os.environ.get("EFFORT"), help="推理档位，默认读取 EFFORT")
     run.add_argument("--session", help="已有会话标识")
@@ -217,7 +224,8 @@ async def _turn(args, client, output, interrupted):
                                project_home=_project_home(),
                                permission_mode=args.permission_mode, approval_policy=args.approval_policy,
                                permission_preset=args.permission_preset, max_context=args.max_context,
-                               max_steps=args.max_steps, max_parallel_tool_calls=args.max_parallel_tool_calls)
+                               max_steps=args.max_steps, max_parallel_tool_calls=args.max_parallel_tool_calls,
+                               **args.assembly)
         async with open_application(spec) as app:
             handle = await app.start_turn(RunInput(prompt=args.prompt, session_id=args.session, images=args.image_inputs))
             result = await _observe(app, handle, output, interrupted)
@@ -230,6 +238,8 @@ async def _turn(args, client, output, interrupted):
 
 
 _INPUT_ERRORS = {"invalid_turn_input", "invalid_value", "invalid_workspace", "session_not_found",
+                 "invalid_cli_config", "invalid_assembly", "assembly_not_ready",
+                 "application_service_missing", "turn_backend_missing",
                  "invalid_auth_token", "invalid_max_steps", "invalid_max_parallel_tool_calls",
                  "invalid_project_home", "invalid_project_id", "invalid_session_id", "invalid_max_bytes",
                  "invalid_request", "invalid_storage_path", "invalid_permission_mode",
@@ -308,6 +318,7 @@ async def _history(args, output) -> int:
 async def _run(args, output) -> int:
     try:
         _validate(args)
+        args.assembly = read_configuration(args.config)
         args.image_inputs = read_images(args.image)
     except ApplicationError as error:
         _diagnose(_MESSAGES[error.code])

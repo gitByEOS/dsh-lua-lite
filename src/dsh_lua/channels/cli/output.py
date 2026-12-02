@@ -61,7 +61,7 @@ class Output:
     async def frame(self, frame):
         kind = frame["kind"]
         if self.format == "jsonl":
-            if kind in ("accepted", "preview"):
+            if kind in ("accepted", "turn_accepted", "preview"):
                 await self._json(frame)
             else:
                 await self._json({"kind": "event", "event": frame})

@@ -36,6 +36,25 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 
 预览版已验证的切片和证据见[CLI 契约](tests/contracts/cli_contract.md)、[工具契约](tests/contracts/tools_contract.md)。首版全量门禁仍有未实现的验收锚点，不能以预览提交代替发布验收。
 
+### 显式配置工具审批
+
+`run --config /path/assembly.json` 只加载显式 JSON 装配覆盖，不自动执行工作区配置或导入源码。例如要求读取文件前确认：
+
+```json
+{
+  "caller_overlay": [
+    {
+      "op": "replace",
+      "id": "permission-policy",
+      "plugin": "permission-policy",
+      "config": {"tools": {"read_file": "requires_approval"}}
+    }
+  ]
+}
+```
+
+顶层只接受 `user_overlay`、`caller_overlay`，调用方层最后生效；已知工具可选 `allow`、`deny`、`requires_approval`，未列项保留默认策略。CLI 不读取 stdin 答复待审操作：`ask` 由渠道拒绝，`never` 由策略路径直接拒绝；两者都不扩大 `--permission-mode` 的文件边界。文件须为不超过 1 MiB 的 UTF-8 JSON 普通文件，无效装配在模型请求前拒绝。新增配置与 TUI 前验收边界见[核验记录](docs/upstream/tui-readiness.md)。
+
 ### 进程内后台与持久Shell
 
 模型工具`bash({command, background?, timeout_ms?})`前台交回退出码与有界输出，后台立即交回`bash-`任务标识；`job_list`、`job_output({job_id, wait_ms?})`和`job_kill({job_id})`仅控制所属会话。同一所有者前后台共享真实Shell目录和环境，exit／执行超时／取消运行命令后重建干净环境，排队取消不杀正在执行的命令。

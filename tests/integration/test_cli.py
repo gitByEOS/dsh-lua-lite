@@ -151,6 +151,52 @@ def task010_endpoint_reply(requests, child_entered, child_release, parent_receip
 
 
 @task010_bounded
+async def test_ac_cl_010(tmp_path):
+    configuration = tmp_path / "assembly.json"
+    configuration.write_text(json.dumps({"caller_overlay": [{
+        "op": "replace", "id": "permission-policy", "plugin": "permission-policy",
+        "config": {"tools": {"read_file": "requires_approval"}},
+    }]}), encoding="utf-8")
+    secret = "审批拒绝前不能读取的正文010"
+    (tmp_path / "private.txt").write_text(secret, encoding="utf-8")
+    for policy in ("ask", "never"):
+        requests = []
+
+        async def reply(writer):
+            outputs = [item for item in requests[-1]["input"] if item.get("type") == "function_call_output"]
+            if outputs:
+                assert outputs[-1]["call_id"] == "approval_read010"
+                assert json.loads(outputs[-1]["output"]) == {"state": "failed", "code": "permission_denied"}
+                await send(writer, complete("已拒绝读取010"))
+            else:
+                await send(writer, complete(output=[{
+                    "type": "function_call", "name": "read_file", "call_id": "approval_read010",
+                    "arguments": json.dumps({"name": "private.txt"}),
+                }]))
+
+        async with endpoint(reply) as (url, recorded):
+            requests = recorded
+            async with launch(tmp_path, url, extra=("--config", str(configuration), "--approval-policy", policy)) as process:
+                # 不调用communicate，保证父进程不关闭stdin或发送任何字节。
+                assert not process.stdin.is_closing()
+                stdout, stderr = await asyncio.gather(process.stdout.read(), process.stderr.read())
+                assert await process.wait() == 0, stderr.decode()
+                frames = frames_from(stdout)
+        events = [frame["event"] for frame in frames if frame["kind"] == "event"]
+        pending = [event for event in events if event["kind"] == "approval_requested"]
+        assert len(pending) == (1 if policy == "ask" else 0)
+        resolved = [event for event in events if event["kind"] == "approval_resolved"]
+        assert len(resolved) == len(pending)
+        if pending:
+            assert resolved[0]["request_id"] == pending[0]["request_id"] and resolved[0]["decision"] == "deny"
+        denied = next(event for event in events if event["kind"] == "tool_result" and event["call_id"] == "approval_read010")
+        assert denied["result"] == {"state": "failed", "code": "permission_denied"}
+        assert not any(event["kind"] == "tool_started" for event in events)
+        assert secret not in stdout.decode() and len(requests) == 2
+        assert frames[-1]["kind"] == "result" and frames[-1]["state"] == "succeeded"
+
+
+@task010_bounded
 async def test_ac_cl_027(tmp_path):
     child_entered, child_release, parent_receipt = asyncio.Event(), asyncio.Event(), asyncio.Event()
     requests, seen = [], []
@@ -204,6 +250,10 @@ async def test_ac_cl_028(tmp_path):
                 assert frames[-1]["text"] == "父后续完整正文010"
                 assert frames[-1]["turn_id"] != first_terminal["turn_id"]
                 assert len([frame for frame in frames if frame["kind"] == "accepted"]) == 1
+                later = [frame for frame in frames if frame["kind"] == "turn_accepted"]
+                assert any(frame["session_id"] != seen[0]["session_id"] for frame in later)
+                assert any(frame["turn_id"] == frames[-1]["turn_id"] for frame in later)
+                assert all(frame["root_session_id"] == seen[0]["session_id"] for frame in later)
                 events = [frame["event"] for frame in frames if frame["kind"] == "event"]
                 notifications = [event for event in events if event["kind"] == "inbox"
                                  and event.get("source", {}).get("kind") == "subagent"]
