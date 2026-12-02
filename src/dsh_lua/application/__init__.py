@@ -209,12 +209,16 @@ class Application:
         task.add_done_callback(release)
         return driver, task
 
-    def _turn_options(self, prompt, session_id=None):
+    def _turn_options(self, prompt, session_id=None, delegation=None):
         payload = {"prompt": prompt, "session_id": session_id}
         if self._max_context is not None:
             payload["max_context"] = self._max_context
         if self._max_steps is not None:
             payload["max_steps"] = self._max_steps
+        if isinstance(delegation, dict):
+            for key in ("provider", "model", "reasoning_effort"):
+                if key in delegation:
+                    payload[key] = delegation[key]
         return payload
 
     async def _driver_host(self, driver, operation, payload):
@@ -327,7 +331,11 @@ class Application:
             return {"state": "rejected", "code": "permission_denied"}
         reserved["state"] = "started"
         operation = "continue_agent" if is_continuation else "start_turn"
-        options = self._turn_options("", identity["session_id"]) if is_continuation else self._turn_options(payload["prompt"])
+        delegation = {key: payload[key] for key in ("provider", "model", "reasoning_effort") if key in payload}
+        if is_continuation:
+            options = self._turn_options("", identity["session_id"], delegation or None)
+        else:
+            options = self._turn_options(payload["prompt"], delegation=delegation or None)
         _, task = self._launch(operation, options, identity, ImageBudget(()), mode)
         reserved["task"] = task
         return {"state": "accepted"}

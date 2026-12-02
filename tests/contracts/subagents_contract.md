@@ -58,6 +58,16 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 | AC-SA-041 | F-SA-018、F-PM-003 | 真新进程续聊不扩大原目标权限 | 原read-only／write子换full应用后核对实际命令效果与原descriptor | `tests/integration/test_permission.py` | `test_ac_sa_041` |
 | AC-SA-042 | F-SA-018、F-PM-003 | 新低档宿主拒绝执行原full目标 | 独立进程恢复后向原full子发信，检查执行拒绝、零模型及原descriptor未变 | `tests/integration/test_permission.py` | `test_ac_sa_042` |
 
+## 子代理模型指定透传（D-SA-003）
+
+| AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
+|---|---|---|---|---|---|
+| AC-SA-043 | F-SA-021 | 开启 model_selection 后未成对 provider/model、单独 reasoning_effort 拒绝；成对时子模型请求携带透传字段，全省略时不携带 | 安装 wheel：`model_selection` 开/关 overlay；多步父模型调用 subagent 与 Script 捕获子请求字典 | `tests/integration/test_subagents.py` | `test_ac_sa_043` |
+
+| 日期 | AC 编号 | 结果 | 证据 |
+|---|---|---|---|
+| 2026-12-02 | AC-SA-043 | 通过 | 非可编辑 wheel；`tests/integration/test_subagents.py::test_ac_sa_043` PASSED，0 skip |
+
 041中的新宿主拒绝结果拆入042，保留旧编号和原要求。上述说明仅覆盖本轮新增040–042，不改历史记录。SA模块仍有退役AC-SA-001–005、008失联，全模块门禁不因此放行。2026-12-02 同一非可编辑 wheel 重跑 AC-SA-029、030、031、039，7 项 PASSED，0 skip；加上 040–042 后，F-SA-018 的关联 AC 均已通过。旧执行行不改写。
 
 | 日期 | AC 编号 | 结果 | 证据 |

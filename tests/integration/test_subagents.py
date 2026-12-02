@@ -197,6 +197,59 @@ class Script:
             event.set()
 
 
+MODEL_SELECTION_OVERLAY = [{
+    "op": "replace", "id": "tool-subagent", "plugin": "tool-subagent", "config": {"model_selection": True},
+}]
+
+
+def subagent_with_model(call_id, name, **extra):
+    arguments = {"description": "子代理模型指定", "prompt": CHILD_PREFIX + name, "name": name, **extra}
+    return {"id": call_id, "name": "subagent", "arguments": arguments}
+
+
+@bounded
+async def test_ac_sa_043():
+    async def child(request, count):
+        return "子已完成"
+
+    script = Script(names=("worker", "plain"), child_reply=child)
+
+    async def root(request, count):
+        if count == 1:
+            return tool_calls(
+                subagent_with_model("bad-provider", "bad-a", provider="openai"),
+                subagent_with_model("bad-effort", "bad-b", reasoning_effort="high"),
+            )
+        results = tool_results(request)
+        if count == 2:
+            assert len(results) == 2
+            assert all(item["result"] == {"state": "failed", "code": "invalid_subagent_arguments"} for item in results)
+            return tool_calls(subagent_with_model("good", "worker", provider="openai",
+                model="child-model", reasoning_effort="low"))
+        if count == 3:
+            receipt(results[-1], "worker")
+            await reached(script.entered["worker"])
+            child_request = script.children["worker"][0]
+            assert child_request.get("provider") == "openai" and child_request.get("model") == "child-model"
+            assert child_request.get("reasoning_effort") == "low"
+            return tool_calls(delegation("plain"))
+        if count == 4:
+            receipt(results[-1], "plain")
+            await reached(script.entered["plain"])
+            plain_request = script.children["plain"][0]
+            assert "provider" not in plain_request and "model" not in plain_request
+            assert "reasoning_effort" not in plain_request
+            script.finish()
+            return "模型指定透传已验收"
+
+    script.root_reply = root
+    spec = ApplicationSpec(model_transport=script, caller_overlay=MODEL_SELECTION_OVERLAY)
+    async with open_application(spec) as app:
+        handle = await app.start_turn(RunInput("验收子代理模型指定参数透传"))
+        assert (await handle.result())["text"] == "模型指定透传已验收"
+        await tree_wait(app, handle)
+
+
 @bounded
 async def test_ac_sa_006():
     async def child(request, count):

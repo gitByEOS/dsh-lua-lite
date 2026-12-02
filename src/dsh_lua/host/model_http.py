@@ -176,6 +176,11 @@ def _response_input(messages):
             yield {"role": item["role"], "content": _message_content(item)}
 
 
+def _delegation_hints(request):
+    """记录子代理模型指定透传字段，暂不用于路由。"""
+    return {key: request[key] for key in ("provider", "model", "reasoning_effort") if key in request}
+
+
 def _responses_request(request, model, effort):
     if "max_output_tokens" in request:
         limit = request["max_output_tokens"]
@@ -277,10 +282,14 @@ def make_transport(client, endpoint: str, model: str, api_key: str | None, *, ef
         headers["Authorization"] = f"Bearer {api_key}"
 
     async def transport(request: dict[str, Value]):
+        hints = _delegation_hints(request)
+        if hints:
+            transport.delegation_hints = hints
         async with _post(client, endpoint, headers, _responses_request(request, model, effort)) as response:
             await _check_response(response)
             async for event in _stream_responses(response):
                 yield event
 
     transport.request_options = {"model": model, **({"effort": effort} if effort is not None else {})}
+    transport.delegation_hints = None
     return transport

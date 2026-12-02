@@ -36,6 +36,12 @@ F-SA-005继续使用现有权限策略与宿主强制边界，不另建grant表�
 | ✓ | F-SA-019 | 每activation无待消息后自然结束并释放容量，完成通知与初始回执分开；子向父发正文后通知不重复closing正文 | D-SA-002 |
 | ✓ | F-SA-020 | 续聊遵守发送者接纳前取消、目标interrupt及树关闭边界，原provider卸载不阻断合法冷续聊 | D-SA-002 |
 
+## 子代理模型指定（最小骨架）
+
+| 状态 | F 编号 | 可观测结果 | design |
+|---|---|---|---|
+| ✓ | F-SA-021 | `tool-subagent` 在 `model_selection` 开启时接受可选 `provider`/`model`/`reasoning_effort`；未成对或单独 `reasoning_effort` 拒绝；全省略则子模型请求不含这些字段；成对（可含 effort）时子 `model_open` 请求携带同名字段，网关暂不据此改路由 | D-SA-003 |
+
 旧 F-SA-007–014 仍保留原义；默认 spawn 为 continuable，一次性拒绝验收须显式装配仅 start 的 provider。2026-12-01 的二态记录保留。2026-12-02 同一非可编辑 wheel 重跑 AC-SA-029、030、031、039 共 7 项通过，新增 AC-SA-040–042 通过，F-SA-018 恢复 ✓。阈值预压与首版发布不在本节。
 
 ## 退役功能：保留原义，不再作为新协议目标

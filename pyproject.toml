@@ -24,3 +24,6 @@ package-dir = { "" = "src", "dsh_lua._lua" = "lua" }
 
 [tool.setuptools.package-data]
 "dsh_lua._lua" = ["bridge/*.lua", "cordis/*.lua", "plugins/*.lua", "bundles/*.lua", "profiles/*.lua", "tools/*.lua"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/integration", "tests/unit"]

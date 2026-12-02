@@ -15,6 +15,22 @@ local function source_key(session_id, turn_id, call_id)
     return session_id .. "\0" .. turn_id .. "\0" .. call_id
 end
 
+local function present(value)
+    return value ~= nil and not rawequal(value, host.null)
+end
+
+local function validate_model_arguments(arguments)
+    local provider, model, effort = arguments.provider, arguments.model, arguments.reasoning_effort
+    local has_any = present(provider) or present(model) or present(effort)
+    if not has_any then return end
+    local has_provider, has_model = present(provider), present(model)
+    if has_provider ~= has_model then fail("invalid_subagent_arguments") end
+    if present(effort) and (not has_provider or not has_model) then fail("invalid_subagent_arguments") end
+    if has_provider and not is_text(provider) then fail("invalid_subagent_arguments") end
+    if has_model and not is_text(model) then fail("invalid_subagent_arguments") end
+    if present(effort) and not is_text(effort) then fail("invalid_subagent_arguments") end
+end
+
 return { inject = { agent = true, session = true }, setup = function(ctx, config)
     config = config or {}
     local maximum = config.max_active_subagents or 8
@@ -344,8 +360,12 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         local arguments, parent = call.arguments, ctx.agent:require_agent(turn.session_id)
         if not is_text(arguments.description) or not is_text(arguments.prompt) then fail("invalid_subagent_arguments") end
         for key in pairs(arguments) do
-            if key ~= "description" and key ~= "prompt" and key ~= "name" then fail("invalid_subagent_arguments") end
+            if key ~= "description" and key ~= "prompt" and key ~= "name"
+                and key ~= "provider" and key ~= "model" and key ~= "reasoning_effort" then
+                fail("invalid_subagent_arguments")
+            end
         end
+        validate_model_arguments(arguments)
         if arguments.name ~= nil and (not is_text(arguments.name) or #arguments.name > 32
             or arguments.name == "lead" or not arguments.name:match("^[a-z][a-z0-9-]*$")) then fail("invalid_subagent_name") end
         local tree, provider = ctx.agent:tree(turn.session_id), providers[provider_name]
@@ -405,6 +425,10 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         local function launch()
             local request = { identity = identity, prompt = arguments.prompt, permission_mode = permission_mode,
                 max_steps = turn.max_steps, max_context = turn.max_context, is_continuation = mode == "continuable" }
+            if is_text(arguments.provider) and is_text(arguments.model) then
+                request.provider, request.model = arguments.provider, arguments.model
+                if is_text(arguments.reasoning_effort) then request.reasoning_effort = arguments.reasoning_effort end
+            end
             if mode == "continuable" then return host.await("turn.child_start", request) end
             return provider.start(request)
         end

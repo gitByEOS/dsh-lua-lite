@@ -72,6 +72,9 @@ return {
                 check_running(turn)
                 fail("permission_denied")
             end
+            if is_text(turn.provider) then input.provider = turn.provider end
+            if is_text(turn.model) then input.model = turn.model end
+            if is_text(turn.reasoning_effort) then input.reasoning_effort = turn.reasoning_effort end
             local options = host.await("turn.model_options")
             attempt.input_seq = record(turn, "model_input", {
                 messages = Surface.public_messages(input.messages), tools = input.tools,
@@ -275,6 +278,10 @@ return {
             ctx.agent:bind_turn(agent, turn)
             turn.max_context = input.max_context
             if input.max_steps ~= host.null then turn.max_steps = input.max_steps end
+            if is_text(input.provider) and is_text(input.model) then
+                turn.provider, turn.model = input.provider, input.model
+                if is_text(input.reasoning_effort) then turn.reasoning_effort = input.reasoning_effort end
+            end
             active[turn.turn_id] = turn
             local project = ctx.session_persistence:info()
             local is_admitted, initial = pcall(session.begin, turn, input, project.project_id, is_continuation)
