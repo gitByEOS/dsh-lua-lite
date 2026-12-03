@@ -1,4 +1,4 @@
-"""每所有者真实 Bash、FIFO 执行与有界输出，不保存 Job 业务状态。"""
+"""每所有者前台持久Bash与后台独立执行体，不保存Job业务状态。"""
 
 import asyncio
 import codecs
@@ -11,6 +11,7 @@ from dsh_lua.host.sandbox import CLOSE_TIMEOUT, Sandbox, clean_environment, fini
 
 
 OUTPUT_LIMIT = 256 * 1024
+SNAPSHOT_TIMEOUT = 1
 
 
 class _Capture:
@@ -146,11 +147,11 @@ class _Shell:
         self.closing = None
 
     @classmethod
-    async def start(cls, profile):
+    async def start(cls, profile, *, environment=None):
         pipes = [os.pipe() for _ in range(3)]
         control_descriptor = pipes[2][1]
         spawning = asyncio.create_task(asyncio.create_subprocess_exec(
-            *profile.arguments, cwd=profile.root, env=clean_environment(),
+            *profile.arguments, cwd=profile.root, env=clean_environment() if environment is None else environment,
             stdin=asyncio.subprocess.PIPE, stdout=pipes[0][1], stderr=pipes[1][1],
             pass_fds=(control_descriptor,), close_fds=True, start_new_session=True))
         try:
@@ -340,12 +341,66 @@ class ShellProcesses:
                 await self._reset(owner)
                 raise
 
-    async def execute(self, owner, token, command, mode, timeout_ms, append):
+    async def _capture_snapshot(self, owner, token, append):
+        try:
+            async with asyncio.timeout(SNAPSHOT_TIMEOUT):
+                return await owner.shell.execute(token, "builtin pwd -P; builtin printf '\\0'; builtin export -p", append)
+        except BaseException:
+            await self._reset(owner)
+            raise
+
+    async def _background_snapshot(self, owner, token, mode):
+        async def ignore(channel, text):
+            pass
+        async with owner.lock:
+            if owner.state != "open":
+                raise ApplicationError("shell_closed")
+            profile = await self.sandbox.prepare(mode)
+            if owner.shell is not None and owner.shell.profile != profile:
+                raise ApplicationError("shell_permission_mismatch")
+            if owner.shell is None:
+                owner.shell = await _Shell.start(profile)
+            snapshot = asyncio.create_task(self._capture_snapshot(owner, token, ignore))
+            try:
+                result = await asyncio.shield(snapshot)
+            except asyncio.CancelledError:
+                try:
+                    await finish_cleanup(snapshot)
+                except TimeoutError:
+                    pass
+                raise
+            except TimeoutError as error:
+                raise ApplicationError("shell_snapshot_failed") from error
+            if owner.shell.process.returncode is not None:
+                await self._reset(owner)
+            directory, separator, exports = result["stdout"].partition("\0")
+            if result["exit_code"] or result["is_truncated"] or not separator or not directory.endswith("\n"):
+                raise ApplicationError("shell_snapshot_failed")
+            return profile, directory[:-1], exports
+
+    async def _execute_background(self, owner, token, command, mode, timeout_ms, append):
+        profile, directory, exports = await self._background_snapshot(owner, token, mode)
+        shell = None
+        try:
+            async with asyncio.timeout(None if timeout_ms is None else timeout_ms / 1000):
+                shell = await _Shell.start(profile, environment={})
+                script = exports + "\nbuiltin cd -- " + shlex.quote(directory) + " && builtin eval -- " + shlex.quote(command)
+                return await shell.execute(token, script, append)
+        except TimeoutError as error:
+            raise ApplicationError("shell_timeout") from error
+        finally:
+            if shell is not None:
+                await finish_cleanup(asyncio.create_task(shell.aclose()))
+
+    async def execute(self, owner, token, command, mode, timeout_ms, append, *, background=False):
         self._validate(owner, token, command, timeout_ms, append)
+        if type(background) is not bool:
+            raise ApplicationError("invalid_shell_arguments")
         slot = self.owners.setdefault(owner, _Owner())
         self.requests[token] = (owner, asyncio.current_task())
         try:
-            return await self._execute(slot, token, command, mode, timeout_ms, append)
+            operation = self._execute_background if background else self._execute
+            return await operation(slot, token, command, mode, timeout_ms, append)
         except OSError as error:
             raise ApplicationError("shell_unavailable") from error
         finally:

@@ -29,11 +29,13 @@
 
 无workspace持久绑定由AC-PS-024验证；零Lua请求重建由AC-PS-013／014验证，不将一般历史查询错误扩大为禁止运行Lua纯查询服务。当前AP-013–015已有测试锚点；本轮将AP-014修成真正双进程，门禁仍阻塞，不写空测试消除失联、不将存在锚点当通过。历史执行记录按原日期保留。
 
-## 退役验收：保留原义
+## 退役清单
 
-| AC 编号 | 原关联功能 | 原验收项目 | 原验收手段 | 原验收脚本 | 原测试名 | 退役原因与替代 |
-|---|---|---|---|---|---|---|
-| AC-AP-010 | F-AP-007 | 首轮结束及下一轮开始后，迟读的首轮公开事件序列与首轮父子历史一致 | 集成：先让带子代理的轮次结算并另开一轮，再消费原句柄，与同一水位的历史投影比对 | `tests/integration/test_application.py` | `test_ac_ap_010` | 原单轮包含全部后代假设不适用于异步通知，旧锚点不复用；由AC-AP-011、AC-AP-012替代 |
+编号只增不减、不复用；原要求由Git追溯，退役不计通过。
+
+| 退役标号 | 退役原因 |
+|---|---|
+| AC-AP-010 | 异步协议重构，旧轮句柄不再包含全部后代；由AC-AP-011–012验证 |
 
 ## 执行记录
 
@@ -45,3 +47,17 @@
 | 2026-11-30 | AC-AP-013–015 | 未执行 | 无对应测试锚点，未运行产品验收 |
 | 2026-12-02 | AC-AP-013–015 | 阻塞，未执行 | 锚点现已存在；AP-014改为独立解释器间续聊与拒子，尚未运行。全量门禁247项、38失联；AP匹配12/15，不绕过前置门禁；见[TUI前核验](../../docs/upstream/tui-readiness.md) |
 | 2026-11-27 | AC-AP-011–012 | 安装包切片通过，优菈Pass | 旧轮句柄固定边界、关闭观察不取消子、树wait等待子通知触发后续父turn通过；171项、41子测试完整独立回归，22个010 AC匹配。公开子会话续轮明确拒绝，不覆写子身份或权限；持久关闭AC-AP-008及退役010不计通过 |
+
+## 2026-12-03授权简化退役后的安装版验收
+
+用户明确授权两列退役清单、同因合并及Git追溯；官方脚本仅排除清单中的旧编号，不计退役通过。CL／PM／PS／AP／SA现行125/125、0失联、0幽灵、退出0后，重新构建并安装wheel[cli]，再执行全部30个AC共42个参数化节点，42通过、0skip、56.68秒。旧阻塞与诊断记录保留，不追认通过。
+
+解释器`/tmp/dsh-lua-task018-authorized-verify/bin/python`；非可编辑安装，76个Python／Lua文件与wheel及源码一致，无TUI框架。wheel SHA256 `b9c117429a574cfde4ac8f0414305a467971448b8e5289dba84bc475521f2781`。原始命令、前置门禁、JUnit和时序／指纹核验见项目`.claude/task018-authorized-acceptance/`。
+
+| 日期 | AC 编号 | 结果 | 证据 |
+|---|---|---|---|
+| 2026-12-03 | AC-AP-013 | 安装版通过 | `tests/integration/test_application.py::test_ac_ap_013`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-AP-014 | 安装版通过 | `tests/integration/test_application.py::test_ac_ap_014`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-AP-015 | 安装版通过 | `tests/integration/test_application.py::test_ac_ap_015`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-AP-002 | 安装版通过 | `tests/integration/test_application.py::test_ac_ap_002`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-AP-003 | 安装版通过 | `tests/integration/test_application.py::test_ac_ap_003`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |

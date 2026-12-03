@@ -6,6 +6,16 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def installed_wheel():
+    from importlib.metadata import distribution
+    import json
+    import dsh_lua
+    assert "site-packages" in Path(dsh_lua.__file__).parts
+    direct = json.loads(distribution("dsh-lua").read_text("direct_url.json"))
+    assert not direct.get("dir_info", {}).get("editable")
+
+
 def persistence_bounded(test):
     @wraps(test)
     def run(*args, **kwargs):
@@ -36,29 +46,34 @@ async def test_ac_ap_008(tmp_path):
 
 @persistence_bounded
 async def test_ac_ap_013(tmp_path, monkeypatch):
+    from importlib.util import module_from_spec, spec_from_file_location
+    import json
     from dsh_lua.host.tool_pool import ToolPool
     from dsh_lua.application.turn import TurnDriver
+    helpers_spec = spec_from_file_location("application_cli_history", Path(__file__).with_name("test_cli_persistence.py"))
+    helpers = module_from_spec(helpers_spec)
+    helpers_spec.loader.exec_module(helpers)
 
-    home = tmp_path / "home"
-    async def model(_):
-        yield "已提交正文"
-    async with open_application(ApplicationSpec(project_home=home, model_transport=model)) as app:
-        run = await app.start_turn(RunInput("历史无需模型"))
-        await run.result()
-        project = (await app.invoke("project_info", {}))["project_id"]
-
-    async def forbidden(*args, **kwargs):
-        raise AssertionError("只读历史不得启动模型或worker")
-    monkeypatch.setattr(ToolPool, "_spawn", forbidden)
-    monkeypatch.setattr(TurnDriver, "_open_model", forbidden)
-    async with open_application(ApplicationSpec(project_home=home, profile="history")) as reader:
-        listing = await reader.invoke("list_sessions", {"project_id": project})
-        assert listing["sessions"][0]["session_id"] == run.session_id
-        facts = await reader.invoke("read_session", {"project_id": project, "session_id": run.session_id})
-        assert any(event.get("text") == "已提交正文" for event in facts["events"])
-        exported = await reader.invoke("export_transcript", {"project_id": project,
-            "root_session_id": run.session_id, "max_bytes": 100000})
-        assert Path(exported["path"], "manifest.json").is_file()
+    async with helpers.recorded_tree(tmp_path) as data:
+        home, project, root, child = (data[key] for key in ("home", "project", "root", "child"))
+        async def forbidden(*args, **kwargs):
+            raise AssertionError("只读历史不得启动模型或worker")
+        monkeypatch.setattr(ToolPool, "_spawn", forbidden)
+        monkeypatch.setattr(TurnDriver, "_open_model", forbidden)
+        async with open_application(ApplicationSpec(project_home=home, profile="history")) as reader:
+            listing = await reader.invoke("list_sessions", {"project_id": project})
+            assert {item["session_id"] for item in listing["sessions"]} == {root, child}
+            cli_listing = await helpers.result(home, "history", "list", "--project", project, "--format", "jsonl")
+            assert cli_listing["sessions"] == listing["sessions"]
+            for session in (root, child):
+                facts = await reader.invoke("read_session", {"project_id": project, "session_id": session})
+                cli_facts = await helpers.result(home, "history", "show", "--project", project,
+                                                "--session", session, "--format", "jsonl")
+                assert cli_facts["events"] == facts["events"] and cli_facts["header"] == facts["header"]
+            exported = await reader.invoke("export_transcript", {"project_id": project, "root_session_id": root, "max_bytes": 1000000})
+            manifest = json.loads(Path(exported["path"], "manifest.json").read_text())
+            assert manifest["root_session_id"] == root
+            assert listing["sessions"] == (await reader.invoke("list_sessions", {"project_id": project}))["sessions"]
 
 
 @persistence_bounded
@@ -147,13 +162,22 @@ async def test_ac_ap_015(tmp_path):
             await run.result()
             projects.append(((await app.invoke("project_info", {}))["project_id"], run.session_id))
     async with open_application(ApplicationSpec(project_home=home, profile="history")) as reader:
-        for operation, payload in (
-            ("read_session", {"project_id": projects[1][0], "session_id": projects[0][1]}),
-            ("list_sessions", {"project_id": projects[0][0], "unknown": True}),
-            ("read_events", {"project_id": projects[0][0], "session_id": projects[0][1], "after_seq": -1, "limit": 10}),
+        snapshots = [await reader.invoke("read_session", {"project_id": project, "session_id": session})
+                     for project, session in projects]
+        directories = sorted(path.name for path in (home / "projects").iterdir())
+        for operation, payload, code in (
+            ("read_session", {"project_id": projects[1][0], "session_id": projects[0][1]}, "session_not_found"),
+            ("list_sessions", {"project_id": projects[0][0], "unknown": True}, "invalid_request"),
+            ("read_events", {"project_id": projects[0][0], "session_id": projects[0][1], "after_seq": -1, "limit": 10}, "invalid_request"),
         ):
-            with pytest.raises(ApplicationError):
+            with pytest.raises(ApplicationError) as issue:
                 await reader.invoke(operation, payload)
+            assert issue.value.code == code
+        assert snapshots == [await reader.invoke("read_session", {"project_id": project, "session_id": session})
+                             for project, session in projects]
+        assert directories == sorted(path.name for path in (home / "projects").iterdir())
+        assert all(event.get("text") not in {"first", "second"} or event.get("session_id") == projects[index][1]
+                   for index, snapshot in enumerate(snapshots) for event in snapshot["events"])
 
 
 def bounded(test):
@@ -218,7 +242,7 @@ async def test_session_history_and_late_observation_are_isolated():
 
 
 @bounded
-async def test_distinct_instances_route_to_selected_lua_models():
+async def test_ac_ap_002():
     async def run(label):
         seen = []
 
@@ -235,6 +259,41 @@ async def test_distinct_instances_route_to_selected_lua_models():
         assert seen == [[{"role": "user", "text": f"你好，{label}"}]]
 
     await asyncio.gather(run("甲"), run("乙"))
+
+
+@persistence_bounded
+async def test_ac_ap_003(tmp_path):
+    async def instance(label):
+        source = """
+local catalog = require('profiles.backend')
+catalog.plugins.instance_tool = { inject = { tools = true }, setup = function(ctx)
+    ctx.tools:register(ctx, { name = 'instance_value', description = '读取本实例标记',
+        input_schema = { type = 'object', properties = {}, additionalProperties = false },
+        executor = { module = 'tools.instance_value', export = 'run' } })
+end }
+catalog.plugins.instance_policy = { setup = function(ctx)
+    ctx:provide('permission_policy', function() return 'allow' end)
+end }
+return catalog
+"""
+        seen = []
+        async def model(request):
+            results = [item for item in request['messages'] if item.get('role') == 'tool']
+            if results:
+                seen.append(results[-1]['result']['value']['label'])
+                yield label
+            else:
+                yield {'kind': 'tool_calls', 'calls': [{'id': 'same-call', 'name': 'instance_value', 'arguments': {}}]}
+        module = 'return { run = function() return { state = "succeeded", value = { label = ' + repr(label) + ' } } end }'
+        spec = ApplicationSpec(project_home=tmp_path / label, catalog_source=source, model_transport=model,
+            tool_modules={'tools.instance_value': module}, caller_overlay=[
+                {'op': 'add', 'id': 'instance-tool', 'plugin': 'instance_tool'},
+                {'op': 'replace', 'id': 'permission-policy', 'plugin': 'instance_policy'}])
+        async with open_application(spec) as app:
+            run = await app.start_turn(RunInput('同名工具只属于本实例'))
+            assert (await run.result())['text'] == label
+        assert seen == [label]
+    await asyncio.gather(instance('first'), instance('second'))
 
 
 @bounded

@@ -90,18 +90,13 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 
 新增测试名虽共用既有AC语义，也必须纳入整项执行；只匹配主表函数不算覆盖完整。
 
-## 退役验收：原文保留，不执行、不改义复用
+## 退役清单
 
-| AC 编号 | 原关联功能 | 原验收项目 | 原验收手段 | 原验收脚本 | 原测试名 | 退役原因与替代 |
-|---|---|---|---|---|---|---|
-| AC-SA-001 | F-SA-001 | 父会话可按原委派调用 ID 查到保存该任务的子会话 | 集成：假模型发出委派，按父调用 ID 查询子会话，检查保存的任务 | `tests/integration/test_subagents.py` | `test_ac_sa_001` | 新异步入口与关联由AC-SA-011覆盖，旧协议不续用 |
-| AC-SA-002 | F-SA-001 | 父模型收到子代理已提交的答案，结果对应原委派调用 ID | 集成：假子模型返回固定值，检查父模型下一次请求中的工具结果 | `tests/integration/test_subagents.py` | `test_ac_sa_002` | 原调用仅返回启动回执；由AC-SA-010、AC-SA-012替代 |
-| AC-SA-003 | F-SA-002 | 根工具和委派在同一批中启动，子代理调用同一 Lua 插件后整批完成 | 集成：模型与能力许可各一个、Lua worker 两个；用根工具的 Lua 阶段屏障保持根调用进行但不持能力许可，观察子工具结算后才释放根工具 | `tests/integration/test_subagents.py` | `test_ac_sa_003` | 不再等待子终态结束父批次；由AC-SA-010、AC-SA-016替代 |
-| AC-SA-004 | F-SA-003 | 根轮次的取消终态在已启动子轮次的取消终态之后提交 | 集成：挂起假子模型，取消根轮次并保留子轮次收尾屏障，验证根轮次在释放屏障前无终态，再按提交观察顺序断言 | `tests/integration/test_subagents.py` | `test_ac_sa_004` | 单Agent interrupt与树drain不同；由AC-SA-017、AC-SA-018替代 |
-| AC-SA-005 | F-SA-004 | 超出根轮次累计委派预算的调用被拒绝且没有关联子会话 | 集成：预算设为一并提交第二次委派，按第二次调用 ID 查询拒绝结果和子会话关系 | `tests/integration/test_subagents.py` | `test_ac_sa_005` | 不增加必需累计预算；由AC-SA-014、AC-SA-015替代 |
-| AC-SA-008 | F-SA-006 | 恢复后，未结算的委派调用获得中断终态 | 集成：从含已登记未结算委派的独立持久库恢复，按原调用 ID 检查中断结算 | `tests/integration/test_subagents.py` | `test_ac_sa_008` | 原调用已是成功启动回执，不能恢复时改写；由AC-SA-024替代 |
+编号只增不减、不复用；原要求由Git追溯，退役不计通过。
 
-历史锚点`test_ac_sa_001`至`test_ac_sa_005`及`test_ac_sa_008`保留为退役映射，不要求新增同名空测试，不删除旧AC来降低门禁缺失数。当前feat-verify仍按全部编号扫描，退役也显示失联；首版发布前须在TASK-013明确有效／退役适用范围并验证门禁规则，保留退役清单但不把它计为通过。本轮不修改门禁代码，也不据此放行发布。
+| 退役标号 | 退役原因 |
+|---|---|
+| AC-SA-001–005、008 | 异步协议重构，启动回执、完成通知及活跃容量替代旧阻塞式委派要求 |
 
 ## 执行记录
 
@@ -117,3 +112,14 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 | 2026-11-27 | 本地spawn双端动态对照 | 实际发布入口切片通过 | 上游隔离构建`dsh --profile sdk-minimal --patch`装配三委派插件，SDK显式session/wait；本地安装CLI；同回环夹具均4请求、父先收到activation回执再释放子，最终`final-answer010`，两端退出0。原始stdout／requests在同验收目录，不声明远程、续聊、恢复或完整上游等价 |
 | 2026-11-27 | AC-SA-009、024 | 未执行 | TASK-011持久恢复；不得以内存取消或完成通知替代 |
 | 2026-12-01 | AC-SA-026–039 | 优菈复验 Pass，仅 TASK-015 | 安装包独立复现：只读父加 workspace-write 配置时 catalog 为 0、子模型 0、工具 permission_denied；真新进程 write 应用恢复后 send_message 为 agent_not_found，无 forbidden.txt。可写父仍可创建可写子。全量 380 项、172 子测试、Lua 5.4 八文件通过。wheel `1ed6562089c1d393ffa170ebd2c6a35f8cd235bc71b2430a61a2686dfd513ddf`。39 历史失联不放行首版 |
+
+## 2026-12-03授权简化退役后的安装版验收
+
+用户明确授权两列退役清单、同因合并及Git追溯；官方脚本仅排除清单中的旧编号，不计退役通过。CL／PM／PS／AP／SA现行125/125、0失联、0幽灵、退出0后，重新构建并安装wheel[cli]，再执行全部30个AC共42个参数化节点，42通过、0skip、56.68秒。旧阻塞与诊断记录保留，不追认通过。
+
+解释器`/tmp/dsh-lua-task018-authorized-verify/bin/python`；非可编辑安装，76个Python／Lua文件与wheel及源码一致，无TUI框架。wheel SHA256 `b9c117429a574cfde4ac8f0414305a467971448b8e5289dba84bc475521f2781`。原始命令、前置门禁、JUnit和时序／指纹核验见项目`.claude/task018-authorized-acceptance/`。
+
+| 日期 | AC 编号 | 结果 | 证据 |
+|---|---|---|---|
+| 2026-12-03 | AC-SA-009 | 安装版通过 | `tests/integration/test_subagents.py::test_ac_sa_009`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-SA-024 | 安装版通过 | `tests/integration/test_subagents.py::test_ac_sa_024`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |

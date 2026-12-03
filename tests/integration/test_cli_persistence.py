@@ -302,9 +302,27 @@ async def test_ac_cl_001(tmp_path):
         assert data["frames"][-1]["state"] == "succeeded"
         assert data["frames"][0]["project_id"] == data["project"]
         assert any(event["kind"] == "terminal" for event in data["events"])
-        # 发布命令在独立进程运行，不导入任何TUI入口。
+        # 可选渠道源码可以随包交付，实际CLI不得导入它或要求终端框架。
         import importlib.util
-        assert importlib.util.find_spec("dsh_lua.channels.tui") is None
+        assert importlib.util.find_spec("textual") is None
+        assert importlib.util.find_spec("prompt_toolkit") is None
+        guard = tmp_path / "no-tui-import"
+        guard.mkdir()
+        marker = guard / "tui-imported"
+        (guard / "sitecustomize.py").write_text(
+            "import sys\nfrom pathlib import Path\nclass DenyTui:\n def find_spec(self,name,*args):\n"
+            "  if name.startswith('dsh_lua.channels.tui') or name=='textual' or name.startswith('textual.') or name=='prompt_toolkit' or name.startswith('prompt_toolkit.'):\n"
+            f"   Path({str(marker)!r}).touch(); raise RuntimeError('CLI不得导入TUI')\n"
+            "sys.meta_path.insert(0,DenyTui())\n", encoding="utf-8")
+        async def reply(writer):
+            await send(writer, complete("无TUI依赖的真实CLI"))
+        async with endpoint(reply) as (url, requests):
+            environment = {"DSH_BASE_URL": url.removesuffix("/v1/responses"), "MODEL": "无终端模型", "PYTHONPATH": str(guard)}
+            async with command(data["home"], "run", "--workspace", str(data["workspace"]), "--format", "jsonl", "--", "不加载TUI", env=environment) as process:
+                stdout, stderr = await process.communicate()
+                assert process.returncode == 0, stderr.decode()
+                assert frames_from(stdout)[-1]["text"] == "无TUI依赖的真实CLI"
+        assert len(requests) == 1 and not marker.exists()
 
 
 @bounded

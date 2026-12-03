@@ -55,7 +55,7 @@ def test_control_channel_is_not_stdout_marker_and_streams(tmp_path):
     run(scenario())
 
 
-def test_queued_cancellation_does_not_kill_running_command(tmp_path):
+def test_ac_jb_029(tmp_path):
     async def scenario():
         shells = ShellProcesses(tmp_path, FULL)
         started = asyncio.Event()
@@ -99,6 +99,35 @@ def test_exit_timeout_and_cancel_reset_environment(tmp_path, stop):
                 assert (await task)["exit_code"] == 7
             clean = await shells.execute("owner", "clean", 'printf "%s\\n%s" "$PWD" "${TRANSIENT-unset}"', FULL, None, ignore_output)
             assert clean["stdout"] == str(tmp_path.resolve()) + "\nunset"
+        finally:
+            await shells.aclose()
+    run(scenario())
+
+
+def test_background_snapshot_timeout_releases_foreground_slot(tmp_path):
+    async def scenario():
+        shells = ShellProcesses(tmp_path, FULL)
+        try:
+            await shells.execute("owner", "trap", "trap 'if [[ \"$BASH_COMMAND\" == \"builtin pwd -P\" ]]; then sleep 30; fi' DEBUG", FULL, 1000, ignore_output)
+            with pytest.raises(ApplicationError, match="shell_snapshot_failed"):
+                await asyncio.wait_for(shells.execute("owner", "background", "printf never", FULL, 1000,
+                                                      ignore_output, background=True), 4)
+            result = await shells.execute("owner", "next", "printf available", FULL, 1000, ignore_output)
+            assert result["stdout"] == "available"
+        finally:
+            await shells.aclose()
+    run(scenario())
+
+
+def test_snapshot_shell_exit_does_not_break_next_foreground(tmp_path):
+    async def scenario():
+        shells = ShellProcesses(tmp_path, FULL)
+        try:
+            await shells.execute("owner", "setup", "trap 'if [[ \"$BASH_COMMAND\" == \"builtin pwd -P\" ]]; then exit 17; fi' DEBUG", FULL, 1000, ignore_output)
+            with pytest.raises(ApplicationError, match="shell_snapshot_failed"):
+                await shells.execute("owner", "background", "printf never", FULL, 1000, ignore_output, background=True)
+            result = await shells.execute("owner", "next", "printf available", FULL, 1000, ignore_output)
+            assert result["stdout"] == "available"
         finally:
             await shells.aclose()
     run(scenario())

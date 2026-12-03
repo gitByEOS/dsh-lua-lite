@@ -25,14 +25,10 @@ async def test_ac_jb_014(project):
             "cd child; export PERSISTENT_VALUE='真实持久环境'; PERSISTENT_LOCAL='未导出变量'; printf '%s' \"$$\"")
         assert outcome["exit_code"] == 0
         pid = outcome["stdout"]
-        later, background = await support.shell(app, model,
+        _, output = await support.shell(app, model,
             "printf '%s|%s|%s|%s' \"$$\" \"$PWD\" \"$PERSISTENT_VALUE\" \"$PERSISTENT_LOCAL\"",
-            session_id=first.session_id, background=True)
-        assert background["job_id"].startswith("bash-")
-        output = await support.job_operation(app, "job_output", later.session_id,
-                                            job_id=background["job_id"], wait_ms=8000)
-        assert pid in str(output) and "真实持久环境" in str(output)
-        assert "未导出变量" in str(output) and str(workspace.resolve() / "child") in str(output)
+            session_id=first.session_id)
+        assert output["stdout"] == pid + "|" + str(workspace.resolve() / "child") + "|真实持久环境|未导出变量"
 
 
 @bounded
@@ -57,39 +53,10 @@ async def test_ac_jb_028(project):
         assert outcome["exit_code"] == 23 and outcome["stdout"] == "结果正文"
 
 
-@bounded
-async def test_ac_jb_029(project):
-    home, workspace = project
-    announced = workspace / "started"
-    os.mkfifo(announced)
-    model = support.ToolDialogue()
-    async with open_application(ApplicationSpec(project_home=home, workspace=workspace,
-            permission_mode="danger-full-access", model_transport=model)) as app:
-        async with support.pipe_gate(workspace) as (gate, release):
-            reading = asyncio.create_task(support.pipe_message(announced))
-            first, running = await support.shell(app, model,
-                f"export RESET_ME=old; printf '%s\\n' \"$$\" > {support.quote(announced)}; "
-                f"read -r value < {support.quote(gate)}; printf A完成",
-                background=True)
-            pid = int(await reading)
-            _, queued = await support.shell(app, model, "printf B不应执行 > queued.txt",
-                                             session_id=first.session_id, background=True, timeout_ms=20)
-            await support.job_operation(app, "job_kill", first.session_id, job_id=queued["job_id"])
-            assert support.is_alive(pid), "取消排队项不得杀正在执行的命令"
-            assert not (workspace / "queued.txt").exists()
-            release()
-            completed = await support.job_operation(app, "job_output", first.session_id,
-                job_id=running["job_id"], wait_ms=8000)
-            assert "A完成" in str(completed)
-            await app.invoke("wait", {"session_id": first.session_id})
-
-
-@pytest.mark.parametrize("reset", ("exit", "timeout", "kill"))
+@pytest.mark.parametrize("reset", ("exit", "timeout"))
 @bounded
 async def test_ac_jb_015(project, reset):
     home, workspace = project
-    announced = workspace / "started"
-    os.mkfifo(announced)
     model = support.ToolDialogue()
     async with open_application(ApplicationSpec(project_home=home, workspace=workspace,
             permission_mode="danger-full-access", model_transport=model)) as app:
@@ -104,18 +71,6 @@ async def test_ac_jb_015(project, reset):
                     "command": f"export RESET_ME=old; read -r value < {support.quote(gate)}",
                     "timeout_ms": 30}), session_id=first.session_id)
                 assert returned["bash"] == {"state": "failed", "code": "shell_timeout"}
-        else:
-            async with support.pipe_gate(workspace, "kill-gate") as (gate, _):
-                reading = asyncio.create_task(support.pipe_message(announced))
-                _, running = await support.shell(app, model,
-                    f"export RESET_ME=old; printf '%s\\n' \"$$\" > {support.quote(announced)}; "
-                    f"read -r value < {support.quote(gate)}", session_id=first.session_id, background=True)
-                old_pid = int(await reading)
-                await support.job_operation(app, "job_kill", first.session_id, job_id=running["job_id"])
-                await support.job_operation(app, "job_output", first.session_id,
-                                            job_id=running["job_id"], wait_ms=8000)
-                assert not support.is_alive(old_pid)
-                await app.invoke("wait", {"session_id": first.session_id})
         _, clean = await support.shell(app, model, "printf '%s|%s' \"$PWD\" \"${RESET_ME-unset}\"",
                                          session_id=first.session_id)
         assert clean["stdout"] == str(workspace.resolve()) + "|unset", reset

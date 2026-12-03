@@ -101,10 +101,12 @@ local function shell_tool_contract()
     local foreground = invoke({ command = "非零结果" })
     assert(foreground.state == "succeeded" and foreground.value.exit_code == 7)
     assert(state.request.timeout_ms == 10000 and state.request.permission_mode == "workspace-write")
+    assert(state.request.background == nil, "前台不能伪装后台资源调用")
     local receipt = invoke({ command = string.rep("中😀", 100), background = true }).value
     assert(state.executed == 1, "后台回执前不能执行命令")
     jobs:drive(receipt.job_id)
     assert(state.request.token == receipt.job_id and state.request.timeout_ms == nil)
+    assert(state.request.background == true, "后台必须显式选择独立执行资源")
     assert(jobs:output("root", { job_id = receipt.job_id }).result.exit_code == 7)
     receipt = invoke({ command = "停止前不执行", background = true }).value
     jobs:kill("root", { job_id = receipt.job_id })

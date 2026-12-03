@@ -381,6 +381,9 @@ class Application:
 
     async def _execute_shell(self, payload, driver):
         owner, token, mode = payload["owner"], payload["token"], payload["permission_mode"]
+        background = payload.get("background", False)
+        if type(background) is not bool or background != (driver is None):
+            raise ApplicationError("host_operation_denied")
         agent = self._agents.get(owner)
         if agent is None or agent["permission_mode"] != mode or owner in self._stopped_agents:
             raise ApplicationError("permission_denied")
@@ -392,7 +395,7 @@ class Application:
                 await self._append_job(token, channel, text)
 
         executing = asyncio.create_task(self._shells.execute(owner, token, payload["command"], mode,
-                                                             payload.get("timeout_ms"), append))
+                                                             payload.get("timeout_ms"), append, background=background))
         if driver is None:
             return await executing
         driver.interruptible.add(executing)

@@ -76,7 +76,7 @@ TUI直接嵌入同一Lua后端，不启动或导入CLI控制器。当前不含Ma
 
 ### 进程内后台与持久Shell
 
-模型工具`bash({command, background?, timeout_ms?})`前台交回退出码与有界输出，后台立即交回`bash-`任务标识；`job_list`、`job_output({job_id, wait_ms?})`和`job_kill({job_id})`仅控制所属会话。同一所有者前后台共享真实Shell目录和环境，exit／执行超时／取消运行命令后重建干净环境，排队取消不杀正在执行的命令。
+模型工具`bash({command, background?, timeout_ms?})`前台交回退出码与有界输出，后台立即交回`bash-`任务标识；`job_list`、`job_output({job_id, wait_ms?})`和`job_kill({job_id})`仅控制所属会话。同一所有者前台共享真实持久Shell；后台继承启动时目录和已export变量后独立运行，cd／export不回写前台，长服务不占前台执行槽。前台exit／执行超时／运行取消后重建干净环境，排队取消不杀正在执行的命令；后台停止／超时只回收自身进程组。
 
 嵌入方通过`app.invoke("job_list", {"session_id": owner})`及同名控制读取，也可用`job_observe`按绝对偏移观察而不消耗模型游标；`dispose_session`释放所属会话资源。普通turn结束或单Agent中断不取消后台，释放／树关闭／应用关闭会收口。活任务和环境不跨重启；一次性CLI不等全部后台工作，完成水位到达就关闭并停止剩余命令，不是长期后台server。分项证据与未通过边界见[Jobs契约](tests/contracts/jobs_contract.md)。
 

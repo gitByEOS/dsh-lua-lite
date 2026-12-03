@@ -51,11 +51,13 @@
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
-## 退役验收：保留原义
+## 退役清单
 
-| AC 编号 | 原关联功能 | 原验收项目 | 原验收手段 | 原验收脚本 | 原测试名 | 退役原因与替代 |
-|---|---|---|---|---|---|---|
-| AC-CL-008 | F-CL-004 | 取消后根轮次终态出现在所属子轮次终态之后 | 进程：挂起子模型，向 CLI 发送 `SIGINT`，在输出中按项目事件序号比对 | `tests/integration/test_cli.py` | `test_ac_cl_008` | 父正常turn可早于子完成；旧锚点不复用，改由AC-CL-027验证请求树收尾，不改写已结束父turn |
+编号只增不减、不复用；原要求由Git追溯，退役不计通过。
+
+| 退役标号 | 退役原因 |
+|---|---|
+| AC-CL-008 | 异步协议重构，根turn不再等待子终态；请求树收尾由AC-CL-027验证 |
 
 ## 执行记录
 
@@ -79,3 +81,29 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-12-02 | AC-CL-036 | 职责拆分后阻塞，未执行 | 保留原编号及覆盖优先级要求，原文件权限保护断言迁至新037，未删原场景；本轮CL／PM门禁48/49匹配、退役008失联，停止产品执行 |
 | 2026-12-02 | AC-CL-037 | 阻塞，未执行 | 承接原036的写拒绝及文件不存在要求，两组原覆盖输入均保留，并显式配置允许写工具；可收集2个参数化节点，不计动态通过 |
 | 2026-11-27 | AC-CL-027–029 | 安装包真实管道通过，优菈Pass | 父已idle时SIGINT仍停止子并退出130；子通知唤醒父新turn，唯一末帧result；文本无子原始正文且预览跨turn重置。171项、41子测试完整回归含双端实际文本入口，另有本地spawn动态双端4请求证据；旧退役008、持久条款和首版63失联不计通过 |
+
+## 2026-12-03授权简化退役后的安装版验收
+
+用户明确授权两列退役清单、同因合并及Git追溯；官方脚本仅排除清单中的旧编号，不计退役通过。CL／PM／PS／AP／SA现行125/125、0失联、0幽灵、退出0后，重新构建并安装wheel[cli]，再执行全部30个AC共42个参数化节点，42通过、0skip、56.68秒。旧阻塞与诊断记录保留，不追认通过。
+
+解释器`/tmp/dsh-lua-task018-authorized-verify/bin/python`；非可编辑安装，76个Python／Lua文件与wheel及源码一致，无TUI框架。wheel SHA256 `b9c117429a574cfde4ac8f0414305a467971448b8e5289dba84bc475521f2781`。原始命令、前置门禁、JUnit和时序／指纹核验见项目`.claude/task018-authorized-acceptance/`。
+
+| 日期 | AC 编号 | 结果 | 证据 |
+|---|---|---|---|
+| 2026-12-03 | AC-CL-010 | 安装版通过 | `tests/integration/test_cli.py::test_ac_cl_010`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-027 | 安装版通过 | `tests/integration/test_cli.py::test_ac_cl_027`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-005 | 安装版通过 | `tests/integration/test_cli.py::test_ac_cl_005`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-006 | 安装版通过 | `tests/integration/test_cli.py::test_ac_cl_006`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-009 | 安装版通过 | `tests/integration/test_cli.py::test_ac_cl_009`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-030 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_030`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-031 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_031`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-032 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_032`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-033 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_033`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-001 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_001`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-002 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_002`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-007 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_007`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-011 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_011`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-034 | 安装版通过 | `tests/integration/test_cli_persistence.py::test_ac_cl_034`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-035 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_035`：11项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-036 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_036`：2项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-CL-037 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_037`：2项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |

@@ -38,12 +38,13 @@
 
 使用独立进程和只读连接核对实际提交；故障注入仅在测试侧，禁止测试直接补写业务成功记录。AC-PS-016／017按run_id选择activation终态与对应父待消息，不误用更早的子turn终态；AC-PS-013／014读取历史请求时安装执行捕获器，任何Lua、模型或工具调用均失败。原始证据保留提交水位、调用来源和退出码，不能用上游JSONL或本地内存帧替代本地SQLite验收。
 
-## 退役验收：原文与编号保留
+## 退役清单
 
-| AC 编号 | 原关联功能 | 原验收项目 | 原验收手段 | 原验收脚本 | 原测试名 | 退役原因与替代 |
-|---|---|---|---|---|---|---|
-| AC-PS-004 | F-PS-003 | 子终态插入后、父结果提交前中断事务，读者看不到孤立的子终态 | 集成：在两次插入之间终止写入进程，从只读连接查询，不触发修复 | `tests/integration/test_persistence.py` | `test_ac_ps_004` | 原父工具结果现为启动回执，不等子终态；由AC-PS-016替代，旧锚点不复用 |
-| AC-PS-005 | F-PS-003 | 成功结算时，子终态的项目事件序号小于父结果 | 集成：对已正常提交的委派按父调用键查询两条事件并比较序号 | `tests/integration/test_persistence.py` | `test_ac_ps_005` | 改验证子终态与父完成通知顺序，由AC-PS-017替代，旧锚点不复用 |
+编号只增不减、不复用；原要求由Git追溯，退役不计通过。
+
+| 退役标号 | 退役原因 |
+|---|---|
+| AC-PS-004–005 | 异步协议重构，启动回执与子完成解耦；完成通知事务由AC-PS-016–017验证 |
 
 ## 执行记录
 
@@ -54,3 +55,18 @@
 | 2026-11-27 | AC-PS-016–018 | 文档规划，未执行 | 全部留TASK-011，010不实现数据库或持久唯一通知 |
 | 2026-11-30 | AC-PS-001–003、006–028 | 未执行 | 新增019–028尚无测试锚点；既有退役记录保留，未以空测试或跳过计通过 |
 | 2026-12-02 | AC-PS-001／002／006／007／019／020 | 阻塞，未执行 | 当前有效节点已存在，源码已有只读历史服务，不重复实现；官方门禁PS匹配26/28，退役004／005仍失联，全量247项38失联。未进入产品执行，见[TUI前核验](../../docs/upstream/tui-readiness.md) |
+
+## 2026-12-03授权简化退役后的安装版验收
+
+用户明确授权两列退役清单、同因合并及Git追溯；官方脚本仅排除清单中的旧编号，不计退役通过。CL／PM／PS／AP／SA现行125/125、0失联、0幽灵、退出0后，重新构建并安装wheel[cli]，再执行全部30个AC共42个参数化节点，42通过、0skip、56.68秒。旧阻塞与诊断记录保留，不追认通过。
+
+解释器`/tmp/dsh-lua-task018-authorized-verify/bin/python`；非可编辑安装，76个Python／Lua文件与wheel及源码一致，无TUI框架。wheel SHA256 `b9c117429a574cfde4ac8f0414305a467971448b8e5289dba84bc475521f2781`。原始命令、前置门禁、JUnit和时序／指纹核验见项目`.claude/task018-authorized-acceptance/`。
+
+| 日期 | AC 编号 | 结果 | 证据 |
+|---|---|---|---|
+| 2026-12-03 | AC-PS-001 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_001`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-PS-002 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_002`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-PS-006 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_006`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-PS-007 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_007`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-PS-019 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_019`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-03 | AC-PS-020 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_020`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |

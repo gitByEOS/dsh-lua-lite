@@ -18,7 +18,7 @@ local function arguments_of(arguments)
 end
 
 return { inject = { tools = true, jobs = true }, setup = function(ctx)
-    ctx.tools:register(ctx, { name = "bash", description = "在会话持久Bash中执行命令；前台返回结果，后台返回可查询和停止的任务标识",
+    ctx.tools:register(ctx, { name = "bash", description = "前台使用会话持久Bash；后台继承启动目录和已导出环境独立运行，不回写前台状态，返回可查询和停止的任务标识",
         input_schema = { type = "object", properties = {
             command = { type = "string", minLength = 1 }, background = { type = "boolean" },
             timeout_ms = { type = "integer", minimum = 1, maximum = 86400000 },
@@ -38,7 +38,7 @@ return { inject = { tools = true, jobs = true }, setup = function(ctx)
                             if job.is_cancelled() then return {} end
                             local result = host.await("turn.shell_execute", { owner = turn.session_id, token = job.job_id,
                                 command = arguments.command, permission_mode = turn.permission_mode,
-                                timeout_ms = arguments.timeout_ms })
+                                timeout_ms = arguments.timeout_ms, background = true })
                             return { exit_code = result.exit_code, is_truncated = result.is_truncated }
                         end }
                 end })

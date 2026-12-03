@@ -25,8 +25,8 @@
 | AC-JB-011 | F-JB-004 | 单Agent中断后后台工作仍存活 | 安装包；生产方屏障与轮次中断后观察 | `tests/integration/test_jobs.py` | `test_ac_jb_011` |
 | AC-JB-012 | F-JB-004 | 不合作生产方关闭不能报告资源成功释放 | 安装包；取消抛错／不响应取消后检查有界失败 | `tests/integration/test_jobs.py` | `test_ac_jb_012` |
 | AC-JB-013 | F-JB-005 | 真新进程恢复不重新执行或补造旧任务结算 | 独立进程；SIGKILL后两次读取已提交事实与执行计数 | `tests/integration/test_jobs.py` | `test_ac_jb_013` |
-| AC-JB-014 | F-JB-006 | 同会话前后台命令保留真实Shell目录和环境 | 安装包；前台→后台→前台检查PID、目录与变量 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_014` |
-| AC-JB-015 | F-JB-006 | exit、超时或运行取消后下一命令环境干净 | 安装包；三种结束方式参数化检查新命令结果 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_015` |
+| AC-JB-014 | F-JB-006 | 前台命令保留真实Shell目录、export与局部状态；旧前后台同PID部分被D-JB-004替代 | 安装包；两次前台检查PID、目录与变量；后台继承另见AC-JB-046 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_014` |
+| AC-JB-015 | F-JB-006 | 前台exit或超时后下一命令环境干净；旧后台kill重置前台部分被D-JB-004替代 | 安装包；前台exit／超时参数化；前台运行取消另见AC-JB-032，后台隔离另见AC-JB-048 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_015` |
 | AC-JB-016 | F-JB-007 | 超过普通worker期限的后台命令不阻碍普通工具 | 安装包；单worker和文件屏障核对推进 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_016` |
 | AC-JB-017 | F-JB-006 | 同批前台Shell写操作保留前后读取屏障 | 安装包；read→bash→read入口屏障及文件结果比对 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_017` |
 | AC-JB-018 | F-JB-004 | 停止所属运行工作后普通进程组不再存活 | 安装包；kill／释放／关闭参数化核对真实PID | `tests/integration/test_persistent_shell.py` | `test_ac_jb_018` |
@@ -40,7 +40,7 @@
 | AC-JB-026 | F-JB-004 | 释放、排空或关闭仅终止所属生命周期范围 | 安装包；两所有者参数化，核对取消计数和另一任务存活 | `tests/integration/test_jobs.py` | `test_ac_jb_026` |
 | AC-JB-027 | F-JB-006 | 不同会话的Shell环境独立 | 安装包；两会话变量与目录交错读取 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_027` |
 | AC-JB-028 | F-JB-006 | 前台非零退出码和正文精确交回 | 安装包；固定正文与exit 23比对 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_028` |
-| AC-JB-029 | F-JB-006 | 取消排队命令不终止正在执行的命令 | 安装包；FIFO挂A、排B并取消，核对A结果和B零写入 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_029` |
+| AC-JB-029 | F-JB-006 | 取消排队命令不终止正在执行的命令 | 安装宿主原语；前台FIFO挂A、排B并取消，核对A结果和后继状态 | `tests/unit/test_shell_process.py` | `test_ac_jb_029` |
 | AC-JB-030 | F-JB-006 | 大输出截断不破坏命令完成判定 | 安装包；超容量、伪正文标记及后继命令核对 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_030` |
 | AC-JB-031 | F-JB-004 | 应用关闭回收空闲Shell | 安装包；空闲真实PID关闭前后核对 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_031` |
 | AC-JB-032 | F-JB-006 | 前台取消在结果返回前停止命令 | 安装包；执行屏障、中断后核对PID、零后续写及干净环境 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_032` |
@@ -58,6 +58,38 @@
 | AC-JB-044 | F-JB-001 | 一个会话用满容量不占用另一个会话的名额 | 安装包；首会话满额拒绝后另一会话仍可登记，分别核对列表 | `tests/integration/test_jobs.py` | `test_ac_jb_044` |
 
 原001–019的拆出关系：002→020–022；003→023、044；004→024；006→036–037；007→038–040；009／011的释放竞态→025；010→041–042；011→026；014→027–028；015→029；016→030、033–034；018→031–032、035；019→043。旧编号保持相同结果域，完整覆盖必须包括新增行，不能只跑旧节点。
+
+## 后台独立执行域迁移
+
+[D-JB-004](../../docs/designs/D-JB-004-background-shell-isolation.md)取代旧前后台同PID／局部变量共享／后台取消重置前台的部分，用户已明确批准。原验收全文保留`tests/retired/shell-shared-state/legacy_persistent_shell.py`及SHA256，旧014、015的后台kill分支、029的后台队列场景不作为新语义通过证据；前台持久状态与排队取消要求仍必须验证。
+
+| AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
+|---|---|---|---|---|---|
+| AC-JB-045 | F-JB-007、F-JB-008 | 后台服务不占前台执行槽 | 真实回环HTTP服务启动后，同owner前台curl在服务存活时完成 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_045` |
+| AC-JB-046 | F-JB-008 | 启动上下文继承 | 真实Bash核对cwd／带中文多行export继承、独立PID及局部变量不继承 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_046` |
+| AC-JB-047 | F-JB-006、F-JB-008 | 后台状态不回写 | 后台cd／export结束后核对前台PID、目录及变量仍原值 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_047` |
+| AC-JB-048 | F-JB-008 | 取消／超时隔离 | 参数化后台停止／执行超时，核对其PID退出但前台环境保留 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_048` |
+| AC-JB-049 | F-JB-008 | 后台兄弟隔离 | 两后台真实进程同时在途，停止一项后另一项仍运行 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_049` |
+| AC-JB-050 | F-JB-008 | 受限权限保留 | macOS只读档后台写入拒绝，实际文件不存在且退出码非零 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_050` |
+
+## 2026-12-03后台独立执行修复证据
+
+| 项目 | 真实结果 |
+|---|---|
+| 现场 | 会话85dce12a8ddc4666a3667c8de7b64fc9公开seq57登记后台HTTP Job、58回执；下一curl停在seq67 tool_started。活进程65533的Bash65992仍运行服务65994；未杀进程或修改数据库 |
+| 根因 | 前后台同owner锁共用，服务不退出则前台永远取不到执行槽；timeout在锁内开始计时。本地100ms前台等待501ms仍未结算，非模型／TUI阻塞 |
+| 授权 | 用户明确选择后台独立执行；D-JB-004定义cwd／export快照继承和不回写，旧同PID／局部变量继承原文归档，未伪称新包仍满足旧要求 |
+| 红灯 | 旧安装包7新增参数化6失败1通过；`/tmp/dsh-lua-background-isolation-red.log` |
+| 新边界 | 新7产品全部通过；真实HTTP服务存活时同会话前台curl完成；中文多行export／未导出变量／取消导出环境／后台修改隔离／停止超时兄弟隔离／Seatbelt只读都验证 |
+| 最终Shell与权限产品 | 55通过、95.07秒；`/tmp/dsh-lua-background-shell-product-frozen.log` |
+| Job回归 | 39通过、67.85秒；`/tmp/dsh-lua-background-job-regression.log`；登记、读游标、通知、压缩及释放边界保留 |
+| TUI完整产品 | 197通过、141.32秒；`/tmp/dsh-lua-background-ui-frozen.log`，非全屏打印／问答／续聊原要求保留 |
+| 完整内部 | 290通过及172子测试通过、87.17秒；`/tmp/dsh-lua-background-shell-unit-frozen.log`；真实DEBUG trap快照超时／快照父Shell退出后下一前台可继续 |
+| Lua5.4 | 12文件通过；`/tmp/dsh-lua-background-lua-final.log`，新增后台显式资源路由断言 |
+| 最终wheel | `/tmp/dsh-lua-background-shell-wheel/dsh_lua-0.1.0-py3-none-any.whl`；SHA256 `22b7511ea2845270d946dd9d18417a63ea122eaa039f27dd4f00885ad417444d`；全部Python／Lua源码逐字节一致 |
+| 实际入口 | 已安装用户`.venv`同一非可编辑wheel，新增7项通过、7.46秒；`/tmp/dsh-lua-background-user-venv.log`。已运行旧TUI不会热更新，现场恢复需用户安全退出旧进程后重启 |
+| 权限边界 | 普通模型无法改owner/token/有效档，宿主确认后台标志与驱动身份；可信Lua自定义插件仍属于现有可信装配，不扩张为不可信代码隔离承诺 |
+| 发布边界 | JB50/50、PM12/12锚点完整；全仓32历史失联保留，不放行首版；未提交／推送／发布，不调用真实外部模型，不自动停止用户HTTP服务 |
 
 ## 执行记录
 
