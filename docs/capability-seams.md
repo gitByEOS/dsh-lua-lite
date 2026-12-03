@@ -29,6 +29,12 @@ flowchart LR
     bashTool["tool-bash 插件"] -.-> toolsSvc
     bashTool -.-> jobsSvc
     jobs -.-> sessionSvc
+    questions["questions 插件"] --> questionSvc["ctx.questions<br/>单选 · 多选 · 文本 · 答复与失效"]
+    askTool["tool-questions 插件<br/>ask_user"] -.-> toolsSvc
+    askTool -.-> questionSvc
+    questions -.-> sessionSvc
+    loop -.-> questionSvc
+    app -.-> questionSvc
     policy["permission-policy 插件"] --> policySvc["ctx.permission_policy<br/>模型与工具许可 · 拒绝 · 要求审批"]
     loop["agent-loop 插件"] --> loopSvc["ctx.agent_loop<br/>轮次 · 审批查询与答复 · 取消"]
     loop -.-> sessionSvc
@@ -54,12 +60,14 @@ flowchart LR
 
   subgraph Entry["调用入口与宿主"]
     cli["dsh-lua run（POSIX）<br/>文本／JSONL · SIGINT · 写出超时"]
+    tui["dsh-lua-tui（POSIX）<br/>主屏幕追加打印 · 非全屏底带 · 树观察 · 审批"]
     python["Python 嵌入<br/>提交轮次 · 观察流 · 独立等待终态"]
     bridge["Lua 5.4 协程桥<br/>结构化数据 · 异步宿主调用"]
     transport["模型传输<br/>文本与工具调用 · HTTP SSE"]
     worker["独立 Lua worker<br/>同批只读并行 · 工作区文件原语"]
     shell["Shell宿主原语<br/>持久Bash · 系统文件效果沙箱"]
     cli -.-> python
+    tui -.-> python
     python -.-> bridge
     bridge -.-> transport
     bridge -.-> worker
@@ -78,6 +86,8 @@ flowchart LR
   bundle -.-> tools
   bundle -.-> workspaceTools
   bundle -.-> jobs
+  bundle -.-> questions
+  bundle -.-> askTool
   bundle -.-> jobTools
   bundle -.-> bashTool
   bundle -.-> policy
@@ -115,4 +125,6 @@ TASK-010优菈第5轮Pass：完整安装包独立回归171项、41子测试，22
 
 CLI `run --config` 已接入显式 JSON 的 `user_overlay`／`caller_overlay`，仍由现有 Lua Loader 校验及装配；`permission-policy.config.tools` 可声明已知工具的许可／拒绝／待审策略，不改变宿主文件硬上限。JSONL 后续根／子接纳使用顶层 `turn_accepted`，不再包装为普通 `event`。本轮实现单测与产品验收分开记录，见 [TUI 前核验](upstream/tui-readiness.md)。
 
-尚未接入：TUI及远程／多级子代理。llm尚未分发瀑布，不能在发送前改写请求。任务状态只以[任务队列](task.md)为准。
+独立TUI直接接入同一Application：入场与聊天使用prompt_toolkit非全屏底带，正文按公开事实追加到终端主屏幕回滚，不用备用屏幕或鼠标上报；终端拥有滚轮／拖选／右键，Ctrl+C只取消所选轮次。斜杠注册命令与输入上方Pop提供历史、任务独立输出／停止、Agents、工具审批及Lua问题回答；控制器观察整树，取消只绑定所选轮次，退出统一收尾。底部statusline使用有效模型配置、权限和真实公开状态；标准Responses计量经host校验、Lua model_output.usage公开后展示输入占用，缺值不造零。`[tui]`为可选依赖，CLI与TUI互不导入；通用ask_user为root-only，应用内请求令牌与工具授权分离。实际证据见[UI契约](../tests/contracts/tui_contract.md)，不代表全部研究P1或首版全量放行。
+
+尚未接入：远程／多级子代理及TUI动态重配、全文检索、富Markdown、图片选择／导出操作与费用计量。llm尚未分发瀑布，不能在发送前改写请求。任务状态只以[任务队列](task.md)为准。

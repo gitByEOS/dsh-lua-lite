@@ -16,7 +16,7 @@ end
 
 return {
     inject = { session = true, session_persistence = true, agent = true, subagent = true,
-        llm = true, permission_policy = true, tools = true, compaction = true, jobs = false },
+        llm = true, permission_policy = true, tools = true, compaction = true, jobs = false, questions = false },
     setup = function(ctx)
         local session, model, policy = ctx.session, ctx.llm, ctx.permission_policy
         assert(type(session) == "table" and type(model) == "function" and type(policy) == "function",
@@ -55,6 +55,7 @@ return {
             if decision ~= "allow" and decision ~= "deny" and decision ~= "requires_approval" then
                 fail("invalid_permission_decision")
             end
+            if decision == "requires_approval" and request.operation == "ask_user" then decision = "deny" end
             record(turn, "permission", { operation = request.operation, decision = decision, call_id = request.call_id })
             if decision == "requires_approval" then
                 local permission = host.await("turn.permission_options")
@@ -120,13 +121,15 @@ return {
                 for _, call in ipairs(response.calls) do ids[#ids + 1] = call.id end
             end
             local output = record(turn, "model_output", { state = "succeeded",
-                output_kind = is_text(response) and "text" or "tool_calls", call_ids = ids,
+                output_kind = (is_text(response) or #response.calls == 0) and "text" or "tool_calls", call_ids = ids,
                 purpose = input.purpose, compaction_id = input.compaction_id,
                 timing = timing, source_event_seqs = host.array({ attempt.input_seq }),
+                usage = type(response) == "table" and response.usage or nil,
                 _private = { response = response } })
             if input.purpose == "conversation" then
                 turn.model_input_seq, turn.model_output_seq = attempt.input_seq, output.seq
             end
+            if type(response) == "table" and #response.calls == 0 then return response.text end
             return response
         end
 
@@ -224,15 +227,20 @@ return {
 
         local function settle(turn)
             local is_success, result = pcall(run_model, turn)
+            local is_questions_closed, question_cleanup = pcall(function()
+                if ctx.questions then ctx.questions:expire_turn(turn) end
+            end)
             local is_model_closed, model_cleanup = pcall(host.await, "turn.model_close")
             local is_tools_closed, tool_cleanup = pcall(host.await, "turn.tool_close")
-            local is_clean = is_model_closed and is_tools_closed
+            local is_clean = is_questions_closed and is_model_closed and is_tools_closed
             local state, code, text = "succeeded", nil, nil
             if turn.state == "cancelling" then
                 state, code = "cancelled", "turn_cancelled"
             elseif not is_success or not is_clean then
                 local issue = result
-                if is_success then issue = not is_model_closed and model_cleanup or tool_cleanup end
+                if is_success then
+                    issue = not is_questions_closed and question_cleanup or not is_model_closed and model_cleanup or tool_cleanup
+                end
                 local reason = type(issue) == "table" and issue.code
                 state, code = "failed", is_text(reason) and reason or "turn_failed"
             else
@@ -301,12 +309,16 @@ return {
         local function cancel(turn)
             if not turn or turn.state ~= "running" then return false end
             turn.state = "cancelling"
+            local is_questions_closed, question_cleanup = pcall(function()
+                if ctx.questions then ctx.questions:expire_turn(turn) end
+            end)
             if turn.approval and turn.approval.state == "pending" then
                 local request = turn.approval
                 approvals[request.request_id], request.state = nil, "cancelled"
                 record(turn, "approval_resolved", { request_id = request.request_id, decision = "cancelled" })
             end
             host.await("turn.signal", { turn_id = turn.turn_id, is_interrupt = true })
+            if not is_questions_closed then error(question_cleanup, 0) end
             return true
         end
 

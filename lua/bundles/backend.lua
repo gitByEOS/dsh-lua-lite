@@ -9,6 +9,8 @@ return {
     { op = "add", id = "compaction", plugin = "compaction" },
     { op = "add", id = "tools", plugin = "tools" },
     { op = "add", id = "jobs", plugin = "jobs" },
+    { op = "add", id = "questions", plugin = "questions" },
+    { op = "add", id = "tool-questions", plugin = "tool-questions" },
     { op = "add", id = "tool-jobs", plugin = "tool-jobs" },
     { op = "add", id = "tool-bash", plugin = "tool-bash" },
     { op = "add", id = "workspace-tools", plugin = "workspace-tools" },

@@ -237,6 +237,26 @@ def _event_error(packet):
     return response.get("error") if isinstance(response, dict) else None
 
 
+def _public_usage(response):
+    usage = response.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    fields = ("input_tokens", "output_tokens", "total_tokens")
+    if any(type(usage.get(key)) is not int or not 0 <= usage[key] <= MAX_CONTEXT for key in fields):
+        return None
+    if usage["total_tokens"] < max(usage["input_tokens"], usage["output_tokens"]):
+        return None
+    result = {key: usage[key] for key in fields}
+    result["input_includes_cache"] = True
+    details = usage.get("input_tokens_details")
+    if isinstance(details, dict) and "cached_tokens" in details:
+        cached = details["cached_tokens"]
+        if type(cached) is not int or not 0 <= cached <= usage["input_tokens"]:
+            return None
+        result["cache_read_input_tokens"] = cached
+    return result
+
+
 async def _stream_responses(response):
     deltas, size = [], 0
     async for event in _server_events(response):
@@ -261,6 +281,8 @@ async def _stream_responses(response):
                 raise ModelGatewayError("model_response_incomplete")
             if suffix := text[len(prefix):]:
                 yield suffix
+            if usage := _public_usage(packet["response"]):
+                yield {"kind": "model_usage", "usage": usage}
             if batch is not None:
                 yield batch
             return

@@ -6,7 +6,7 @@ local function fail(code)
 end
 
 return {
-    inject = { agent_loop = true, agent = true, subagent = true, session_query = true, session_persistence = true, jobs = false },
+    inject = { agent_loop = true, agent = true, subagent = true, session_query = true, session_persistence = true, jobs = false, questions = false },
     setup = function(ctx)
         assert(type(ctx.agent_loop) == "function", "缺少轮次提供方")
 
@@ -80,7 +80,28 @@ return {
             return arguments
         end
 
+        local function question_service()
+            return ctx.questions or fail("questions_unavailable")
+        end
+
+        local function question_arguments(input, fields)
+            for key in pairs(input) do if not fields[key] then fail("invalid_application_input") end end
+            if type(input.request_id) ~= "string" or input.request_id == "" then fail("invalid_application_input") end
+        end
+
         local routes = {
+            list_questions = function(input)
+                for key in pairs(input) do if key ~= "session_id" then fail("invalid_application_input") end end
+                return question_service():list(input.session_id)
+            end,
+            get_question = function(input)
+                question_arguments(input, { request_id = true })
+                return question_service():get(input.request_id)
+            end,
+            respond_question = function(input)
+                question_arguments(input, { request_id = true, answers = true })
+                return question_service():respond(input.request_id, input.answers)
+            end,
             permission_options = function() return host.await("turn.host_permission_options") end,
             job_list = function(input)
                 ctx.agent:require_agent(input.session_id)
@@ -163,7 +184,7 @@ return {
                 fail("invalid_application_input")
             end
             if operation ~= "close_turns" and operation ~= "get_delegation" and operation ~= "follow_tree_events"
-                and operation ~= "permission_options"
+                and operation ~= "permission_options" and operation ~= "get_question" and operation ~= "respond_question"
                 and (type(input.session_id) ~= "string" or input.session_id == "") then
                 fail("invalid_application_input")
             end

@@ -10,15 +10,17 @@ dependencies = ["lupa>=2.8,<3"]
 
 [project.optional-dependencies]
 cli = ["httpx>=0.28.1,<0.29"]
+tui = ["httpx>=0.28.1,<0.29", "prompt-toolkit>=3.0.53,<4", "rich>=15,<16"]
 
 [project.scripts]
 dsh-lua = "dsh_lua.channels.cli:main"
+dsh-lua-tui = "dsh_lua.channels.tui:main"
 
 [tool.setuptools]
 include-package-data = false
 packages = [
     "dsh_lua", "dsh_lua.api", "dsh_lua.application", "dsh_lua.bootstrap", "dsh_lua._lua",
-    "dsh_lua.channels", "dsh_lua.channels.cli", "dsh_lua.host",
+    "dsh_lua.channels", "dsh_lua.channels.cli", "dsh_lua.channels.tui", "dsh_lua.host",
 ]
 package-dir = { "" = "src", "dsh_lua._lua" = "lua" }
 

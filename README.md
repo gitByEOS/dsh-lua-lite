@@ -8,7 +8,7 @@ DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 L
 
 ## 当前交付：可嵌入后端预览版
 
-当前构建包版本为 `0.1.0`，本次交付是可嵌入后端与 POSIX CLI 的初始实现，不是下方原规划首版的完整发布。已提供 Lua 插件装配、轮次与流式模型、工作区文件和图片工具、同批只读并行、取消、会话事实轨迹，以及可配置的模型步数上限。本地一级子代理可返回启动回执并在完成后通知父代理，CLI等待本请求的树稳定后结束。项目会话、附件、显式历史查询及可继续子代理冷恢复已交付。进程内后台任务、持久Shell与权限三态已在 macOS 安装包通过产品验收；活工作不跨重启，Linux bwrap 仍无实机，TUI仍未交付。任务状态以[任务队列](docs/task.md)为准。
+当前构建包版本为 `0.1.0`，本次交付是可嵌入后端与 POSIX CLI 的初始实现，不是下方原规划首版的完整发布。已提供 Lua 插件装配、轮次与流式模型、工作区文件和图片工具、同批只读并行、取消、会话事实轨迹，以及可配置的模型步数上限。本地一级子代理可返回启动回执并在完成后通知父代理，CLI等待本请求的树稳定后结束。项目会话、附件、显式历史查询及可继续子代理冷恢复已交付。进程内后台任务、持久Shell与权限三态已在 macOS 安装包通过产品验收；活工作不跨重启，Linux bwrap 仍无实机；独立非全屏TUI已提供本地输入、历史、预览、工具／子代理状态、审批与取消切片，尚非全部研究需求。任务状态以[任务队列](docs/task.md)为准。
 
 ### 本地安装与运行
 
@@ -35,6 +35,25 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 工具并发默认 10，可用 `--max-parallel-tool-calls 1` 或 `DSH_MAX_PARALLEL_TOOL_CALLS=1` 调整；参数优先，非法值在模型请求前拒绝。每批 64 调用预算独立于并发容量，同批写操作仍与前后读取隔离。可信嵌入调用方通过 `ApplicationSpec(max_parallel_tool_calls=10, tool_modules={"tools.probe": "..."})` 传入应用级源码快照，模块必须是非空 UTF-8 和逻辑 Lua 名称；不从工作区加载代码。常驻进程复用不复用调用的 Lua state 或模块缓存，能力与取消边界见[工具设计](docs/designs/D-TL-001-parallel-tools.md)。此切片验收状态以契约执行记录为准。
 
 预览版已验证的切片和证据见[CLI 契约](tests/contracts/cli_contract.md)、[工具契约](tests/contracts/tools_contract.md)。首版全量门禁仍有未实现的验收锚点，不能以预览提交代替发布验收。
+
+### 独立终端界面
+
+```sh
+python3 -m pip install 'dist/dsh_lua-0.1.0-py3-none-any.whl[tui]'
+# 沿用DSH_BASE_URL、MODEL、EFFORT与DSH_API_KEY环境，令牌不进入命令行
+DSH_LUA_HOME=/private/path/dsh-lua dsh-lua-tui --workspace /path/to/workspace \
+  --permission-mode read-only --approval-tool read_file
+# 无需模型环境，只读查看已有项目
+DSH_LUA_HOME=/private/path/dsh-lua dsh-lua-tui --project <project_id> --session <session_id>
+```
+
+需要POSIX交互终端；执行模式先筛选并确认模型，确认前不装配业务；也可用`--models-file /private/path/models.json`选择不同连接，同名模型按稳定候选区分，凭据只引用环境变量。只读`--project`不要求模型或令牌。最底部statusline显示实际模型、声明窗口、权限、真实状态与耗时；标准Responses用量经过公开事实校验后才显示比例，无usage时显示不可用，不估token或费用。
+
+聊天内以`/`发现命令：`/help`帮助、`/tasks`后台任务与独立输出、`/agents`当前树、`/ask`工具确认及问题回答、`/history`会话预览、`/resume`选择根会话续聊或`/resume <session_id>`直接选择，`/new`新根、`/stop`只停选定轮次、`/quit`确认后收尾退出。Tab补全，模糊候选先补全再明确执行，未知命令不发模型；`//`转义为普通文本。Enter发送，Ctrl+J换行，终端粘贴不执行；Esc仅隐藏Pop／候选，Ctrl+C只取消当前轮。已提交正文像日志一样追加到终端主屏幕回滚，预览／Pop／输入／statusline只在固定上界16行底带重画；不进入备用屏幕、不启用鼠标上报，滚轮、拖选和右键留给终端，应用不读取屏幕选区或写剪贴板。Pop返回保留草稿和光标；PageUp／PageDown只翻底带详情，正文历史由终端滚动。历史仅正向页，子会话只能看，明确继续根并提交文本才开新turn。
+
+工具过程显示实际命令／文件目标，结果区分标准输出、标准错误、退出码和错误原因；长结果有界截断，敏感值与控制序列不进入可见详情。工具确认默认拒绝，显式允许不扩大文件硬权限；通用`ask_user`由Lua服务提供单选、多选、文本答案，问题与授权独立，取消后旧答复失效。多选用空格勾选、Enter提交；模型子代理目前不能直接等待用户问题。后台Job随普通轮次结束继续，仅在底部statusline显示任务摘要，不触发“正在处理”；详情通过`/tasks`查看，释放／退出会收尾，重启不复活旧Job。极小终端显示尺寸提示且禁止不可见确认。
+
+TUI直接嵌入同一Lua后端，不启动或导入CLI控制器。当前不含Markdown富渲染、全文搜索、图片选择、导出按钮、动态切模型／权限或长期服务；候选文件字段见[终端功能](docs/features/tui.md)，安装版真实PTY、轻量Pop与视觉证据见[TUI契约](tests/contracts/tui_contract.md)。
 
 ### 显式配置工具审批
 

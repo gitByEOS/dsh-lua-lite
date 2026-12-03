@@ -41,6 +41,14 @@ local function target(call)
     return value
 end
 
+local function display(call)
+    if type(call.arguments) ~= "table" then return nil end
+    local field = call.name == "bash" and "command" or file_tools[call.name]
+    local value = field and call.arguments[field]
+    if type(value) ~= "string" or not utf8.len(value) then return nil end
+    return utf8.len(value) > 1024 and value:sub(1, utf8.offset(value, 1025) - 1) .. "…" or value
+end
+
 local function start(call, options, source_seq)
     local descriptor, access = options.registry:get(options.context, call.name), options.access(call.name)
     if not descriptor then return failed("unknown_tool") end
@@ -50,7 +58,7 @@ local function start(call, options, source_seq)
     if not options.is_running() then return nil end
     if not is_allowed then return failed("permission_denied") end
     if descriptor.executor.kind == "lua" then options.bind_native(call) end
-    options.record("tool_started", { call_id = call.id, name = call.name,
+    options.record("tool_started", { call_id = call.id, name = call.name, display = display(call),
         source_event_seqs = host.array({ source_seq }) })
     options.checkpoint()
     host.await("turn.tool_start", { id = call.id, name = call.name, executor = descriptor.executor, arguments = call.arguments })
@@ -61,7 +69,7 @@ function Batch.run(calls, options)
     local images, sources = {}, {}
     local function finish(index, result, measured)
         results[index] = result
-        options.record("tool_result", { call_id = calls[index].id, name = calls[index].name, result = result,
+        options.record("tool_result", { call_id = calls[index].id, name = calls[index].name, display = display(calls[index]), result = result,
             timing = options.timing(measured), source_event_seqs = host.array({ sources[index] }),
             _private = images[index] and { images = images[index] } or nil })
     end
@@ -74,7 +82,7 @@ function Batch.run(calls, options)
         finish(index, outcome.result, outcome.timing)
     end
     for index, call in ipairs(calls) do
-        sources[index] = options.record("tool_queued", { call_id = call.id, name = call.name, target = target(call),
+        sources[index] = options.record("tool_queued", { call_id = call.id, name = call.name, target = target(call), display = display(call),
             source_event_seqs = host.array({ options.source_seq() }) }).seq
     end
     for index, call in ipairs(calls) do

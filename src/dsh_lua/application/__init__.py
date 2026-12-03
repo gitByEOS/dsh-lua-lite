@@ -243,7 +243,18 @@ class Application:
             self._native_calls[task] = source
             try:
                 invocation = asyncio.create_task(runtime.invoke("execute_tool", runtime.encode(payload), driver.dispatch))
-                return await _settle(invocation)
+                try:
+                    return await asyncio.shield(invocation)
+                except asyncio.CancelledError:
+                    # 工具取消先通知所属轮次，再排空Lua等待，避免遗留原生协程。
+                    cancelled = asyncio.create_task(runtime.invoke("cancel_turn", runtime.encode({
+                        "session_id": driver.identity["session_id"], "turn_id": driver.identity["turn_id"],
+                    }), self._control_host))
+                    try:
+                        await _settle(cancelled)
+                    finally:
+                        await _settle(invocation)
+                    raise
             finally:
                 self._native_calls.pop(task, None)
         if operation == "native_settled":

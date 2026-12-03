@@ -50,3 +50,5 @@
 | 2026-11-27 | AC-TL-014–025 | 旧安装红测复现 | `/tmp/dsh-lua-verify`：含 CLI 新验收共 31 项，29 失败、2 通过；旧写屏障与重复 ID 已满足。默认 10 未到屏障；缺公开参数；64 调用失败，65 错误码仍为 invalid_tool_batch；不计新安装通过 |
 | 2026-11-27 | AC-TL-014–025 | 安装包切片通过 | 主代理从隔离候选源码构建安装，验证默认 10／单槽、补位、同批写屏障、PID 复用与调用级 Lua／require 隔离、应用模块快照、取消隔离、独立能力单槽及编辑替换、64／65 和非法配置。完整已实现回归 117 项、41 子测试通过，含双端实际发布入口文本对照；五组 Lua 5.4 回归通过。55 个已实现 AC 匹配，首版全量 116 项仍缺 61；AC-TL-004 不计通过 |
 | 2026-11-27 | worker 故障内部单测 | 5 项通过 | `tests/unit/test_tool_pool.py` 验证异常不重放、失控 Lua 超时、重复取消启动、关闭占用及排队、已发布写入超时后先回收旧 PID 再推进新调用；日志 `/tmp/dsh-lua-task009.iUtrhw/tests.log` |
+| 2026-12-02 | AC-TL-001–011、013 | TUI公开展示变更后回归通过 | 安装冻结wheel，工具／权限／持久Shell／子代理四文件92项通过，105.32秒；`/tmp/dsh-lua-tui-feedback-tools-fixed.log`。首次TL005装配失败在旧包同样复现，空注册表探针漏移除新tool-questions，只补隔离项，副本／排序／重名原断言不变；初始失败保留`/tmp/dsh-lua-tui-feedback-tools-regression.log`及旧包对照日志 |
+| 2026-12-02 | AC-TL-012、014–025 | 公开展示变更后工具池回归通过 | 工具池与图片CLI节点30通过、15.14秒，`/tmp/dsh-lua-tui-feedback-tool-pool-final.log`；首次图片节点未设安装CLI入口而失败，显式DSH_LUA_EXECUTABLE绑定独立安装命令后复验，原断言不变 |

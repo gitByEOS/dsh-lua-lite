@@ -13,6 +13,8 @@ return {
         compaction = require("plugins.compaction"),
         tools = require("plugins.tools"),
         jobs = require("plugins.jobs"),
+        questions = require("plugins.questions"),
+        ["tool-questions"] = require("plugins.tool_questions"),
         ["tool-jobs"] = require("plugins.tool_jobs"),
         ["tool-bash"] = require("plugins.tool_bash"),
         ["workspace-tools"] = require("plugins.workspace_tools"),
