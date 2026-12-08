@@ -1,0 +1,337 @@
+"""本机Agent工作台：启动已安装CLI并观察公开流，不承接智能体业务。"""
+
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+import uuid
+
+
+PAGE = Path(__file__).with_name("index.html")
+MAX_REQUEST = 64 * 1024
+MAX_FRAME = 8 * 1024 * 1024
+MAX_LOG = 32 * 1024 * 1024
+_SECRET = re.compile(r"api.?key|authorization|password|secret|credential|access.?token|refresh.?token|_private", re.I)
+
+
+class RequestError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def public_value(value, secrets=()):
+    if isinstance(value, dict):
+        return {key: "[已隐藏]" if _SECRET.search(key) else public_value(item, secrets)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [public_value(item, secrets) for item in value]
+    if not isinstance(value, str):
+        return value
+    for secret in secrets:
+        value = value.replace(secret, "[已隐藏]")
+    return re.sub(r"(?i)Bearer\s+[a-z0-9._~+/=-]+", "Bearer [已隐藏]", value)
+
+
+class Run:
+    def __init__(self, manager, payload):
+        self.id = uuid.uuid4().hex
+        self.path = manager.logs / (self.id + ".jsonl")
+        self.records = []
+        self.state = "running"
+        self.exit_code = None
+        self.is_forced = False
+        self._bytes = 0
+        self._lock = threading.Lock()
+        self._stop_lock = threading.Lock()
+        self._secrets = manager.secrets
+        self._file = self.path.open("x", encoding="utf-8")
+        os.chmod(self.path, 0o600)
+        command = [str(manager.cli), "run", "--workspace", str(manager.workspace),
+                   "--format", "jsonl", "--permission-mode", payload["permission_mode"]]
+        if payload["model"]:
+            command += ["--model", payload["model"]]
+        if manager.config:
+            command += ["--config", str(manager.config)]
+        command += ["--", payload["prompt"]]
+        try:
+            self.process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=manager.environment, start_new_session=True,
+            )
+        except OSError:
+            self._file.close()
+            raise RequestError("无法启动已安装CLI，请检查命令路径", 500) from None
+        self.append("bridge", {"kind": "run_started", "run_id": self.id,
+                               "workspace": str(manager.workspace), "model": payload["model"],
+                               "permission_mode": payload["permission_mode"]})
+        self.thread = threading.Thread(target=self._collect, daemon=True)
+        self.thread.start()
+
+    def append(self, channel, frame):
+        with self._lock:
+            record = {"arrival_index": len(self.records), "received_at": time.time_ns() // 1_000_000,
+                      "channel": channel, "frame": public_value(frame, self._secrets)}
+            line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+            size = len(line.encode("utf-8"))
+            limit = MAX_LOG if channel == "bridge" else MAX_LOG - 8192
+            if self._bytes + size > limit:
+                raise RequestError("日志超过32MiB，运行已停止，当前日志不完整")
+            self._file.write(line)
+            self._file.flush()
+            self._bytes += size
+            self.records.append(record)
+            if channel == "bridge" and frame.get("kind") == "bridge_error":
+                self.state = "stopping"
+
+    def _read(self, pipe, channel):
+        try:
+            while line := pipe.readline(MAX_FRAME + 1):
+                if len(line) > MAX_FRAME:
+                    raise RequestError("单帧超过8MiB，运行已停止，当前日志不完整")
+                text = line.decode("utf-8", errors="replace").rstrip("\r\n")
+                frame = {"kind": "diagnostic", "text": text}
+                if channel == "stdout":
+                    try:
+                        frame = json.loads(text)
+                        if not isinstance(frame, dict):
+                            raise ValueError
+                    except (ValueError, RecursionError):
+                        raise RequestError("CLI输出不是JSONL对象，运行已停止") from None
+                self.append(channel, frame)
+        except (RequestError, OSError) as error:
+            # 预留的终态预算用于错误事实，不以截断日志冒充完整记录。
+            self.append("bridge", {"kind": "bridge_error", "text": str(error)})
+            self.signal(signal.SIGKILL)
+        finally:
+            pipe.close()
+
+    def _collect(self):
+        readers = [threading.Thread(target=self._read, args=(pipe, channel), daemon=True)
+                   for pipe, channel in ((self.process.stdout, "stdout"), (self.process.stderr, "stderr"))]
+        for reader in readers:
+            reader.start()
+        code = self.process.wait()
+        for reader in readers:
+            reader.join()
+        self.append("bridge", {"kind": "process_exit", "exit_code": code, "is_forced": self.is_forced})
+        with self._lock:
+            self.exit_code = code
+            self.state = "finished"
+            self._file.close()
+
+    def signal(self, number):
+        try:
+            os.killpg(self.process.pid, number)
+        except ProcessLookupError:
+            pass
+
+    def stop(self):
+        with self._stop_lock:
+            if self.process.poll() is not None:
+                return
+            self.signal(signal.SIGINT)
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.is_forced = True
+                self.signal(signal.SIGTERM)
+                try:
+                    self.process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.signal(signal.SIGKILL)
+                    self.process.wait(timeout=2)
+
+    def snapshot(self, after):
+        with self._lock:
+            records = self.records[after:after + 500]
+            return {"run_id": self.id, "records": records, "cursor": after + len(records),
+                    "state": self.state, "exit_code": self.exit_code, "total": len(self.records)}
+
+
+class Manager:
+    def __init__(self, cli, workspace, logs, config=None, environment=None):
+        self.cli = Path(cli).expanduser().resolve(strict=True)
+        self.workspace = Path(workspace).expanduser().resolve(strict=True)
+        if not self.cli.is_file() or not os.access(self.cli, os.X_OK) or not self.workspace.is_dir():
+            raise ValueError("请指定可执行的已安装CLI和有效工作区")
+        self.config = Path(config).expanduser().resolve(strict=True) if config else None
+        if self.config and not self.config.is_file():
+            raise ValueError("装配文件必须是普通文件")
+        self.logs = Path(logs).expanduser().resolve()
+        self.logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.environment = dict(os.environ if environment is None else environment)
+        self.environment.pop("PYTHONPATH", None)
+        self.environment.setdefault("DSH_LUA_HOME", str(self.logs / "home"))
+        self.secrets = tuple(value for key, value in self.environment.items()
+                             if _SECRET.search(key) and len(value) >= 4)
+        self.runs = {}
+        self._lock = threading.Lock()
+
+    def settings(self):
+        with self._lock:
+            runs = list(self.runs.values())
+        return {"cli": str(self.cli), "workspace": str(self.workspace),
+                "config": str(self.config) if self.config else None,
+                "model": self.environment.get("MODEL", ""),
+                "runs": [run.snapshot(0) | {"records": []} for run in runs]}
+
+    def start(self, payload):
+        if not isinstance(payload, dict) or set(payload) != {"prompt", "model", "permission_mode"}:
+            raise RequestError("请提供提示词、模型与权限")
+        if any(not isinstance(value, str) or "\x00" in value for value in payload.values()):
+            raise RequestError("运行参数必须是有效文本")
+        if not payload["prompt"].strip() or len(payload["prompt"]) > 32_000 or len(payload["model"]) > 300:
+            raise RequestError("提示词不能为空，且必须在长度限制内")
+        if payload["permission_mode"] not in {"read-only", "workspace-write"}:
+            raise RequestError("只允许只读或工作区可写权限")
+        with self._lock:
+            if any(run.state != "finished" for run in self.runs.values()):
+                raise RequestError("已有运行尚未结束，请先停止或等待", 409)
+            run = Run(self, payload)
+            self.runs[run.id] = run
+            return {"run_id": run.id}
+
+    def require(self, identifier):
+        if not re.fullmatch(r"[a-f0-9]{32}", identifier) or identifier not in self.runs:
+            raise RequestError("找不到本进程的运行记录", 404)
+        return self.runs[identifier]
+
+    def close(self):
+        for run in list(self.runs.values()):
+            run.stop()
+            run.thread.join(timeout=10)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "AgentWorkbench/1"
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, data, content_type="application/json; charset=utf-8"):
+        if not isinstance(data, bytes):
+            data = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def guard(self, mutation=False):
+        host = f"127.0.0.1:{self.server.server_port}"
+        if self.headers.get("Host") != host:
+            raise RequestError("仅允许本机同源访问", 403)
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != "http://" + host:
+            raise RequestError("拒绝跨站访问", 403)
+        if mutation and self.headers.get("X-Agent-Workbench") != "1":
+            raise RequestError("请从工作台发起操作", 403)
+
+    def do_GET(self):
+        try:
+            self.guard()
+            url = urlsplit(self.path)
+            if url.path in {"/", "/index.html"}:
+                self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+                return
+            if url.path == "/api/settings":
+                self.reply(200, self.server.manager.settings())
+                return
+            match = re.fullmatch(r"/api/runs/([a-f0-9]{32})/(events|log)", url.path)
+            if not match:
+                raise RequestError("页面或记录不存在", 404)
+            run = self.server.manager.require(match[1])
+            if match[2] == "log":
+                self.reply(200, run.path.read_bytes(), "application/x-ndjson; charset=utf-8")
+                return
+            try:
+                after = int(parse_qs(url.query).get("after", ["0"])[0])
+            except ValueError:
+                raise RequestError("日志游标必须是非负整数") from None
+            if after < 0 or after > len(run.records):
+                raise RequestError("日志游标超出范围")
+            self.reply(200, run.snapshot(after))
+        except RequestError as error:
+            self.reply(error.status, {"error": str(error)})
+
+    def do_POST(self):
+        try:
+            self.guard(mutation=True)
+            length = self.headers.get("Content-Length", "")
+            if not length.isdecimal() or not 0 < int(length) <= MAX_REQUEST:
+                raise RequestError("请求大小必须在64KiB内", 413)
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                raise RequestError("仅接受JSON请求")
+            try:
+                payload = json.loads(self.rfile.read(int(length)))
+            except (ValueError, RecursionError):
+                raise RequestError("请求不是有效JSON") from None
+            if self.path == "/api/run":
+                self.reply(201, self.server.manager.start(payload))
+                return
+            match = re.fullmatch(r"/api/runs/([a-f0-9]{32})/stop", self.path)
+            if not match or payload != {}:
+                raise RequestError("操作不存在", 404)
+            run = self.server.manager.require(match[1])
+            run.stop()
+            self.reply(200, {"run_id": run.id, "is_forced": run.is_forced})
+        except RequestError as error:
+            self.reply(error.status, {"error": str(error)})
+
+
+class WorkbenchServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, manager, port=0):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.manager = manager
+
+    def server_close(self):
+        self.manager.close()
+        super().server_close()
+
+
+def _parser():
+    parser = argparse.ArgumentParser(prog="dsh-lua-workbench", description="在浏览器运行任务并检查逐步上下文")
+    parser.add_argument("--cli", type=Path, default=Path(sys.executable).with_name("dsh-lua"),
+                        help="固定的CLI路径，默认同一安装环境")
+    parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="任务所在工作区")
+    parser.add_argument("--config", type=Path, help="固定的显式JSON装配文件")
+    parser.add_argument("--logs", type=Path, default=Path(".claude/agent-workbench"), help="公开日志保存目录")
+    parser.add_argument("--port", type=int, default=0, help="本机监听端口，默认自动分配")
+    return parser
+
+
+def main(argv=None):
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        manager = Manager(args.cli, args.workspace, args.logs, args.config)
+        with WorkbenchServer(manager, args.port) as server:
+            print(f"打开 http://127.0.0.1:{server.server_port}/", flush=True)
+            print("默认只读；模型及凭据继承启动环境，Ctrl+C停止本工作台启动的运行", flush=True)
+            server.serve_forever(poll_interval=.2)
+    except KeyboardInterrupt:
+        return 0
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -41,6 +41,7 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 首次按上面同步并激活；新终端只需`source .venv/bin/activate`。日常直接运行：
 
 ```sh
+dsh-lua-workbench --workspace "$PWD"
 dsh-lua-tui --workspace "$PWD"
 ```
 
@@ -84,6 +85,16 @@ TUI直接嵌入同一Lua后端，不启动或导入CLI控制器。当前不含Ma
 ```
 
 顶层只接受 `user_overlay`、`caller_overlay`，调用方层最后生效；已知工具可选 `allow`、`deny`、`requires_approval`，未列项保留默认策略。CLI 不读取 stdin 答复待审操作：`ask` 由渠道拒绝，`never` 由策略路径直接拒绝；两者都不扩大 `--permission-mode` 的文件边界。文件须为不超过 1 MiB 的 UTF-8 JSON 普通文件，无效装配在模型请求前拒绝。新增配置与 TUI 前验收边界见[核验记录](docs/upstream/tui-readiness.md)。
+
+### Agent工作台
+
+`channels/agent_workbench`是本项目代理观察运行的工作入口，安装后可在任意工作区启动：
+
+```sh
+dsh-lua-workbench --workspace /path/to/workspace
+```
+
+打开打印的本机网址，提交任务、检查模型／工具／子代理／团队及缓存命中，或导入已有JSONL日志。默认调用同一安装环境的`dsh-lua`，需要其他版本时显式`--cli /path/to/dsh-lua`；页面随包安装，不依赖源码测试目录。工作台保留CLI桥接，不是第二套Agent后端或远程Web服务，权限与停止沿CLI，详细用法见[工作台指南](tests/e2e/README.md)。
 
 ### 团队任务与调试
 
@@ -136,6 +147,7 @@ src/dsh_lua/
   channels/
     cli/            独立命令入口、文本流与 JSONL 编码
     tui/            独立终端入口、控制器、视图模型与渲染
+    agent_workbench/ 本机工作台、CLI桥接与公开上下文页面
 docs/
   upstream/         移植映射与上游同步记录
   designs/          设计取舍（D）
@@ -160,6 +172,7 @@ tests/
 | 权限三态 | [D-PM-001](docs/designs/D-PM-001-sandbox-presets.md) | [权限](docs/features/permission.md) | [权限契约](tests/contracts/permission_contract.md) |
 | 上下文切换 | [D-CP-001](docs/designs/D-CP-001-same-session-context-switch.md) | [上下文切换](docs/features/compaction.md) | [压缩契约](tests/contracts/compaction_contract.md) |
 | 终端界面 | [D-UI-001](docs/designs/D-UI-001-event-driven-tui.md) | [终端界面](docs/features/tui.md) | [终端界面契约](tests/contracts/tui_contract.md) |
+| Agent工作台 | [D-AW-001](docs/designs/D-AW-001-agent-workbench.md) | [Agent工作台](docs/features/agent-workbench.md) | [工作台契约](tests/contracts/agent_workbench_contract.md) |
 
 ## 交付顺序
 

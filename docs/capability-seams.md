@@ -59,6 +59,7 @@ flowchart LR
   end
 
   subgraph Entry["调用入口与宿主"]
+    workbench["dsh-lua-workbench<br/>本机工作入口 · 运行／上下文／日志"]
     cli["dsh-lua run（POSIX）<br/>文本／JSONL · SIGINT · 写出超时"]
     tui["dsh-lua-tui（POSIX）<br/>主屏幕追加打印 · 非全屏底带 · 树观察 · 审批"]
     python["Python 嵌入<br/>提交轮次 · 观察流 · 独立等待终态"]
@@ -66,6 +67,7 @@ flowchart LR
     transport["模型传输<br/>文本与工具调用 · HTTP SSE"]
     worker["独立 Lua worker<br/>同批只读并行 · 工作区文件原语"]
     shell["Shell宿主原语<br/>持久Bash · 系统文件效果沙箱"]
+    workbench -.-> cli
     cli -.-> python
     tui -.-> python
     python -.-> bridge
@@ -102,6 +104,7 @@ flowchart LR
 | Cordis 装配与有序更新 | 更新由 Lua Loader 显式驱动，不等于自动热重载 |
 | Lua 轮次、项目 SQLite 会话、模型流与人工审批 | 嵌入方可答复审批；非交互 CLI 拒绝待审请求。`--session` 恢复根会话；子会话 id 不能 `start_turn` |
 | 安装版 POSIX CLI | 已通过真实管道首帧、中断与写出超时的切片验收，未通过首版全量验收 |
+| [Agent工作台](features/agent-workbench.md) | `channels/agent_workbench`提供本机工作入口，标准库HTTP桥接已安装CLI；不直接嵌入后端，不新增业务循环或远程App Server |
 | [行为与耗时轨迹](designs/D-CL-002-time-trace.md) | 从会话事实投影步骤、文件目标、许可、结果和耗时，按 seq／调用 ID 核对；不含供应商首 token、历史存储或界面 |
 | [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码。用户附图与读图写入同一对象库，公开轨迹只有摘要 |
 | Lua 工具注册与执行 | 按服务域发现工具，模型按原调用顺序收到结果；默认 10 槽滚动并发、独立 64 调用预算与常驻 worker 已通过安装包切片验收 |

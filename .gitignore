@@ -13,3 +13,6 @@ dist/
 .env
 .env.*
 !.env.example
+
+# 浏览器验收留痕
+/e2e/

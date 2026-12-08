@@ -1,0 +1,1955 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Agent工作台 · 运行与上下文</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #111214;
+        --panel: #17191c;
+        --line: #2a2d32;
+        --text: #dedfe2;
+        --muted: #858b95;
+        --cyan: #68c8d2;
+        --orange: #d8a568;
+        --green: #8ec99b;
+        --red: #ed8587;
+        --left: 45%;
+        font:
+          13px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        height: 100vh;
+        overflow: hidden;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select {
+        border: 1px solid var(--line);
+        background: #202329;
+        border-radius: 6px;
+        padding: 5px 10px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #2b3038;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      button.primary {
+        background: #315f58;
+        border-color: #41796e;
+      }
+      button.danger {
+        color: var(--red);
+      }
+      input,
+      textarea {
+        background: #101215;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 6px 9px;
+        min-width: 0;
+      }
+      input:focus,
+      textarea:focus,
+      button:focus-visible,
+      select:focus-visible {
+        outline: 1px solid var(--cyan);
+        outline-offset: 1px;
+      }
+      input[type="checkbox"] {
+        accent-color: var(--cyan);
+      }
+      header {
+        height: 52px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        padding: 0 18px;
+        gap: 10px;
+      }
+      .brand {
+        font-weight: 600;
+        font-size: 15px;
+        white-space: nowrap;
+      }
+      .brand small {
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 400;
+        margin-left: 8px;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .status {
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .status[data-state="running"] {
+        color: var(--cyan);
+      }
+      .status[data-state="failed"] {
+        color: var(--red);
+      }
+      .status[data-state="succeeded"] {
+        color: var(--green);
+      }
+      .file-input {
+        display: none;
+      }
+      .settings {
+        border-bottom: 1px solid var(--line);
+        background: #15171a;
+      }
+      .settings summary {
+        padding: 8px 18px;
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .settings-body {
+        padding: 0 18px 13px;
+        display: grid;
+        grid-template-columns: minmax(240px, 1fr) 220px 160px;
+        gap: 9px 14px;
+      }
+      .settings-body label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .settings-body .prompt {
+        grid-row: span 2;
+      }
+      .prompt textarea {
+        resize: vertical;
+        min-height: 76px;
+        height: 76px;
+      }
+      .paths {
+        grid-column: 2/4;
+        font:
+          11px/1.7 ui-monospace,
+          SFMono-Regular,
+          monospace;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--muted);
+      }
+      .paths span {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .workspace {
+        color: #adb4be;
+      }
+      .notice {
+        display: none;
+        padding: 7px 18px;
+        background: #35252a;
+        color: #f2b0b0;
+        border-bottom: 1px solid #573b43;
+        white-space: pre-wrap;
+        max-height: 90px;
+        overflow: auto;
+      }
+      .notice.visible {
+        display: block;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(320px, var(--left)) 5px minmax(
+            380px,
+            1fr
+          );
+        height: 100%;
+        min-height: 0;
+      }
+      main {
+        height: calc(
+          100vh - 52px - var(--settings-height, 36px) -
+            var(--notice-height, 0px) - 27px
+        );
+        min-height: 120px;
+      }
+      .pane {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      .pane-head {
+        height: 46px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--line);
+        gap: 8px;
+      }
+      .pane-title {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .count {
+        color: var(--muted);
+        font:
+          11px ui-monospace,
+          monospace;
+      }
+      .search {
+        width: 165px;
+        margin-left: auto;
+        padding: 4px 8px;
+        font-size: 12px;
+      }
+      .pane-controls {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+        min-height: 35px;
+        padding: 4px 12px;
+        border-bottom: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .pane-controls button {
+        padding: 2px 7px;
+        font-size: 11px;
+      }
+      .pane-controls label {
+        white-space: nowrap;
+      }
+      .columns {
+        height: 28px;
+        display: grid;
+        grid-template-columns: 82px 96px 1fr 70px;
+        align-items: center;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--line);
+        color: #737b86;
+        font-size: 10px;
+        letter-spacing: 0.04em;
+      }
+      .scroll {
+        overflow: auto;
+        flex: 1;
+        min-height: 0;
+        scrollbar-width: thin;
+        scrollbar-color: #444950 transparent;
+      }
+      .empty {
+        padding: 70px 24px;
+        text-align: center;
+        color: var(--muted);
+      }
+      .empty .empty-icon {
+        font-size: 30px;
+        line-height: 1.4;
+        color: #56616f;
+      }
+      .empty strong {
+        display: block;
+        font-size: 14px;
+        color: #b9c1cc;
+        font-weight: 500;
+        margin: 10px 0 6px;
+      }
+      .empty p {
+        font-size: 12px;
+        max-width: 360px;
+        margin: 0 auto;
+        line-height: 1.9;
+      }
+      .entry {
+        border-bottom: 1px solid #22252a;
+      }
+      .entry.selected {
+        background: #233139;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 82px 96px minmax(0, 1fr) 70px;
+        align-items: center;
+        min-height: 31px;
+        padding: 0 12px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .row:hover,
+      .context-row:hover {
+        background: #ffffff07;
+      }
+      .row .time {
+        font:
+          10px ui-monospace,
+          SFMono-Regular,
+          monospace;
+        color: #717b89;
+      }
+      .source {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: #a2aab6;
+        font-size: 11px;
+      }
+      .source.child {
+        padding-left: 16px;
+        border-left: 1px solid #4a5460;
+        margin-left: 4px;
+      }
+      .row .summary {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        min-width: 0;
+      }
+      .chevron {
+        font-size: 13px;
+        width: 12px;
+        flex-shrink: 0;
+        color: #858e9a;
+      }
+      .type {
+        font-size: 11px;
+        flex-shrink: 0;
+        color: var(--cyan);
+      }
+      .type.tool_result {
+        color: var(--orange);
+      }
+      .summary-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: #b8bdc6;
+        font:
+          11px/1.6 ui-monospace,
+          SFMono-Regular,
+          monospace;
+      }
+      .state {
+        font-size: 10px;
+        color: var(--muted);
+        text-align: right;
+        white-space: nowrap;
+      }
+      .state.failed {
+        color: var(--red);
+      }
+      .state.succeeded {
+        color: var(--green);
+      }
+      .state.running {
+        color: var(--cyan);
+      }
+      .detail {
+        display: none;
+        background: #0e1114;
+        border-top: 1px solid #29323a;
+        padding: 10px 14px 12px 32px;
+        user-select: text;
+      }
+      .entry.open > .detail {
+        display: block;
+      }
+      .detail-top {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font:
+          10px ui-monospace,
+          monospace;
+        margin-bottom: 8px;
+        overflow: hidden;
+      }
+      .detail-top span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .detail-top button {
+        margin-left: auto;
+        font-size: 10px;
+        padding: 1px 6px;
+        flex-shrink: 0;
+      }
+      pre {
+        font:
+          11px/1.7 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        margin: 0;
+        color: #c3ccd6;
+        white-space: pre-wrap;
+        word-break: break-word;
+        max-height: 320px;
+        overflow: auto;
+      }
+      .raw-block {
+        margin-top: 10px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .raw-block summary {
+        cursor: pointer;
+        padding: 3px 0;
+      }
+      .raw-block pre {
+        padding-top: 6px;
+        color: #8c9ba9;
+      }
+      .divider {
+        background: var(--line);
+        cursor: col-resize;
+      }
+      .divider:hover {
+        background: #528388;
+      }
+      .snapshot-selector {
+        min-width: 0;
+        width: 100%;
+        font-size: 11px;
+        padding: 4px 6px;
+      }
+      .tabs {
+        display: flex;
+        gap: 0;
+        padding: 0 10px;
+        border-bottom: 1px solid var(--line);
+        height: 36px;
+        align-items: stretch;
+      }
+      .tabs button {
+        border: 0;
+        border-radius: 0;
+        background: none;
+        color: var(--muted);
+        font-size: 12px;
+        padding: 0 10px;
+      }
+      .tabs button.active {
+        color: var(--text);
+        border-bottom: 2px solid var(--cyan);
+      }
+      .usage {
+        flex: none;
+        font:
+          10px ui-monospace,
+          monospace;
+        color: #929caa;
+        white-space: nowrap;
+      }
+      .context-meta {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 14px;
+        font:
+          10px ui-monospace,
+          monospace;
+        color: #7a8796;
+        border-bottom: 1px solid var(--line);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #context-identity {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .context-row {
+        display: grid;
+        grid-template-columns: 36px 66px 83px minmax(0, 1fr);
+        align-items: center;
+        min-height: 34px;
+        padding: 0 14px;
+        cursor: pointer;
+        gap: 6px;
+      }
+      .context-index {
+        color: var(--cyan);
+        font:
+          11px ui-monospace,
+          monospace;
+        text-align: right;
+        padding-right: 5px;
+      }
+      .context-kind {
+        font-size: 11px;
+        color: #969ea9;
+        white-space: nowrap;
+      }
+      .context-name {
+        font:
+          11px ui-monospace,
+          monospace;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: #c4cbd5;
+      }
+      .context-summary {
+        font:
+          11px ui-monospace,
+          monospace;
+        color: #8a929e;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .context-entry.result .context-index {
+        color: var(--orange);
+      }
+      .context-entry.result .context-kind {
+        color: #c2a98b;
+      }
+      .context-entry.selected {
+        background: #27313a;
+      }
+      .context-entry.open > .detail {
+        display: block;
+      }
+      .context-entry {
+        border-bottom: 1px solid #282b30;
+      }
+      .team-summary {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .team-row {
+        display: grid;
+        grid-template-columns: 88px minmax(0, 1fr) 100px;
+        gap: 8px;
+        align-items: center;
+        padding: 8px 14px 3px;
+        cursor: pointer;
+      }
+      .team-state {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .team-state.completed {
+        color: var(--green);
+      }
+      .team-state.ready {
+        color: var(--cyan);
+      }
+      .team-state.claimed {
+        color: var(--orange);
+      }
+      .team-subject,
+      .team-owner {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .team-owner {
+        text-align: right;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .team-dependencies {
+        padding: 0 14px 8px 110px;
+        color: var(--muted);
+        font:
+          10px/1.7 ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+      }
+      .tools-schema {
+        padding: 15px;
+      }
+      .tools-schema h3 {
+        font-size: 12px;
+        color: var(--cyan);
+        margin: 0 0 10px;
+      }
+      .tools-schema section {
+        border-bottom: 1px solid var(--line);
+        padding: 10px 0;
+      }
+      .tools-schema details summary {
+        cursor: pointer;
+        font:
+          12px ui-monospace,
+          monospace;
+      }
+      .tools-schema details pre {
+        padding-top: 10px;
+      }
+      .bottom {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        height: 27px;
+        background: #171a1e;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        padding: 0 14px;
+        font-size: 10px;
+        color: var(--muted);
+      }
+      .bottom .accent {
+        color: var(--cyan);
+      }
+      .mobile-tabs {
+        display: none;
+      }
+      #new-records {
+        display: none;
+      }
+      .row:focus-visible,
+      .context-row:focus-visible {
+        outline: 1px solid var(--cyan);
+        outline-offset: -1px;
+      }
+      .hint {
+        font-size: 10px;
+        color: #727f8e;
+      }
+      .context-empty {
+        padding-top: 100px;
+      }
+      @media (max-width: 900px) {
+        .brand small {
+          display: none;
+        }
+        .settings-body {
+          grid-template-columns: 1fr 1fr;
+        }
+        .settings-body .prompt {
+          grid-column: 1/3;
+          grid-row: auto;
+        }
+        .paths {
+          grid-column: 1/3;
+        }
+        .layout {
+          display: block;
+        }
+        .divider {
+          display: none;
+        }
+        .pane {
+          height: 100%;
+        }
+        .mobile-tabs {
+          display: flex;
+          gap: 5px;
+        }
+        .mobile-tabs button {
+          font-size: 10px;
+          padding: 3px 6px;
+        }
+        .pane.mobile-hidden {
+          display: none;
+        }
+        header {
+          padding: 0 10px;
+          gap: 5px;
+        }
+        .brand {
+          font-size: 12px;
+        }
+        .import-label {
+          display: none;
+        }
+        .search {
+          width: 130px;
+        }
+        .context-row {
+          grid-template-columns: 28px 62px 70px minmax(0, 1fr);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">Agent工作台 <small>运行与上下文</small></div>
+      <span id="status" class="status">正在连接</span>
+      <div class="spacer"></div>
+      <div class="mobile-tabs">
+        <button id="show-timeline">运行记录</button
+        ><button id="show-context">上下文</button>
+      </div>
+      <button id="play" class="primary" disabled>▶ 播放</button
+      ><button id="stop" class="danger" disabled>■ 停止</button>
+      <button id="import">导入<span class="import-label">日志</span></button
+      ><button id="export" disabled>
+        导出<span class="import-label">日志</span>
+      </button>
+      <input
+        id="file"
+        class="file-input"
+        type="file"
+        accept=".jsonl,.json,.ndjson"
+      />
+    </header>
+    <details id="settings" class="settings" open>
+      <summary>
+        运行设置 <span id="workspace-summary" class="workspace"></span>
+      </summary>
+      <div class="settings-body">
+        <label class="prompt"
+          >提示词<textarea
+            id="prompt"
+            placeholder="例如：读取 README，运行检查，并让子代理复核结果"
+          ></textarea>
+        </label>
+        <label
+          >模型<input id="model" placeholder="继承 MODEL 环境变量"
+        /></label>
+        <label
+          >文件权限<select id="permission">
+            <option value="read-only">只读</option>
+            <option value="workspace-write">工作区可写</option>
+          </select></label
+        >
+        <div class="paths">
+          <span id="cli-path"></span><span id="config-path"></span>
+        </div>
+      </div>
+    </details>
+    <div id="notice" class="notice" role="alert"></div>
+    <main>
+      <div class="layout" id="layout">
+        <section class="pane" id="timeline-pane">
+          <div class="pane-head">
+            <span class="pane-title">运行记录</span
+            ><span id="record-count" class="count">0</span
+            ><input
+              id="search"
+              class="search"
+              placeholder="筛选消息、工具或来源"
+              aria-label="筛选运行记录"
+            />
+          </div>
+          <div class="pane-controls">
+            <label><input type="checkbox" id="follow" checked /> 跟随最新</label
+            ><button id="new-records">查看新增</button
+            ><span class="spacer"></span
+            ><span class="hint">按出现顺序 · 子代理缩进</span>
+          </div>
+          <div class="columns">
+            <span>时间</span><span>来源</span><span>类型 / 摘要</span
+            ><span style="text-align: right">状态</span>
+          </div>
+          <div id="timeline" class="scroll">
+            <div class="empty">
+              <div class="empty-icon">⌘</div>
+              <strong>把运行过程摊开来看</strong>
+              <p>
+                输入提示词并点击播放，或导入现有 JSONL 日志<br />消息、命令和子代理按出现顺序排列
+              </p>
+            </div>
+          </div>
+        </section>
+        <div
+          id="divider"
+          class="divider"
+          role="separator"
+          aria-label="调整上下文宽度"
+          tabindex="0"
+        ></div>
+        <section class="pane mobile-hidden" id="context-pane">
+          <div class="pane-head">
+            <span class="pane-title">上下文</span
+            ><span id="context-count" class="count">0</span
+            ><span class="spacer"></span
+            ><label class="hint"
+              ><input id="context-follow" type="checkbox" checked />
+              跟随最新步骤</label
+            >
+          </div>
+          <div class="pane-controls">
+            <select
+              id="snapshot"
+              class="snapshot-selector"
+              aria-label="选择会话与模型步骤"
+            >
+              <option value="">尚无模型输入</option>
+            </select>
+          </div>
+          <div class="tabs">
+            <button data-tab="messages" class="active">消息</button
+            ><button data-tab="tools">工具定义</button
+            ><button data-tab="raw">原始事件</button
+            ><button data-tab="team">团队任务</button>
+          </div>
+          <div id="context-meta" class="context-meta">
+            <span id="context-identity">只展示公开模型输入，不读取私有载荷</span>
+            <span id="usage" class="usage"></span>
+          </div>
+          <div id="context" class="scroll">
+            <div class="empty context-empty">
+              <strong>查看某一步实际送入的上下文</strong>
+              <p>
+                选中左侧模型步骤或工具<br />这里会按输入顺序列出消息、工具调用与结果
+              </p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer class="bottom">
+      <span id="connection">本机连接</span><span id="run-label">尚未运行</span
+      ><span class="spacer"></span><span id="stats"></span
+      ><span class="accent">公开事件 · 不估算 Token</span>
+    </footer>
+    <script id="projection">
+      /* 同一公开事实供时间流与上下文快照使用，回放不重建私有模型输入。 */
+      (function (global) {
+        "use strict";
+        const labels = {
+          accepted: "接纳",
+          turn_accepted: "接纳",
+          input: "用户",
+          assistant: "回复",
+          inbox: "通知",
+          model_input: "模型输入",
+          model_output: "模型返回",
+          tool_queued: "工具",
+          tool_started: "工具",
+          tool_result: "工具结果",
+          terminal: "轮次结束",
+          preview: "回复预览",
+          "subagent/catalog": "子代理",
+          "subagent/descriptor": "子配置",
+          "subagent/activation_created": "子运行",
+          process_exit: "进程退出",
+          diagnostic: "诊断",
+          run_started: "开始",
+          bridge_error: "连接错误",
+        };
+        const states = {
+          queued: "排队",
+          running: "运行中",
+          succeeded: "完成",
+          failed: "失败",
+          cancelled: "已取消",
+        };
+        const text = (value) =>
+          typeof value === "string" ? value : JSON.stringify(value ?? "");
+        const clean = (value) => {
+          if (Array.isArray(value)) return value.map(clean);
+          if (value && typeof value === "object")
+            return Object.fromEntries(
+              Object.entries(value).map(([key, item]) => [
+                key,
+                /api.?key|authorization|password|secret|credential|access.?token|refresh.?token|_private/i.test(
+                  key,
+                )
+                  ? "[已隐藏]"
+                  : clean(item),
+              ]),
+            );
+          return value;
+        };
+        const tokenNumber = new Intl.NumberFormat("en-US");
+        function compactTokens(value) {
+          const unit = value >= 1e6 ? 1e6 : value >= 1e3 ? 1e3 : 1;
+          return `${Number((value / unit).toFixed(1))}${unit === 1e6 ? "M" : unit === 1e3 ? "k" : ""}`;
+        }
+        function formatUsage(usage) {
+          const unavailable = { text: "用量—", title: "本次请求未返回有效用量" };
+          const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+          if (!usage || usage.input_includes_cache !== true) return unavailable;
+          const input = usage.input_tokens, output = usage.output_tokens, total = usage.total_tokens;
+          if (![input, output, total].every(isCount) || total < Math.max(input, output)) return unavailable;
+          const hasCache = Object.hasOwn(usage, "cache_read_input_tokens");
+          const cache = usage.cache_read_input_tokens;
+          if (hasCache && (!isCount(cache) || cache > input)) return unavailable;
+          const rate = hasCache && input > 0 ? cache / input * 100 : null;
+          const percent = rate === null ? "—" : `${Math.min(cache === input ? 100 : 99.9, Math.round(rate * 10) / 10)}%`;
+          const detail = rate === null ? "不可计算" : `${Number(rate.toFixed(6))}%`;
+          return {
+            text: `入${compactTokens(input)} 出${compactTokens(output)} 缓${hasCache ? `${compactTokens(cache)}·${percent}` : "—"}`,
+            title: `输入${tokenNumber.format(input)} token；输出${tokenNumber.format(output)} token；`
+              + (hasCache ? `缓存命中${tokenNumber.format(cache)} token；输入token命中率${detail}` : "缓存命中未返回"),
+          };
+        }
+        class Store {
+          constructor() {
+            this.boards = new Map();
+            this.records = [];
+            this.rows = new Map();
+            this.snapshots = new Map();
+            this.agents = new Map();
+            this.seen = new Set();
+            this.root = null;
+            this.result = null;
+            this.exit = null;
+            this.sequence = 0;
+            this.previews = new Map();
+          }
+          ingest(input) {
+            const envelope =
+              input && input.frame
+                ? clean(input)
+                : {
+                    arrival_index: this.sequence,
+                    received_at: Date.now(),
+                    channel: "stdout",
+                    frame: clean(input),
+                  };
+            const outer = envelope.frame;
+            if (!outer || typeof outer !== "object" || Array.isArray(outer))
+              throw Error("日志行必须是JSON对象");
+            const event = outer.kind === "event" ? outer.event : outer;
+            if (!event || typeof event.kind !== "string")
+              throw Error("日志缺少事件类型");
+            const index = Number.isSafeInteger(envelope.arrival_index)
+              ? envelope.arrival_index
+              : this.sequence;
+            this.sequence = Math.max(this.sequence, index + 1);
+            const record = { ...envelope, arrival_index: index, event };
+            const identity =
+              event.seq != null
+                ? `${event.session_id}:${event.seq}`
+                : event.kind === "preview"
+                  ? `preview:${event.session_id}:${event.turn_id}:${event.stream_id}:${event.revision}`
+                  : `frame:${index}:${JSON.stringify(outer)}`;
+            if (this.seen.has(identity)) return;
+            this.seen.add(identity);
+            this.records.push(record);
+            if (event.root_session_id) this.root = event.root_session_id;
+            if (!this.root && event.kind === "accepted")
+              this.root = event.session_id;
+            if (
+              event.kind === "subagent/catalog" ||
+              event.kind === "subagent/descriptor"
+            ) {
+              this.agents.set(event.child_session_id, {
+                name: event.name || event.child_session_id?.slice(0, 8),
+                parent: event.parent_session_id,
+              });
+            }
+            if (event.kind === "team/mode" || event.kind === "team/task") {
+              const root =
+                event.teamId || event.root_session_id || event.session_id;
+              const board = this.boards.get(root) || {
+                enabled: null,
+                tasks: new Map(),
+                modeSeq: -1,
+                watermark: 0,
+              };
+              board.watermark = Math.max(board.watermark, event.event_id || 0);
+              if (
+                event.kind === "team/mode" &&
+                typeof event.enabled === "boolean" &&
+                (event.seq ?? index) > board.modeSeq
+              ) {
+                board.enabled = event.enabled;
+                board.modeSeq = event.seq ?? index;
+              }
+              const task = event.task;
+              if (
+                event.kind === "team/task" &&
+                task?.id &&
+                Number.isSafeInteger(task.revision) &&
+                task.revision > (board.tasks.get(task.id)?.task.revision ?? 0)
+              ) {
+                board.tasks.set(task.id, {
+                  task,
+                  event,
+                  time: event.time ?? null,
+                });
+              }
+              this.boards.set(root, board);
+            }
+            if (event.kind === "model_input")
+              this.snapshots.set(`${event.session_id}:${event.seq}`, {
+                id: `${event.session_id}:${event.seq}`,
+                event,
+                record,
+                output: null,
+              });
+            if (event.kind === "model_output")
+              for (const snapshot of this.snapshots.values())
+                if (
+                  snapshot.event.session_id === event.session_id &&
+                  (event.source_event_seqs || []).includes(snapshot.event.seq)
+                )
+                  snapshot.output = event;
+            if (event.kind === "result") {
+              this.result = event;
+              return;
+            }
+            if (event.kind === "process_exit") this.exit = event;
+            if (event.kind === "run_started") return;
+            let key = `event:${identity}`;
+            if (
+              ["tool_queued", "tool_started", "tool_result"].includes(
+                event.kind,
+              )
+            )
+              key = `tool:${event.session_id}:${event.turn_id}:${event.call_id}`;
+            if (event.kind === "preview") {
+              key = `preview:${event.session_id}:${event.turn_id}:${event.stream_id}`;
+              this.previews.set(`${event.session_id}:${event.turn_id}`, key);
+            }
+            if (event.kind === "terminal") {
+              const pending = this.previews.get(
+                `${event.session_id}:${event.turn_id}`,
+              );
+              if (pending) {
+                this.rows.delete(pending);
+                this.previews.delete(`${event.session_id}:${event.turn_id}`);
+              }
+            }
+            if (event.kind === "assistant") {
+              const preview = this.previews.get(
+                `${event.session_id}:${event.turn_id}`,
+              );
+              if (preview && this.rows.has(preview)) {
+                key = preview;
+                this.previews.delete(`${event.session_id}:${event.turn_id}`);
+              }
+            }
+            let row = this.rows.get(key);
+            if (!row) {
+              row = {
+                id: key,
+                order: index,
+                time: event.time ?? envelope.received_at,
+                event,
+                events: [],
+                record,
+              };
+              this.rows.set(key, row);
+            }
+            if (event.kind === "preview" && row.event.revision > event.revision)
+              return;
+            row.event = event;
+            row.events.push(event);
+          }
+          ingestLines(content) {
+            const lines = content.split(/\r?\n/).filter((line) => line.trim());
+            for (let index = 0; index < lines.length; index++) {
+              try {
+                this.ingest(JSON.parse(lines[index]));
+              } catch (error) {
+                throw Error(`第${index + 1}行：${error.message}`);
+              }
+            }
+          }
+          source(session) {
+            return session === this.root || !session
+              ? "主会话"
+              : this.agents.get(session)?.name || session.slice(0, 8);
+          }
+          isChild(session) {
+            return Boolean(session && this.root && session !== this.root);
+          }
+          list(query = "") {
+            const needle = query.toLowerCase();
+            return [...this.rows.values()]
+              .sort((a, b) => a.order - b.order)
+              .filter(
+                (row) =>
+                  !needle ||
+                  JSON.stringify(row.events).toLowerCase().includes(needle) ||
+                  this.source(row.event.session_id)
+                    .toLowerCase()
+                    .includes(needle),
+              );
+          }
+          summary(row) {
+            const e = row.event;
+            if (e.kind === "model_input")
+              return `第${e.step ?? "?"}步 · ${(e.messages || []).length}条消息 · ${(e.tools || []).length}个工具`;
+            if (e.kind === "model_output")
+              return `${e.output_kind || e.state || ""}${e.usage ? " · 已返回用量" : ""}`;
+            if (e.call_id)
+              return `${e.name || "工具"}${e.display ? " · " + e.display : ""}`;
+            if (e.kind === "subagent/catalog")
+              return e.name || e.child_session_id;
+            if (e.kind === "process_exit")
+              return `退出码 ${e.exit_code}${e.is_forced ? " · 强制回收" : ""}`;
+            return e.text || e.state || e.code || e.name || e.kind;
+          }
+          state(row) {
+            const e = row.event;
+            return (
+              e.result?.state ||
+              { tool_queued: "queued", tool_started: "running" }[e.kind] ||
+              e.state ||
+              ""
+            );
+          }
+          snapshotFor(row) {
+            const e = row.event;
+            const candidates = [...this.snapshots.values()].filter(
+              (s) =>
+                s.event.session_id === e.session_id &&
+                s.event.turn_id === e.turn_id,
+            );
+            if (e.kind === "model_input")
+              return this.snapshots.get(`${e.session_id}:${e.seq}`);
+            if (e.call_id) {
+              const match = candidates.find((s) =>
+                (s.event.messages || []).some(
+                  (m) =>
+                    (m.tool_calls || []).some((c) => c.id === e.call_id) ||
+                    m.tool_call_id === e.call_id,
+                ),
+              );
+              if (match) return match;
+            }
+            return (
+              candidates.find((s) => s.event.step === e.step) ||
+              candidates.at(-1)
+            );
+          }
+          context(snapshot) {
+            if (!snapshot) return [];
+            const rows = [],
+              names = new Map();
+            for (const message of snapshot.event.messages || [])
+              for (const call of message.tool_calls || [])
+                names.set(call.id, call.name);
+            (snapshot.event.messages || []).forEach((message, index) => {
+              const base = {
+                index: index + 1,
+                message,
+                source: message.source,
+              };
+              if (message.role === "tool") {
+                rows.push({
+                  ...base,
+                  id: `${snapshot.id}:${index}:result`,
+                  kind: "工具结果",
+                  name:
+                    names.get(message.tool_call_id) ||
+                    message.tool_call_id ||
+                    "工具",
+                  body: message.result ?? message.text ?? "",
+                  callId: message.tool_call_id,
+                  isResult: true,
+                });
+                return;
+              }
+              if (message.text || !(message.tool_calls || []).length)
+                rows.push({
+                  ...base,
+                  id: `${snapshot.id}:${index}:text`,
+                  kind:
+                    {
+                      user: "用户",
+                      assistant: "回复",
+                      developer: "规则",
+                      system: "系统",
+                    }[message.role] ||
+                    message.role ||
+                    "消息",
+                  name: message.source?.name || message.role,
+                  body: message.text || "",
+                  images: message.images,
+                });
+              (message.tool_calls || []).forEach((call, callIndex) =>
+                rows.push({
+                  ...base,
+                  id: `${snapshot.id}:${index}:call:${callIndex}`,
+                  kind: "工具调用",
+                  name: call.name || "工具",
+                  body: call.arguments ?? call.raw ?? "参数未公开",
+                  callId: call.id,
+                  isResult: false,
+                }),
+              );
+            });
+            return rows;
+          }
+          team(root = this.root) {
+            const board = this.boards.get(root);
+            const counts = {
+              completed: 0,
+              claimed: 0,
+              ready: 0,
+              waiting: 0,
+              unfinished: 0,
+            };
+            if (!board)
+              return { root, enabled: null, tasks: [], counts, watermark: 0 };
+            const tasks = [];
+            for (const record of board.tasks.values()) {
+              const task = record.task;
+              if (task.status === "deleted") continue;
+              const blockers = (task.blockedBy || []).map((id) => ({
+                id,
+                status: board.tasks.get(id)?.task.status ?? "unknown",
+              }));
+              const state =
+                task.status === "completed"
+                  ? "completed"
+                  : task.status === "in_progress"
+                    ? "claimed"
+                    : task.status === "pending"
+                      ? blockers.every((item) => item.status === "completed")
+                        ? "ready"
+                        : "waiting"
+                      : "unknown";
+              if (state in counts) counts[state]++;
+              if (task.status === "pending" || task.status === "in_progress")
+                counts.unfinished++;
+              tasks.push({
+                ...record,
+                state,
+                blockers,
+                owner: task.ownerName || task.ownerId || "未认领",
+              });
+            }
+            return {
+              root,
+              enabled: board.enabled,
+              tasks,
+              counts,
+              watermark: board.watermark,
+            };
+          }
+          serialize() {
+            return (
+              this.records
+                .map(({ event, ...record }) => JSON.stringify(record))
+                .join("\n") + "\n"
+            );
+          }
+        }
+        global.AgentWorkbench = { Store, labels, states, text, clean, formatUsage };
+      })(globalThis);
+    </script>
+    <script>
+      (function () {
+        "use strict";
+        const { Store, labels, states, text, formatUsage } = AgentWorkbench;
+        const $ = (id) => document.getElementById(id);
+        let store = new Store(),
+          runId = null,
+          cursor = 0,
+          isRunning = false,
+          selected = null,
+          selectedSnapshot = null,
+          selectedCall = null,
+          tab = "messages",
+          pollTimer = null,
+          settings = null,
+          renderPending = false;
+        const expanded = new Set(),
+          contextExpanded = new Set();
+        const element = (tag, className, value) => {
+          const node = document.createElement(tag);
+          if (className) node.className = className;
+          if (value != null) node.textContent = value;
+          return node;
+        };
+        const pretty = (value) =>
+          typeof value === "string" ? value : JSON.stringify(value, null, 2);
+        function notice(message = "") {
+          $("notice").textContent = message;
+          $("notice").classList.toggle("visible", Boolean(message));
+          measure();
+        }
+        function measure() {
+          document.documentElement.style.setProperty(
+            "--settings-height",
+            $("settings").offsetHeight + "px",
+          );
+          document.documentElement.style.setProperty(
+            "--notice-height",
+            $("notice").offsetHeight + "px",
+          );
+        }
+        function status(message, state = "") {
+          $("status").textContent = message;
+          $("status").dataset.state = state;
+        }
+        async function api(path, payload) {
+          const options =
+            payload === undefined
+              ? {}
+              : {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-Agent-Workbench": "1",
+                  },
+                  body: JSON.stringify(payload),
+                };
+          const response = await fetch(path, options);
+          const body = await response.json();
+          if (!response.ok)
+            throw Error(body.error || `请求失败 ${response.status}`);
+          return body;
+        }
+        function detail(body, raw, identity) {
+          const wrap = element("div", "detail");
+          const top = element("div", "detail-top");
+          top.append(element("span", "", identity || "公开内容"));
+          const copy = element("button", "", "复制");
+          copy.addEventListener("click", async (event) => {
+            event.stopPropagation();
+            try {
+              await navigator.clipboard.writeText(pretty(body));
+              copy.textContent = "已复制";
+            } catch {
+              notice("无法自动复制，请选中文本复制");
+            }
+          });
+          top.append(copy);
+          wrap.append(top, element("pre", "", pretty(body)));
+          if (raw) {
+            const details = element("details", "raw-block");
+            details.append(
+              element("summary", "", "公开事件 JSON"),
+              element("pre", "", pretty(raw)),
+            );
+            wrap.append(details);
+          }
+          return wrap;
+        }
+        function eventBody(row) {
+          const e = row.event;
+          if (e.kind === "tool_result") {
+            const result = e.result || {};
+            const value = result.value;
+            return [
+              result.code ? "错误：" + result.code : "",
+              typeof value === "object" && value
+                ? Object.entries(value)
+                    .map(([key, item]) => `${key}: ${pretty(item)}`)
+                    .join("\n")
+                : pretty(value ?? result),
+            ]
+              .filter(Boolean)
+              .join("\n");
+          }
+          return (
+            e.text ??
+            (e.kind === "model_input"
+              ? { messages: e.messages, tools: e.tools }
+              : e)
+          );
+        }
+        function timeLabel(value) {
+          if (value == null) return "--:--:--";
+          const date = new Date(value);
+          return Number.isNaN(date.getTime())
+            ? "未知时间"
+            : date.toLocaleTimeString("zh-CN", { hour12: false }) +
+                "." +
+                String(date.getMilliseconds()).padStart(3, "0");
+        }
+        function choose(row) {
+          selected = row.id;
+          selectedCall = row.event.call_id || null;
+          const snapshot = store.snapshotFor(row);
+          if (snapshot) {
+            selectedSnapshot = snapshot.id;
+            $("context-follow").checked = false;
+          }
+          scheduleRender();
+        }
+        function keyboardClick(node, action) {
+          node.tabIndex = 0;
+          node.setAttribute("role", "button");
+          node.addEventListener("click", action);
+          node.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              action();
+            }
+          });
+        }
+        function renderTimeline() {
+          const target = $("timeline"),
+            position = target.scrollTop;
+          const rows = store.list($("search").value);
+          const fragment = document.createDocumentFragment();
+          for (const row of rows) {
+            const e = row.event,
+              entry = element("div", "entry");
+            entry.dataset.rowId = row.id;
+            entry.classList.toggle("selected", selected === row.id);
+            entry.classList.toggle("open", expanded.has(row.id));
+            const line = element("div", "row");
+            line.append(element("span", "time", timeLabel(row.time)));
+            const source = element(
+              "span",
+              "source" + (store.isChild(e.session_id) ? " child" : ""),
+              store.source(e.session_id),
+            );
+            source.title = e.session_id || "";
+            line.append(source);
+            const summary = element("div", "summary");
+            const arrow = element(
+              "span",
+              "chevron",
+              expanded.has(row.id) ? "⌄" : "›",
+            );
+            arrow.addEventListener("click", (event) => {
+              event.stopPropagation();
+              expanded.has(row.id)
+                ? expanded.delete(row.id)
+                : expanded.add(row.id);
+              choose(row);
+            });
+            summary.append(
+              arrow,
+              element("span", "type " + e.kind, labels[e.kind] || e.kind),
+              element("span", "summary-text", store.summary(row)),
+            );
+            line.append(summary);
+            const state = store.state(row);
+            line.append(
+              element("span", "state " + state, states[state] || state),
+            );
+            keyboardClick(line, () => {
+              choose(row);
+              if (e.kind === "model_input") return;
+              expanded.has(row.id)
+                ? expanded.delete(row.id)
+                : expanded.add(row.id);
+              scheduleRender();
+            });
+            entry.append(line);
+            if (expanded.has(row.id))
+              entry.append(
+                detail(
+                  eventBody(row),
+                  row.events,
+                  `${e.session_id || ""} / ${e.turn_id || ""} / ${e.call_id || e.seq || ""}`,
+                ),
+              );
+            fragment.append(entry);
+          }
+          if (!rows.length)
+            fragment.append(
+              element(
+                "div",
+                "empty",
+                store.records.length
+                  ? "没有匹配记录"
+                  : "播放一次运行，或导入 JSONL 日志",
+              ),
+            );
+          target.replaceChildren(fragment);
+          $("record-count").textContent = String(rows.length);
+          if ($("follow").checked) target.scrollTop = target.scrollHeight;
+          else target.scrollTop = position;
+        }
+        function renderSnapshots() {
+          const list = [...store.snapshots.values()];
+          if ($("context-follow").checked && list.length)
+            selectedSnapshot = list.at(-1).id;
+          const selector = $("snapshot");
+          selector.replaceChildren();
+          if (!list.length) {
+            const option = element("option", "", "尚无模型输入");
+            option.value = "";
+            selector.append(option);
+          }
+          for (const snapshot of list) {
+            const e = snapshot.event;
+            const option = element(
+              "option",
+              "",
+              `${store.source(e.session_id)} · 轮次 ${String(e.turn_id || "").slice(0, 7)} · 第${e.step ?? "?"}步${e.purpose === "compaction" ? " · 压缩" : ""} · #${e.seq}`,
+            );
+            option.value = snapshot.id;
+            selector.append(option);
+          }
+          selector.value = selectedSnapshot || "";
+        }
+        function renderTeam(target) {
+          const board = store.team();
+          const labels = {
+            completed: "已完成",
+            claimed: "已认领",
+            ready: "可认领",
+            waiting: "等待依赖",
+            unknown: "状态未知",
+            pending: "待认领",
+            in_progress: "已认领",
+            deleted: "已删除",
+          };
+          const symbols = {
+            completed: "✓",
+            claimed: "●",
+            ready: "○",
+            waiting: "○",
+            unknown: "?",
+          };
+          $("context-count").textContent = String(board.tasks.length);
+          renderUsage({ text: "只读", title: "团队任务只读视图" });
+          $("context-identity").textContent =
+            `团队${board.enabled === true ? "已开启" : board.enabled === false ? "已关闭" : "选择未知"} · 水位 ${board.watermark || "未知"} · 不推断启动、失败或心跳`;
+          const fragment = document.createDocumentFragment();
+          const summary = element("div", "team-summary");
+          summary.textContent = `已完成 ${board.counts.completed} · 已认领 ${board.counts.claimed} · 可认领 ${board.counts.ready} · 等待依赖 ${board.counts.waiting} · 未完成 ${board.counts.unfinished}`;
+          fragment.append(summary);
+          for (const row of board.tasks) {
+            const task = row.task;
+            const entry = element("div", "context-entry team-entry");
+            const key = `team:${board.root}:${task.id}`;
+            entry.classList.toggle("open", contextExpanded.has(key));
+            entry.dataset.taskId = task.id;
+            const line = element("div", "team-row");
+            line.append(
+              element(
+                "span",
+                "team-state " + row.state,
+                `${symbols[row.state]} ${labels[row.state]}`,
+              ),
+              element("span", "team-subject", `${task.id} · ${task.subject}`),
+              element("span", "team-owner", row.owner),
+            );
+            const dependencies = row.blockers
+              .map((item) => `${item.id} ${labels[item.status] || "状态未知"}`)
+              .join("、");
+            const meta = element(
+              "div",
+              "team-dependencies",
+              `依赖：${dependencies || "无"} · 更新 ${row.time == null ? "未知" : timeLabel(row.time)}`,
+            );
+            keyboardClick(line, () => {
+              contextExpanded.has(key)
+                ? contextExpanded.delete(key)
+                : contextExpanded.add(key);
+              scheduleRender();
+            });
+            entry.append(line, meta);
+            if (contextExpanded.has(key))
+              entry.append(
+                detail(
+                  task,
+                  row.event,
+                  `${board.root} / ${task.id} / revision ${task.revision}`,
+                ),
+              );
+            fragment.append(entry);
+          }
+          if (!board.tasks.length)
+            fragment.append(
+              element(
+                "div",
+                "empty",
+                board.enabled === false
+                  ? "团队工具已关闭，暂无保留任务"
+                  : "暂无公开团队任务；默认开启不会自动创建任务",
+              ),
+            );
+          target.replaceChildren(fragment);
+        }
+        function renderUsage(value) {
+          $("usage").textContent = value.text;
+          $("usage").title = value.title;
+          $("usage").setAttribute("aria-label", value.title);
+        }
+        function renderContext() {
+          if (tab === "team") {
+            renderTeam($("context"));
+            return;
+          }
+          const snapshot = store.snapshots.get(selectedSnapshot),
+            target = $("context"),
+            position = target.scrollTop;
+          const rows = store.context(snapshot);
+          $("context-count").textContent = String(rows.length);
+          renderUsage(snapshot ? formatUsage(snapshot.output?.usage) : { text: "", title: "" });
+          $("context-identity").textContent = snapshot
+            ? `${snapshot.event.session_id} · seq ${snapshot.event.seq} · ${snapshot.event.purpose || "conversation"} · ${rows.length}条明细`
+            : "只展示公开模型输入，不读取私有载荷";
+          if (!snapshot) {
+            target.replaceChildren(
+              element(
+                "div",
+                "empty context-empty",
+                "选中模型步骤，查看该次实际输入",
+              ),
+            );
+            return;
+          }
+          const fragment = document.createDocumentFragment();
+          if (tab === "messages")
+            for (const row of rows) {
+              const entry = element(
+                "div",
+                "context-entry" + (row.isResult ? " result" : ""),
+              );
+              entry.classList.toggle("open", contextExpanded.has(row.id));
+              entry.classList.toggle(
+                "selected",
+                Boolean(selectedCall && selectedCall === row.callId),
+              );
+              entry.dataset.contextId = row.id;
+              const line = element("div", "context-row");
+              line.append(
+                element("span", "context-index", String(row.index)),
+                element("span", "context-kind", row.kind),
+                element("span", "context-name", row.name),
+                element("span", "context-summary", text(row.body)),
+              );
+              keyboardClick(line, () => {
+                contextExpanded.has(row.id)
+                  ? contextExpanded.delete(row.id)
+                  : contextExpanded.add(row.id);
+                scheduleRender();
+              });
+              entry.append(line);
+              if (contextExpanded.has(row.id))
+                entry.append(
+                  detail(
+                    row.body,
+                    row.message,
+                    `${snapshot.event.session_id} / message ${row.index}${row.callId ? " / " + row.callId : ""}`,
+                  ),
+                );
+              fragment.append(entry);
+            }
+          else if (tab === "tools") {
+            const wrap = element("div", "tools-schema");
+            for (const tool of snapshot.event.tools || []) {
+              const section = element("section");
+              const details = element("details");
+              details.append(
+                element(
+                  "summary",
+                  "",
+                  tool.name || tool.function?.name || "工具",
+                ),
+                element("pre", "", pretty(tool)),
+              );
+              section.append(details);
+              wrap.append(section);
+            }
+            if (!wrap.children.length)
+              wrap.append(element("p", "hint", "该步骤未提供工具定义"));
+            fragment.append(wrap);
+          } else {
+            const wrap = element("div", "tools-schema");
+            wrap.append(
+              element(
+                "pre",
+                "",
+                pretty({
+                  model_input: snapshot.event,
+                  model_output: snapshot.output,
+                }),
+              ),
+            );
+            fragment.append(wrap);
+          }
+          target.replaceChildren(fragment);
+          target.scrollTop = position;
+        }
+        function render() {
+          renderPending = false;
+          renderSnapshots();
+          renderTimeline();
+          renderContext();
+          $("export").disabled = !store.records.length;
+          $("stats").textContent =
+            `${store.records.length}帧 · ${store.snapshots.size}个模型步骤 · ${store.agents.size}个子代理`;
+          if (store.exit) {
+            if (runId)
+              $("run-label").textContent =
+                `退出码 ${store.exit.exit_code}${store.exit.is_forced ? " · 强制回收" : ""}`;
+            status(
+              store.exit.exit_code === 0
+                ? "运行完成"
+                : store.exit.exit_code === 130
+                  ? "已停止"
+                  : "运行失败",
+              store.exit.exit_code === 0 ? "succeeded" : "failed",
+            );
+          } else if (store.result) {
+            status(
+              states[store.result.state] || store.result.state,
+              store.result.state,
+            );
+          }
+        }
+        function scheduleRender() {
+          if (!renderPending) {
+            renderPending = true;
+            requestAnimationFrame(render);
+          }
+        }
+        async function poll() {
+          try {
+            const data = await api(`/api/runs/${runId}/events?after=${cursor}`);
+            for (const record of data.records) store.ingest(record);
+            cursor = data.cursor;
+            if (data.records.length && !$("follow").checked)
+              $("new-records").style.display = "inline-block";
+            if (data.records.length) scheduleRender();
+            if (data.state === "finished" && cursor >= data.total) {
+              isRunning = false;
+              $("stop").disabled = true;
+              $("play").disabled = !settings;
+              return;
+            }
+            pollTimer = setTimeout(poll, 150);
+          } catch (error) {
+            notice(error.message + "；运行可能仍在后台，请重新连接后停止");
+            status("连接中断", "failed");
+            $("play").disabled = true;
+            pollTimer = setTimeout(poll, 1200);
+          }
+        }
+        async function play() {
+          if (isRunning) return;
+          notice();
+          try {
+            const payload = {
+              prompt: $("prompt").value,
+              model: $("model").value,
+              permission_mode: $("permission").value,
+            };
+            const data = await api("/api/run", payload);
+            store = new Store();
+            expanded.clear();
+            contextExpanded.clear();
+            selectedSnapshot = selected = selectedCall = null;
+            runId = data.run_id;
+            cursor = 0;
+            isRunning = true;
+            $("play").disabled = true;
+            $("stop").disabled = false;
+            $("context-follow").checked = true;
+            $("follow").checked = true;
+            $("settings").open = false;
+            measure();
+            $("run-label").textContent = "运行 " + runId.slice(0, 8);
+            status("运行中", "running");
+            poll();
+          } catch (error) {
+            notice(error.message);
+          }
+        }
+        $("play").addEventListener("click", play);
+        $("stop").addEventListener("click", async () => {
+          if (!runId) return;
+          $("stop").disabled = true;
+          status("正在停止", "running");
+          try {
+            await api(`/api/runs/${runId}/stop`, {});
+          } catch (error) {
+            notice(error.message);
+            $("stop").disabled = false;
+          }
+        });
+        $("search").addEventListener("input", scheduleRender);
+        $("snapshot").addEventListener("change", () => {
+          selectedSnapshot = $("snapshot").value;
+          $("context-follow").checked = false;
+          selectedCall = null;
+          scheduleRender();
+        });
+        $("context-follow").addEventListener("change", scheduleRender);
+        $("follow").addEventListener("change", () => {
+          if ($("follow").checked) {
+            $("new-records").style.display = "none";
+            $("timeline").scrollTop = $("timeline").scrollHeight;
+          }
+        });
+        $("timeline").addEventListener(
+          "wheel",
+          (event) => {
+            if (event.deltaY < 0) $("follow").checked = false;
+          },
+          { passive: true },
+        );
+        $("new-records").addEventListener("click", () => {
+          $("follow").checked = true;
+          $("new-records").style.display = "none";
+          $("timeline").scrollTop = $("timeline").scrollHeight;
+        });
+        for (const button of document.querySelectorAll("[data-tab]"))
+          button.addEventListener("click", () => {
+            tab = button.dataset.tab;
+            document
+              .querySelectorAll("[data-tab]")
+              .forEach((node) =>
+                node.classList.toggle("active", node === button),
+              );
+            renderContext();
+          });
+        $("import").addEventListener("click", () => {
+          if (isRunning) {
+            notice("请先停止当前运行，再导入日志");
+            return;
+          }
+          $("file").click();
+        });
+        $("file").addEventListener("change", async () => {
+          const file = $("file").files[0];
+          if (!file) return;
+          try {
+            if (file.size > 32 * 1024 * 1024)
+              throw Error("日志超过32MiB，请选择较小的日志");
+            const replacement = new Store();
+            replacement.ingestLines(await file.text());
+            store = replacement;
+            runId = null;
+            selectedSnapshot = selected = selectedCall = null;
+            expanded.clear();
+            contextExpanded.clear();
+            $("context-follow").checked = true;
+            $("run-label").textContent = "回放 " + file.name;
+            status("日志回放");
+            notice();
+            scheduleRender();
+          } catch (error) {
+            notice(error.message);
+          } finally {
+            $("file").value = "";
+          }
+        });
+        $("export").addEventListener("click", () => {
+          const url = URL.createObjectURL(
+            new Blob([store.serialize()], { type: "application/x-ndjson" }),
+          );
+          const link = element("a");
+          link.href = url;
+          link.download = `loop-${runId || "replay"}.jsonl`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+        $("settings").addEventListener("toggle", measure);
+        window.addEventListener("resize", measure);
+        function mobile(which) {
+          $("timeline-pane").classList.toggle(
+            "mobile-hidden",
+            which === "context",
+          );
+          $("context-pane").classList.toggle(
+            "mobile-hidden",
+            which !== "context",
+          );
+        }
+        $("show-timeline").addEventListener("click", () => mobile("timeline"));
+        $("show-context").addEventListener("click", () => mobile("context"));
+        $("divider").addEventListener("pointerdown", (event) => {
+          event.preventDefault();
+          $("divider").setPointerCapture(event.pointerId);
+          const move = (e) => {
+            const bounds = $("layout").getBoundingClientRect();
+            const percentage = Math.max(
+              28,
+              Math.min(68, ((e.clientX - bounds.left) / bounds.width) * 100),
+            );
+            document.documentElement.style.setProperty(
+              "--left",
+              percentage + "%",
+            );
+          };
+          const done = () => {
+            $("divider").removeEventListener("pointermove", move);
+            $("divider").removeEventListener("pointerup", done);
+          };
+          $("divider").addEventListener("pointermove", move);
+          $("divider").addEventListener("pointerup", done);
+        });
+        $("divider").addEventListener("keydown", (event) => {
+          if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+          const value = parseFloat(
+            getComputedStyle(document.documentElement).getPropertyValue(
+              "--left",
+            ),
+          );
+          document.documentElement.style.setProperty(
+            "--left",
+            Math.max(
+              28,
+              Math.min(68, value + (event.key === "ArrowLeft" ? -2 : 2)),
+            ) + "%",
+          );
+        });
+        async function connect() {
+          try {
+            settings = await api("/api/settings");
+            $("model").value = settings.model;
+            $("cli-path").textContent = "CLI  " + settings.cli;
+            $("config-path").textContent =
+              "装配  " + (settings.config || "默认装配");
+            $("workspace-summary").textContent = " · " + settings.workspace;
+            $("connection").textContent = "127.0.0.1 · 已连接";
+            $("play").disabled = false;
+            status("准备就绪");
+            const active = settings.runs.find((run) => run.state === "running");
+            if (active) {
+              runId = active.run_id;
+              isRunning = true;
+              $("play").disabled = true;
+              $("stop").disabled = false;
+              status("恢复观察", "running");
+              poll();
+            }
+          } catch (error) {
+            status("离线回放");
+            $("connection").textContent = "未连接本地启动器";
+            notice(
+              "仅回放：激活环境后运行 dsh-lua-workbench，再打开打印的网址",
+            );
+          }
+          measure();
+        }
+        window.agentWorkbenchUI = {
+          get store() {
+            return store;
+          },
+          load(records) {
+            store = new Store();
+            records.forEach((record) => store.ingest(record));
+            selectedSnapshot = null;
+            $("context-follow").checked = true;
+            render();
+          },
+          render,
+          choose,
+          play,
+        };
+        connect();
+      })();
+    </script>
+  </body>
+</html>
