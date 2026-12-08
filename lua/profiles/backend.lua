@@ -20,6 +20,8 @@ return {
         ["workspace-tools"] = require("plugins.workspace_tools"),
         ["permission-policy"] = require("plugins.permission_policy"),
         ["agent-loop"] = require("plugins.agent_loop"),
+        todo = require("plugins.todo"),
+        ["tool-todo"] = require("plugins.tool_todo"),
         application = require("plugins.application"),
     },
     bundles = { backend = require("bundles.backend") },

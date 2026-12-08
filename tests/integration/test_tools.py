@@ -57,6 +57,7 @@ def test_ac_tl_005():
             {"op": "remove", "id": "tool-jobs"},
             {"op": "remove", "id": "tool-bash"},
             {"op": "remove", "id": "tool-questions"},
+            {"op": "remove", "id": "tool-todo"},
             {"op": "replace", "id": "application", "plugin": "probe"},
         ])
         async with open_application(spec) as app:

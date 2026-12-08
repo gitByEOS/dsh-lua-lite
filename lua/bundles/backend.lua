@@ -15,6 +15,8 @@ return {
     { op = "add", id = "tool-bash", plugin = "tool-bash" },
     { op = "add", id = "workspace-tools", plugin = "workspace-tools" },
     { op = "add", id = "permission-policy", plugin = "permission-policy" },
+    { op = "add", id = "todo", plugin = "todo", config = { allowParallelInProgress = true } },
+    { op = "add", id = "tool-todo", plugin = "tool-todo" },
     { op = "add", id = "agent-loop", plugin = "agent-loop" },
     { op = "add", id = "tool-subagent", plugin = "tool-subagent" },
     { op = "add", id = "tool-subagent-control", plugin = "tool-subagent-control" },
