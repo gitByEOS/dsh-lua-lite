@@ -107,6 +107,31 @@ async def test_failed_flush_never_marks_prefix_durable(storage, monkeypatch):
         await store.close()
 
 
+def test_workspace_directory_uses_the_path_slug():
+    from dsh_lua.host.project_store import workspace_project_id
+    assert workspace_project_id("/Users/bole/Lotsa/DiamondSpins") == "Users-bole-Lotsa-DiamondSpins"
+    assert workspace_project_id(None) == "unbound"
+
+
+@bounded
+async def test_ac_ps_030(storage):
+    from dsh_lua.host.project_store import workspace_project_id
+    Store, home, workspace = storage
+    store = Store(home, workspace)
+    try:
+        info = await store.acquire()
+        assert info["project_id"] == workspace_project_id(str(workspace.resolve()))
+        await store.append([root_header(), child_header()],
+                            [event(text="根"), event("child", text="子")])
+        project = home / "projects" / info["project_id"]
+        assert (project / "state.sqlite3").is_file()
+        assert (project / "root" / "subagents" / "child").is_dir()
+        assert not (project / "child").exists()
+        assert not (project / "root" / "state.sqlite3").exists()
+    finally:
+        await store.close()
+
+
 @bounded
 async def test_constructor_and_history_do_not_create_unknown_project(storage):
     from dsh_lua import ApplicationError
@@ -134,8 +159,9 @@ async def test_binding_canonicalizes_alias_and_keeps_empty_binding_distinct(stor
         assert infos[0]["workspace_path"] == str(workspace.resolve())
         assert infos[2] == infos[3]
         assert infos[2]["workspace_path"] is None
-        assert infos[0]["project_id"] != infos[2]["project_id"]
-        assert workspace.name not in infos[0]["project_id"]
+        from dsh_lua.host.project_store import workspace_project_id
+        assert infos[0]["project_id"] == workspace_project_id(str(workspace.resolve()))
+        assert infos[2]["project_id"] == "unbound"
     finally:
         for store in stores:
             await store.close()
@@ -177,6 +203,7 @@ async def test_append_allocates_project_ids_and_contiguous_session_sequences(sto
         second = await store.append([], [event("child", text="再次子")])
         assert second[0]["seq"] == 2 and second[0]["event_id"] > ids[-1]
         assert len(await read_all(store, info["project_id"])) == 4
+        assert (home / "projects" / info["project_id"] / "root" / "subagents" / "child").is_dir()
     finally:
         await store.close()
 

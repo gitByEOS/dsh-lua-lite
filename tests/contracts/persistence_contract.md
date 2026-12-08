@@ -33,6 +33,7 @@
 | AC-PS-026 | F-PS-006 | 导出超过显式配置上限或对象缺失／损坏时明确失败，不产生可见的完整导出目录 | 安装包：分别触发包含附件字节的总量上限及缺失／同长度损坏，核对原历史不变、无半目录，不以跳过对象降级成功 | `tests/integration/test_persistence.py` | `test_ac_ps_026` |
 | AC-PS-027 | F-PS-006 | 导出目录已发布但最终同步结果无法确认时，调用方收到结果未知及可能位置，不被报告为未发生 | 宿主发布故障注入：在原子发布后令父目录同步失败，核对结果未知、目标原件可验证且无自动重试创建第二次导出 | `tests/integration/test_persistence.py` | `test_ac_ps_027` |
 | AC-PS-028 | F-PS-011 | flush失败前仅在内存接纳的事实，不会作为持久事件出现在公开输出 | 安装包：挂住公开观察，接纳事实后注入提交失败，核对独立只读连接与全部公开帧；preview单独分类，不作为持久事实断言 | `tests/integration/test_persistence.py` | `test_ac_ps_028` |
+| AC-PS-030 | F-PS-013 | 项目目录名等于工作区绝对路径换成的横线名；子会话目录在所属根的 `subagents` 下，事件库留在项目目录 | 单元：登记临时工作区并写入根、子 header，核对目录与 `state.sqlite3` 位置 | `tests/unit/test_project_store.py` | `test_ac_ps_030` |
 
 ## 执行要求
 
@@ -45,6 +46,7 @@
 | 退役标号 | 退役原因 |
 |---|---|
 | AC-PS-004–005 | 异步协议重构，启动回执与子完成解耦；完成通知事务由AC-PS-016–017验证 |
+| AC-PS-029 | 平级会话目录看不出子会话属于哪条根；由 AC-PS-030 验证嵌在所属根的 subagents 下 |
 
 ## 执行记录
 
@@ -70,3 +72,5 @@
 | 2026-12-03 | AC-PS-007 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_007`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-03 | AC-PS-019 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_019`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-03 | AC-PS-020 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_020`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-08 | AC-PS-029 | 退役，非通过 | 平级目录不能表示子会话属于哪条根。见退役清单 |
+| 2026-12-08 | AC-PS-030 | 源码单测通过 | `tests/unit/test_project_store.py::test_ac_ps_030` 通过。子目录在所属根的 `subagents` 下，`state.sqlite3` 留在项目目录。未重跑安装包全量 |

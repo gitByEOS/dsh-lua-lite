@@ -66,9 +66,11 @@ $DSH_LUA_HOME/                         私有目录，默认~/.dsh-lua
   projects/
     .registry.lock                    登记项目，不长期持有
     .staging/<project_id>/            新项目发布前暂存
-    <随机project_id>/
+    <工作区路径斜杠换成横线>/
       .writer.lock                    稳定文件，关闭后不删除
       state.sqlite3                   项目元数据、会话header与事件
+      <根 session_id>/                这条根会话的目录
+        subagents/<子 session_id>/   这条根的子会话；另一条根在旁边的目录里
       state.sqlite3-wal / -shm         SQLite运行文件，可能不存在
       assets/sha256/<前两位>/<摘要>   不可变附件对象
       agent-transcripts/<root_id>/<export_id>/
@@ -81,13 +83,31 @@ $DSH_LUA_HOME/                         私有目录，默认~/.dsh-lua
 
 | 事项 | 约束 |
 |---|---|
-| 项目登记 | home登记锁内查已发布项目绑定，未登记才分配随机ID并同卷原子发布；目录名与库内ID一致；已有元数据不可读则拒绝，不另建历史 |
+| 项目登记 | home登记锁内查已发布项目绑定，未登记才按工作区绝对路径发布目录：去掉开头的分隔符，斜杠换成横线。`/Users/bole/Lotsa/DiamondSpins` 的目录名是 `Users-bole-Lotsa-DiamondSpins`。目录名与库内ID一致。没有工作区时目录名是 `unbound`。同名已被另一路径占用时加路径摘要。已有元数据不可读则拒绝，不另建历史。根会话目录用根标识；子会话目录放在它所属根的 `subagents` 下 |
 | 路径别名 | 对存在目录解析规范路径，符号链接别名归同一项目；无workspace用唯一空绑定，不与真实目录重合 |
 | 工作区变动 | 不猜迁移；重命名不接管旧历史，同路径后来换内容仍属同一路径绑定；本任务不提供搬迁或导入 |
 | 写入权 | 非阻塞项目独占锁覆盖写入／恢复生命周期，第二写入者报占用；锁文件不删除，取得锁后校验仍为同一文件对象 |
 | 只读 | `open(..., "read")`不登记、不建库、不持写锁、不恢复；SQLite只读模式不使用会忽略活跃WAL的immutable设置 |
 | 版本与安全 | WAL、`synchronous=FULL`、外键、`user_version`；未知格式或损坏拒绝，不重置；home／目录私有，文件0600，拒绝路径逃逸及可替换的非预期对象 |
 | 同步保证 | 文件与目录发布均确认同步；macOS验证fullfsync及目录同步，指令能设置不等于断电保证已经验收 |
+
+### 会话目录与子会话标识
+
+一个工作区是一个项目，里面可以有多条根。每条根是一颗星：若干子会话都指向这一条根，子会话不能再挂子会话。库里的关联是 `root_session_id` 和 `parent_session_id`。目录把同一颗星放在一起，和导出目录、`~/.cursor/projects/<工作区>/agent-transcripts/<根>/subagents/` 一致：
+
+```text
+projects/Users-bole-Lotsa-DiamondSpins/
+  state.sqlite3
+  <根 A>/
+    subagents/<子 A1>/
+    subagents/<子 A2>/
+  <根 B>/
+    subagents/<子 B1>/
+```
+
+宿主第一次创建子会话时分配新的十六进制标识，深度为 1。`root_session_id` 是所属根，`parent_session_id` 必须是这条深度为 0 的根。同一个父轮次、同一个工具调用只登记一个子会话。续聊沿用这个子标识，只换新的 `turn_id` 和 `run_id`。父会话的 `subagent/catalog` 与子会话的 `subagent/descriptor` 必须写下同一个子标识。按根读取时只取出这一颗星。
+
+事件、附件和父子完成通知仍进这一份 `state.sqlite3`。会话目录只标出这颗星，里面不放第二份事件库。
 
 ### 最小存储模型
 
@@ -160,7 +180,7 @@ manifest记录本地格式版本、项目／根ID、共同水位、文件长度�
 | 副作用屏障 | [checkpoint-policy](../../../deepseek-harness/packages/session/session-checkpoint-policy/src/index.ts) | 模型／工具前flush，不把每条事件强制成一次fsync |
 | 状态与查询 | [projection](../../../deepseek-harness/packages/session/session-projection/src/index.ts)、[query](../../../deepseek-harness/packages/session-query/session-query/src/index.ts) | 纯fold与同一查询语义，不移植全文搜索／Web路由／持久cache框架 |
 | 子收件箱与修复 | [inbox](../../../deepseek-harness/packages/core/agent-loop/src/inbox.ts)、[repair](../../../deepseek-harness/packages/core/session/src/repair.ts)、[子通知](../../../deepseek-harness/packages/subagent/subagent/src/manager.ts) | inbox事件复用；项目内跨会话原子及唯一恢复为本地增强。恢复只加载所属树，不通过 `start_turn` 续聊子；`send_message` 可唤醒原可继续子 |
-| 项目和租约 | [SQLite](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/sqlite.ts)、[lease](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/lease.ts) | 上游共享库／逐会话写租约；本地每项目库／项目单写者与随机项目ID保留 |
+| 项目和租约 | [SQLite](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/sqlite.ts)、[lease](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/lease.ts) | 上游共享库／逐会话写租约；本地每项目库／项目单写者保留。项目目录名来自工作区路径 |
 | 附件 | [AttachmentStore实现](../../../deepseek-harness/packages/attachment/attachment-local/src/index.ts) | 对齐内容寻址与独立服务，保留本地格式及原图范围 |
 | 导出 | [archive](../../../deepseek-harness/packages/session-query/session-log-export/src/archive.ts) | 上游逐会话流式ZIP无manifest，允许missing清单；本地共同水位、原子目录、manifest及缺损拒绝为有意增强 |
 
@@ -171,7 +191,8 @@ manifest记录本地格式版本、项目／根ID、共同水位、文件长度�
 | 方案 | 排除原因 |
 |---|---|
 | JSONL真源或与SQLite同步双写 | 跨会话完成无法依赖跨文件原子性，双写没有唯一失败裁决 |
-| 每个会话单独建库 | 根子完成和同水位导出需要不必要的跨库协调 |
+| 每个会话单独建库 | 根子完成和同水位导出需要不必要的跨库协调。会话目录只标这颗星，事件仍在项目库 |
+| 同一项目里根与子的目录平级 | 路径上看不出子会话属于哪条根。写锁仍锁整个项目目录 |
 | 独立业务状态表、Outbox或ReplayEngine | 重复表达事件已有状态，增加另一套转移和恢复规则 |
 | Python重新实现历史投影与恢复 | 绕开Lua业务服务，运行与查询会形成维护分叉 |
 | 没有workspace时自动退回内存 | 隐藏存储语义变化；空绑定项目可以保留原嵌入能力 |

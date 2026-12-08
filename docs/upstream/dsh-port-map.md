@@ -39,7 +39,7 @@
 |---|---|---|
 | append与耐久 | [Session](../../../deepseek-harness/packages/core/session/src/index.ts)、[句柄](../../../deepseek-harness/packages/session/session-persistence/src/handle.ts)、[checkpoint](../../../deepseek-harness/packages/session/session-checkpoint-policy/src/index.ts) | 对齐接纳／flush区分；本地公开持久帧只发已确认提交事实，可组提交，不强制逐事件fsync |
 | 事件与状态 | [projection](../../../deepseek-harness/packages/session/session-projection/src/index.ts)、[SQLite schema](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/sqlite.ts) | 事件是真源，其余纯fold／索引；不预设多张权威业务表，也不移植无需求的Segment／fork／迁移分支 |
-| 项目与写权 | [路径](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/paths.ts)、[lease](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/lease.ts) | 上游共享库与逐会话写租约；本地随机项目ID、每项目库及项目单写者是既定范围差异；无workspace保留空绑定语义 |
+| 项目与写权 | [路径](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/paths.ts)、[lease](../../../deepseek-harness/packages/session/session-persistence-sqlite/src/lease.ts) | 上游共享库与逐会话写租约；本地项目目录名来自工作区路径，每项目库及项目单写者是既定范围差异；无workspace保留空绑定语义 |
 | 子完成 | [子manager](../../../deepseek-harness/packages/subagent/subagent/src/manager.ts)、[持久inbox](../../../deepseek-harness/packages/core/agent-loop/src/inbox.ts) | 上游清理后尽力通知；本地以同库事件批次保证子activation结束与父待消息原子／唯一，不另建Outbox生命周期 |
 | 恢复 | [resume](../../../deepseek-harness/packages/core/agent-loop/src/index.ts)、[repair](../../../deepseek-harness/packages/core/session/src/repair.ts) | 显式选择根、取得写权后修复所属未闭合事实；不全项目扫描或自动重跑，子一次性范围不扩展 |
 | 历史请求 | [request/header](../../../deepseek-harness/packages/core/session/src/types.ts) | 上游按header和surface重建；本地复用已有model_input保存一份私有完整请求事实，公开帧脱敏；零Lua重建仅读记录原字段，不建另一请求表／ReplayEngine |

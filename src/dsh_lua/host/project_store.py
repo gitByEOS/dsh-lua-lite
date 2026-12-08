@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import ctypes
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -21,6 +22,18 @@ from dsh_lua.host.asset_store import (
     project_path, sync_directory, sync_file, checked_database_objects, _database_identity,
 )
 from dsh_lua.host.transcript_export import export_transcript
+
+
+def workspace_project_id(workspace):
+    """工作区绝对路径变成项目目录名：斜杠改成横线，去掉开头的分隔符。"""
+    if not workspace:
+        return "unbound"
+    text = workspace[1:] if workspace.startswith("/") else workspace
+    slug = "".join(char if char.isalnum() or char in "_-" else "-" for char in text.replace("/", "-"))
+    slug = slug.strip("-") or "workspace"
+    if not slug[0].isalnum():
+        slug = "w" + slug
+    return slug[:128]
 
 
 _VERSION = 1
@@ -490,7 +503,10 @@ class ProjectStore:
         return found
 
     def _register(self, projects, workspace):
-        project_id = uuid.uuid4().hex
+        project_id = workspace_project_id(workspace)
+        if (projects / project_id).exists():
+            digest = hashlib.sha256((workspace or "").encode()).hexdigest()[:12]
+            project_id = f"{project_id[:115]}-{digest}"
         staging_root = ensure_directory(projects / ".staging")
         staging = ensure_directory(staging_root / project_id)
         descriptor = open_private(staging / "state.sqlite3", os.O_RDWR | os.O_EXCL, create=True)
@@ -734,6 +750,11 @@ class ProjectStore:
                 (header["session_id"], header["root_session_id"], header["depth"],
                  header["parent_session_id"], header["parent_turn_id"], header["parent_call_id"],
                  header["run_id"], _encode(header)))
+            if header["depth"] == 0:
+                ensure_directory(self._project / header["session_id"])
+            else:
+                root = ensure_directory(self._project / header["root_session_id"])
+                ensure_directory(ensure_directory(root / "subagents") / header["session_id"])
 
     def _normalize_event(self, value):
         if not isinstance(value, dict):
