@@ -16,8 +16,6 @@ class ModelTimeoutTest(unittest.TestCase):
         self.assertLess(timeout.connect, timeout.read)
 
 
-
-
 class ResponsesEndpointTest(unittest.TestCase):
     def test_joins_origin_and_existing_v1(self):
         origin = "http://127.0.0.1:11434"
@@ -217,3 +215,20 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
                     await self.run_response(event_response(completed_packet()), max_output_tokens=value)
                 self.assertEqual(raised.exception.code, "invalid_max_output_tokens")
                 self.assertEqual(self.requests, [])
+
+
+def test_ac_cl_038():
+    from dsh_lua.host.model_http import _conversation_id, _outbound_headers, _responses_request
+
+    messages = [{"role": "user", "text": "看报错"}]
+    dialogue = _responses_request(
+        {"messages": messages, "session_id": "abc123", "purpose": "conversation"}, "model", None)
+    assert dialogue["prompt_cache_key"] == "abc123"
+    assert _outbound_headers({"Accept": "text/event-stream"}, {"session_id": "abc123"})["x-conversation-id"] == "abc123"
+    compact = _responses_request(
+        {"messages": messages, "session_id": "abc123", "purpose": "compaction"}, "model", None)
+    assert compact["prompt_cache_key"] == "abc123:compaction"
+    plain = _responses_request({"messages": messages}, "model", None)
+    assert "prompt_cache_key" not in plain
+    assert "x-conversation-id" not in _outbound_headers({}, {"session_id": "bad\nid"})
+    assert _conversation_id({"session_id": ""}) is None

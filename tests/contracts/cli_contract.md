@@ -1,6 +1,6 @@
 # 验收契约：命令行
 
-> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)
+> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-CL-004](../../docs/designs/D-CL-004-session-cache-key.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)
 > 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`。进程用例启动已安装的 `dsh-lua`；工具计时用例通过安装包嵌入后端运行真实 worker。模型请求只发往回环夹具，不需要真实凭据。
 
 ## 验收清单
@@ -48,6 +48,7 @@
 | AC-CL-035 | F-CL-016 | 无效配置拒绝 | 安装版CLI参数化：用未知字段、非法JSON、重复键、非法插件／工具策略／覆盖及FIFO，核对F定义的启动拒绝；保留退出2、唯一失败result、网关零请求与有界结束断言 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_035` |
 | AC-CL-036 | F-CL-016 | 覆盖优先级 | 安装版CLI参数化：对同一工具配置相反的两层策略，核对模型收到的该调用结果是否符合F定义的最终策略 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_036` |
 | AC-CL-037 | F-CL-016 | 文件权限保护 | 安装版CLI参数化：显式只读权限下配置放行写工具，检查调用结果与磁盘副作用；两组相反的读取策略均作为输入，不对读取结果断言 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_037` |
+| AC-CL-038 | F-CL-017 | 对话请求的缓存键等于会话标识，压缩键分开，非法或缺省标识不出现 | 直接构造 Responses 请求体与请求头 | `tests/unit/test_model_http.py` | `test_ac_cl_038` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
@@ -107,3 +108,4 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-12-03 | AC-CL-035 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_035`：11项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-03 | AC-CL-036 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_036`：2项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-03 | AC-CL-037 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_037`：2项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-08 | AC-CL-038 | 源码单测通过 | `PYTHONPATH=src .venv/bin/python -c 'import tests.unit.test_model_http as t; t.test_ac_cl_038()'` 输出 `ac_cl_038 ok`。未重跑安装包 CLI |

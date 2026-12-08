@@ -181,6 +181,23 @@ def _delegation_hints(request):
     return {key: request[key] for key in ("provider", "model", "reasoning_effort") if key in request}
 
 
+def _conversation_id(request):
+    """同一会话钉住一个缓存键；压缩不占用对话那条键。"""
+    value = request.get("session_id")
+    if type(value) is not str or not 1 <= len(value) <= 200 or any(ord(char) <= 32 for char in value):
+        return None
+    if request.get("purpose") == "compaction":
+        return value + ":compaction"
+    return value
+
+
+def _outbound_headers(headers, request):
+    outbound = dict(headers)
+    if key := _conversation_id(request):
+        outbound["x-conversation-id"] = key
+    return outbound
+
+
 def _responses_request(request, model, effort):
     if "max_output_tokens" in request:
         limit = request["max_output_tokens"]
@@ -196,6 +213,8 @@ def _responses_request(request, model, effort):
         payload["max_output_tokens"] = request["max_output_tokens"]
     if request.get("tools"):
         payload["tools"] = [{"type": "function", **_function(item), "strict": False} for item in request["tools"]]
+    if key := _conversation_id(request):
+        payload["prompt_cache_key"] = key
     return payload
 
 
@@ -313,7 +332,8 @@ def make_transport(client, endpoint: str, model: str, api_key: str | None, *, ef
         hints = _delegation_hints(request)
         if hints:
             transport.delegation_hints = hints
-        async with _post(client, endpoint, headers, _responses_request(request, model, effort)) as response:
+        outbound = _outbound_headers(headers, request)
+        async with _post(client, endpoint, outbound, _responses_request(request, model, effort)) as response:
             await _check_response(response)
             async for event in _stream_responses(response):
                 yield event
