@@ -125,6 +125,8 @@ flowchart LR
 
 TASK-010优菈第5轮Pass：完整安装包独立回归171项、41子测试，22个本任务AC匹配；全库77/140匹配、63失联、0幽灵，不放行首版。模型与能力许可可独立配置，取消覆盖pending创建且不误等同轮普通工具。
 
+backend 同时装配待办、同会话目标与团队任务板。`todo` 以 `allowParallelInProgress=true` 加载，`tool-todo` 注册 `todo_write`。`goal`、`tool-goal` 与 `goal-round-driver` 提供 `create_goal`、`get_goal`、`update_goal`，轮次结束且条件齐备时向原会话续跑。`agent-team`默认开启；无已存`team/mode`的根（包括执行续聊的旧根）按`defaultEnabled`初始化一次，显式false可关闭，历史true／false不覆盖；只读历史查询不初始化。准备步骤才挂上 `team_task_create`、`team_task_get`、`team_task_list`、`team_task_update` 和固定 `team:policy`。这些工具在权限表里都是 compute。
+
 后台任务、持久Shell与权限三态已接入当前装配。JB/PM模块门禁与 macOS 安装包验收已通过；全仓历史失联仍不放行首版，Linux bwrap仍无实机。实际边界见[后台任务](features/jobs.md)、[权限](features/permission.md)与对应契约。
 
 CLI `run --config` 已接入显式 JSON 的 `user_overlay`／`caller_overlay`，仍由现有 Lua Loader 校验及装配；`permission-policy.config.tools` 可声明已知工具的许可／拒绝／待审策略，不改变宿主文件硬上限。JSONL 后续根／子接纳使用顶层 `turn_accepted`，不再包装为普通 `event`。本轮实现单测与产品验收分开记录，见 [TUI 前核验](upstream/tui-readiness.md)。

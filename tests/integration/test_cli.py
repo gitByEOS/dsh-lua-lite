@@ -412,7 +412,8 @@ def test_ac_tl_012(tmp_path):
             else:
                 result = next(item for item in request['input'] if item.get('type') == 'function_call_output')
                 assert result['call_id'] == 'look_image'
-                picture = request['input'][-1]['content'][1]['image_url']
+                picture_message = next(item for item in request['input'] if isinstance(item.get('content'), list))
+                picture = picture_message['content'][1]['image_url']
                 assert base64.b64decode(picture.split(',', 1)[1]) == image
                 assert 'base64,' not in result['output']
                 await send(writer, complete('已看到图片'))
@@ -524,13 +525,13 @@ async def test_responses_gateway_tool_round_trip(tmp_path):
         assert request["include"] == ["reasoning.encrypted_content"]
         assert any(tool["type"] == "function" and tool["name"] == "create_file" for tool in request["tools"])
         if len(requests) == 1:
-            assert request["input"] == [{"role": "user", "content": "创建文本"}]
+            assert [item for item in request["input"] if item.get("role") != "developer"] == [{"role": "user", "content": "创建文本"}]
             items = [reasoning, call]
             await send(writer, json.dumps({"type": "response.function_call_arguments.delta", "delta": "{"}))
         else:
             assert len(requests) == 2
             assert request["input"][1:3] == [reasoning, call]
-            output = request["input"][-1]
+            output = next(item for item in reversed(request["input"]) if item.get("type") == "function_call_output")
             assert output["type"] == "function_call_output" and output["call_id"] == "call_fixture"
             assert json.loads(output["output"]) == {"state": "succeeded", "value": {"name": "from-gateway.txt"}}
             await send(writer, json.dumps({"type": "response.output_text.delta", "delta": "已创建"}))
@@ -586,7 +587,7 @@ async def test_prompt_creates_todo_html(tmp_path):
     async def model(writer):
         request = requests[-1]
         if len(requests) == 1:
-            assert request["input"] == [{"role": "user", "content": prompt}]
+            assert [item for item in request["input"] if item.get("role") != "developer"] == [{"role": "user", "content": prompt}]
             assert any(tool["name"] == "create_file" for tool in request["tools"])
             call = {"type": "function_call", "call_id": "call_todo", "name": "create_file", "arguments": arguments}
             await send(writer, complete(output=[call]))
@@ -634,7 +635,7 @@ async def test_installed_cli_extra_completes_turn(tmp_path):
         assert frames[-1]["session_id"] == frames[0]["session_id"]
         assert process.returncode == 0 and not stderr
         assert len(requests) == 1
-        assert requests[0]["input"] == [{"role": "user", "content": "你好"}]
+        assert [item for item in requests[0]["input"] if item.get("role") != "developer"] == [{"role": "user", "content": "你好"}]
         assert requests[0]["stream"] is True and requests[0]["model"] == "回环模型"
 
 

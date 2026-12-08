@@ -59,6 +59,7 @@ def test_ac_tl_005():
             {"op": "remove", "id": "tool-questions"},
             {"op": "remove", "id": "tool-todo"},
             {"op": "remove", "id": "tool-goal"},
+            {"op": "remove", "id": "tool-agent-team"},
             {"op": "replace", "id": "application", "plugin": "probe"},
         ])
         async with open_application(spec) as app:
@@ -300,7 +301,7 @@ def test_ac_tl_008(tmp_path):
                 assert any(tool["name"] == "read_file" for tool in request["tools"])
                 yield {"kind": "tool_calls", "calls": [{"id": "read_full", "name": "read_file", "arguments": {"name": "long.txt"}}]}
             else:
-                result = request["messages"][-1]["result"]
+                result = next(item for item in reversed(request["messages"]) if item["role"] == "tool")["result"]
                 assert result == {"state": "succeeded", "value": {
                     "text": text, "sha256": hashlib.sha256(text.encode()).hexdigest(),
                 }}
@@ -335,7 +336,7 @@ def test_ac_tl_009(tmp_path):
                 results.append(True)
                 yield {"kind": "tool_calls", "calls": [{"id": "read_before_edit", "name": "read_file", "arguments": {"name": "todo.html"}}]}
             elif count == 1:
-                value = request["messages"][-1]["result"]["value"]
+                value = next(item for item in reversed(request["messages"]) if item["role"] == "tool")["result"]["value"]
                 assert value["text"] == original
                 results.append(True)
                 yield {"kind": "tool_calls", "calls": [{"id": "edit_existing", "name": "edit_file", "arguments": {
@@ -343,7 +344,7 @@ def test_ac_tl_009(tmp_path):
                 }}]}
             else:
                 changed = original.replace("唯一内容🌏", "新功能：清理已完成🌏")
-                assert request["messages"][-1]["result"] == {"state": "succeeded", "value": {
+                assert next(item for item in reversed(request["messages"]) if item["role"] == "tool")["result"] == {"state": "succeeded", "value": {
                     "name": "todo.html", "sha256": hashlib.sha256(changed.encode()).hexdigest(),
                 }}
                 yield "已编辑"
@@ -466,8 +467,9 @@ def test_ac_tl_013(tmp_path):
                 yield {'kind': 'tool_calls', 'calls': [{'id': 'over_budget', 'name': 'read_image',
                        'arguments': {'file_path': 'valid.jpg'}}]}
             else:
-                assert request['messages'][-1]['result'] == {'state': 'failed', 'code': 'image_budget_exceeded'}
-                assert 'images' not in request['messages'][-1]
+                returned = next(item for item in reversed(request['messages']) if item['role'] == 'tool')
+                assert returned['result'] == {'state': 'failed', 'code': 'image_budget_exceeded'}
+                assert 'images' not in returned
                 yield '拒绝超限'
         async with open_application(ApplicationSpec(model_transport=model, workspace=tmp_path)) as app:
             handle = await app.start_turn(RunInput('验收图片预算', images=(ImageInput(picture),) * 8))

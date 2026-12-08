@@ -85,6 +85,18 @@ TUI直接嵌入同一Lua后端，不启动或导入CLI控制器。当前不含Ma
 
 顶层只接受 `user_overlay`、`caller_overlay`，调用方层最后生效；已知工具可选 `allow`、`deny`、`requires_approval`，未列项保留默认策略。CLI 不读取 stdin 答复待审操作：`ask` 由渠道拒绝，`never` 由策略路径直接拒绝；两者都不扩大 `--permission-mode` 的文件边界。文件须为不超过 1 MiB 的 UTF-8 JSON 普通文件，无效装配在模型请求前拒绝。新增配置与 TUI 前验收边界见[核验记录](docs/upstream/tui-readiness.md)。
 
+### 团队任务与调试
+
+Team默认开启，不需要额外配置；没有已存模式选择的根在执行准备时初始化，历史明确true／false不覆盖。多成员需要认领、依赖或统一任务进度时，模型可用四个`team_task_*`工具；独立调查仍可直接`subagent`。开启不等于自动建任务、派成员或唤醒下游；这些仍由模型使用`subagent`／`send_message`明确执行。
+
+要让无模式会话默认不提供团队工具，在显式装配文件中设置：
+
+```json
+{"caller_overlay":[{"op":"replace","id":"agent-team","plugin":"agent-team","config":{"defaultEnabled":false}}]}
+```
+
+[Agent工作台](tests/e2e/README.md)的“团队任务”仅读公开快照：已完成、已认领、可认领、等待依赖及更新时间。`in_progress`只是已认领，不证明任务实际启动；没有任务失败／心跳事实，不推断超时、故障根因或重跑集合。TUI `/tasks`仍是后台Job，不混入任务板。
+
 ### 进程内后台与持久Shell
 
 模型工具`bash({command, background?, timeout_ms?})`前台交回退出码与有界输出，后台立即交回`bash-`任务标识；`job_list`、`job_output({job_id, wait_ms?})`和`job_kill({job_id})`仅控制所属会话。同一所有者前台共享真实持久Shell；后台继承启动时目录和已export变量后独立运行，cd／export不回写前台，长服务不占前台执行槽。前台exit／执行超时／运行取消后重建干净环境，排队取消不杀正在执行的命令；后台停止／超时只回收自身进程组。

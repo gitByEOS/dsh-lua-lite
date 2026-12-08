@@ -4,6 +4,7 @@ local access_by_operation = {
     create_file = "write", edit_file = "write", bash = "execute",
     job_output = "compute", job_list = "compute", job_kill = "compute", ask_user = "compute",
     todo_write = "compute", create_goal = "compute", get_goal = "compute", update_goal = "compute",
+    team_task_create = "compute", team_task_get = "compute", team_task_list = "compute", team_task_update = "compute",
 }
 
 local Values = require("cordis.values")

@@ -20,6 +20,8 @@ return {
     { op = "add", id = "goal", plugin = "goal" },
     { op = "add", id = "tool-goal", plugin = "tool-goal" },
     { op = "add", id = "goal-round-driver", plugin = "goal-round-driver" },
+    { op = "add", id = "agent-team", plugin = "agent-team" },
+    { op = "add", id = "tool-agent-team", plugin = "tool-agent-team" },
     { op = "add", id = "agent-loop", plugin = "agent-loop" },
     { op = "add", id = "tool-subagent", plugin = "tool-subagent" },
     { op = "add", id = "tool-subagent-control", plugin = "tool-subagent-control" },

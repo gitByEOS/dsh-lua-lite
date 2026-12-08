@@ -17,7 +17,7 @@ end
 return {
     inject = { session = true, session_persistence = true, agent = true, subagent = true,
         llm = true, permission_policy = true, tools = true, compaction = true, jobs = false, questions = false,
-        goal_round_driver = false },
+        goal_round_driver = false, tool_agent_team = false, agent_team = false },
     setup = function(ctx)
         local session, model, policy = ctx.session, ctx.llm, ctx.permission_policy
         assert(type(session) == "table" and type(model) == "function" and type(policy) == "function",
@@ -134,10 +134,13 @@ return {
             return response
         end
 
-        local function model_step(turn, tools)
+        local function model_step(turn, tools, policy_text)
             local function ordinary()
                 local input = session.model_input(turn)
                 input.max_context, input.purpose = turn.max_context, "conversation"
+                if type(policy_text) == "string" and policy_text ~= "" then
+                    input.messages[#input.messages + 1] = { role = "developer", text = policy_text }
+                end
                 if #tools > 0 then input.tools = tools end
                 return invoke_model(turn, input)
             end
@@ -183,18 +186,29 @@ return {
         local function run_model(turn)
             local registry = ctx.tools
             local limits = host.await("turn.tool_limits")
-            local capabilities, tools, seen = host.await("turn.tool_capabilities"), host.array(), {}
+            local capabilities, seen = host.await("turn.tool_capabilities"), {}
             local file_tools = { preview_text = true, read_file = true, read_image = true, create_file = true, edit_file = true }
             local function access(name)
                 if file_tools[name] then return capabilities[name] end
                 if name == "bash" then return "execute" end
                 return "compute"
             end
-            for _, descriptor in ipairs(registry:list(ctx)) do
-                if access(descriptor.name) then
-                    tools[#tools + 1] = { name = descriptor.name, description = descriptor.description,
-                        input_schema = descriptor.input_schema }
+            local function visible_tools()
+                local policy_text = ""
+                if ctx.tool_agent_team then
+                    local prepared = ctx.tool_agent_team:prepare(turn)
+                    if type(prepared) == "table" and type(prepared.policy) == "string" then
+                        policy_text = prepared.policy
+                    end
                 end
+                local tools = host.array()
+                for _, descriptor in ipairs(registry:list(ctx)) do
+                    if access(descriptor.name) then
+                        tools[#tools + 1] = { name = descriptor.name, description = descriptor.description,
+                            input_schema = descriptor.input_schema }
+                    end
+                end
+                return tools, policy_text
             end
             local options = {
                 registry = registry, context = ctx, access = access,
@@ -221,7 +235,9 @@ return {
                 step = step + 1
                 turn.step, turn.preview_revision = step, 0
                 turn.step_start_seq = record(turn, "step_start", {}).seq
-                local response = model_step(turn, tools)
+                if ctx.agent_team and ctx.agent_team.apply_default then ctx.agent_team:apply_default(turn) end
+                local tools, policy_text = visible_tools()
+                local response = model_step(turn, tools, policy_text)
                 if is_text(response) then
                     end_step(turn, "succeeded")
                     return response

@@ -25,6 +25,8 @@ return {
         goal = require("plugins.goal"),
         ["tool-goal"] = require("plugins.tool_goal"),
         ["goal-round-driver"] = require("plugins.goal_round_driver"),
+        ["agent-team"] = require("plugins.agent_team"),
+        ["tool-agent-team"] = require("plugins.tool_agent_team"),
         application = require("plugins.application"),
     },
     bundles = { backend = require("bundles.backend") },

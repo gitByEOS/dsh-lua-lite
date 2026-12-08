@@ -96,7 +96,7 @@ async def run():
         if first.get('source', {}).get('kind') == 'agent-message':
             assert first['text'].split('\\n\\n', 1)[0] == '代理「lead」发送消息：\\n独立子011'
             yield '子答案011'
-        elif data['phase'] == 'create' and len(request['messages']) == 1:
+        elif data['phase'] == 'create' and len([item for item in request['messages'] if item['role'] != 'developer']) == 1:
             yield {'kind': 'tool_calls', 'calls': [{'id': 'child011', 'name': 'subagent',
                 'arguments': {'description': '记录子来源', 'prompt': '独立子011', 'name': 'child011'}}]}
         else:
@@ -112,7 +112,7 @@ async def run():
         turn = await app.start_turn(RunInput('新用户输入011', session_id=data['root']))
         result = await turn.result()
         assert result['state'] == 'succeeded' and turn.turn_id != data['turn']
-        assert calls[0]['messages'][-1] == {'role': 'user', 'text': '新用户输入011'}
+        assert next(item for item in reversed(calls[0]['messages']) if item['role'] == 'user') == {'role': 'user', 'text': '新用户输入011'}
         assert any(item.get('text') == '根原文011' for item in calls[0]['messages'])
         assert any(item.get('text') == '根答案011' for item in calls[0]['messages'])
         count = len(calls)
@@ -229,7 +229,7 @@ async def test_session_history_and_late_observation_are_isolated():
         assert (await first.result())["text"] == "你好"
         next_turn = await app.start_turn(RunInput(prompt="继续", session_id=first.session_id))
         assert (await next_turn.result())["state"] == "succeeded"
-        assert messages[1] == [{"role": "user", "text": "开场"},
+        assert [item for item in messages[1] if item["role"] != "developer"] == [{"role": "user", "text": "开场"},
                                {"role": "assistant", "text": "你好"},
                                {"role": "user", "text": "继续"}]
         frames = [frame async for frame in first.frames()]
@@ -237,7 +237,7 @@ async def test_session_history_and_late_observation_are_isolated():
         facts = [frame["event_id"] for frame in frames if "event_id" in frame]
         assert facts == sorted(set(facts))
         assert [frame["kind"] for frame in frames if "event_id" in frame] == [
-            "accepted", "input", "step_start", "permission", "model_input", "model_output", "step_end", "assistant", "terminal",
+            "accepted", "input", "step_start", "team/mode", "permission", "model_input", "model_output", "step_end", "assistant", "terminal",
         ]
 
 
@@ -256,7 +256,7 @@ async def test_ac_ap_002():
         async with open_application(spec) as app:
             handle = await app.start_turn(RunInput(prompt=f"你好，{label}"))
             assert (await handle.result())["text"] == label
-        assert seen == [[{"role": "user", "text": f"你好，{label}"}]]
+        assert [[item for item in messages if item["role"] != "developer"] for messages in seen] == [[{"role": "user", "text": f"你好，{label}"}]]
 
     await asyncio.gather(run("甲"), run("乙"))
 
@@ -472,8 +472,8 @@ async def test_policy_denies_before_model_side_effect():
         handle = await app.start_turn(RunInput(prompt="禁止"))
         assert (await handle.result())["code"] == "permission_denied"
         frames = [frame async for frame in handle.frames()]
-        assert [frame["kind"] for frame in frames] == ["accepted", "input", "step_start", "permission", "step_end", "terminal"]
-        assert frames[3]["decision"] == "deny"
+        assert [frame["kind"] for frame in frames] == ["accepted", "input", "step_start", "team/mode", "permission", "step_end", "terminal"]
+        assert frames[4]["decision"] == "deny"
         assert calls == []
 
 
@@ -504,7 +504,7 @@ async def test_transport_failure_releases_session_without_replay():
         assert (await failed.result())["code"] == "host_operation_failed"
         recovered = await app.start_turn(RunInput(prompt="重试", session_id=failed.session_id))
         assert (await recovered.result())["text"] == "成功"
-        assert attempts[-1] == [{"role": "user", "text": "首次"}, {"role": "user", "text": "重试"}]
+        assert [item for item in attempts[-1] if item["role"] != "developer"] == [{"role": "user", "text": "首次"}, {"role": "user", "text": "重试"}]
 
 
 def task010_bounded(test):

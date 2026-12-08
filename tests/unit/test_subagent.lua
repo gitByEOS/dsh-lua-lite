@@ -122,7 +122,10 @@ local function fixture(options)
         error("未知宿主操作：" .. operation)
     end
     loader = Loader.new(catalog)
-    assert(loader:update({ profile = "backend", caller_overlay = options.overlay or {} }))
+    local overlay = options.overlay or {
+        { op = "replace", id = "agent-team", plugin = "agent-team", config = { defaultEnabled = false } },
+    }
+    assert(loader:update({ profile = "backend", caller_overlay = overlay }))
     local is_ready, issue = loader:step()
     assert(is_ready, type(issue) == "table" and issue.code or tostring(issue))
     return { invoke = invoke, children = children, wakes = wakes, inputs = inputs, frames = frames,
