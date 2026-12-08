@@ -14,6 +14,7 @@
 | `host` | Python 嵌入、宿主原语与 worker |
 | `cli` | 独立 CLI 渠道 |
 | `tui` | 独立 TUI 渠道 |
+| `aw` | 本机 Agent 工作台渠道 |
 | `docs` | README、设计、功能、契约、任务队列 |
 | `rules` | `AGENTS.md` 与 `docs/rules/` |
 
