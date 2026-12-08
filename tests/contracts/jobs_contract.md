@@ -6,7 +6,7 @@
 
 ## 执行方式与门禁
 
-先在仓库根执行`bash "$HOME/.claude/skills/feat-verify/scripts/feat_check.sh" . JB`。官方脚本给出模块时只核对该模块的失联与幽灵，本模块失联即停。不带模块的全仓扫描仍会因历史失联退出1；那些失联不在本契约，不得删AC消除，也不得用自写过滤代替官方模块参数。门禁通过后才能用已安装非可编辑wheel执行下表精确节点，pytest加`--import-mode=importlib`；Lua使用5.4。测试缺失、skip、环境或平台阻塞均不算通过。Python节点按`pytest 文件::测试名`定位；唯一Lua节点使用`LUA_PATH='./lua/?.lua;./lua/?/init.lua;;' lua5.4 tests/unit/test_jobs.lua test_ac_jb_035`，不以整文件运行替代该单项记录。
+先在仓库根执行`bash "$HOME/.claude/skills/feat-verify/scripts/feat_check.sh" . JB`。官方脚本给出模块时只核对该模块的失联与幽灵，本模块失联即停。不带模块的全仓扫描仍会因历史失联退出1；那些失联不在本契约，不得删AC消除，也不得用自写过滤代替官方模块参数。门禁通过后才能用已安装非可编辑wheel执行下表精确节点，按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后使用`python -m pytest --import-mode=importlib`；Lua使用5.4。测试缺失、skip、环境或平台阻塞均不算通过。Python节点按上述uv命令追加`文件::测试名`定位；唯一Lua节点使用`LUA_PATH='./lua/?.lua;./lua/?/init.lua;;' lua5.4 tests/unit/test_jobs.lua test_ac_jb_035`，不以整文件运行替代该单项记录。
 
 ## 验收清单
 

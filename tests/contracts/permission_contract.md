@@ -6,7 +6,7 @@
 
 ## 执行方式与门禁
 
-先在仓库根执行`bash "$HOME/.claude/skills/feat-verify/scripts/feat_check.sh" . PM`。官方脚本给出模块时只核对该模块的失联与幽灵，本模块失联即停。不带模块的全仓扫描仍会因历史失联退出1；不得删AC消除，也不得用自写过滤代替官方模块参数。门禁通过后用非可编辑wheel、真实系统Bash和发布CLI执行对应文件及测试名，pytest加`--import-mode=importlib`。平台／环境阻塞及skip不计通过；模拟runner故障只证明拒绝路径，不能证明真实隔离。Linux bwrap实机不能由macOS Seatbelt或参数检查代替。
+先在仓库根执行`bash "$HOME/.claude/skills/feat-verify/scripts/feat_check.sh" . PM`。官方脚本给出模块时只核对该模块的失联与幽灵，本模块失联即停。不带模块的全仓扫描仍会因历史失联退出1；不得删AC消除，也不得用自写过滤代替官方模块参数。门禁通过后用非可编辑wheel、真实系统Bash和发布CLI执行对应文件及测试名，按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后使用`python -m pytest --import-mode=importlib`。平台／环境阻塞及skip不计通过；模拟runner故障只证明拒绝路径，不能证明真实隔离。Linux bwrap实机不能由macOS Seatbelt或参数检查代替。
 
 ## 验收清单
 

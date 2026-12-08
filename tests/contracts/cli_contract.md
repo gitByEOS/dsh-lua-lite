@@ -1,7 +1,7 @@
 # 验收契约：命令行
 
 > 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)
-> 先运行 `feat-verify check`；通过后，在项目根目录执行 `python -m pytest` 加表中 `文件::测试名`。进程用例启动已安装的 `dsh-lua`；工具计时用例通过安装包嵌入后端运行真实 worker。模型请求只发往回环夹具，不需要真实凭据。
+> 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`。进程用例启动已安装的 `dsh-lua`；工具计时用例通过安装包嵌入后端运行真实 worker。模型请求只发往回环夹具，不需要真实凭据。
 
 ## 验收清单
 

@@ -1,6 +1,6 @@
 """e2e 子代理场景：真实场景端到端验证，成本高，不进常规门禁，必要时手动调用。
 
-手动运行：.venv/bin/python -m pytest tests/e2e/test_subagents_e2e.py --import-mode=importlib -v
+激活独立wheel验收环境后运行：python -m pytest tests/e2e/test_subagents_e2e.py --import-mode=importlib -v
 """
 
 from importlib.util import module_from_spec, spec_from_file_location

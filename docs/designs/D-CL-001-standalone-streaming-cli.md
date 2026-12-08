@@ -17,7 +17,8 @@
 ### 用法与接口
 
 ```sh
-python -m pip install 'dsh-lua[cli]'
+uv sync --extra cli
+source .venv/bin/activate
 dsh-lua run --workspace /path/to/workspace --format jsonl -- '你好'
 ```
 

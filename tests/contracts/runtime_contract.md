@@ -1,7 +1,7 @@
 # 验收契约：运行时
 
 > 功能来源：[运行时](../../docs/features/runtime.md)；设计：[D-RT-001](../../docs/designs/D-RT-001-host-and-lua.md)
-> 先运行 `feat-verify check`；通过后，在仓库根目录执行 `python -m pytest` 加表中 `文件::测试名`
+> 先运行 `feat-verify check`；通过后，在仓库根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`
 
 ## 验收清单
 

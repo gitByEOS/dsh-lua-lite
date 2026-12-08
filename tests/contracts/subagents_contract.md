@@ -1,7 +1,7 @@
 # 验收契约：子代理
 
 > 功能来源：[子代理](../../docs/features/subagents.md)；设计：[D-SA-001](../../docs/designs/D-SA-001-local-delegation.md)
-> TASK-010实例内有效切片已安装wheel验收并由优菈第五轮Pass；恢复与退役条款不计通过。每轮先核对切片锚点再运行真实worker／CLI，pytest使用`--import-mode=importlib`。当前全量门禁仍不完整，不宣称首版发布通过。
+> TASK-010实例内有效切片已安装wheel验收并由优菈第五轮Pass；恢复与退役条款不计通过。每轮先核对切片锚点再运行真实worker／CLI，按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后使用`python -m pytest --import-mode=importlib`。当前全量门禁仍不完整，不宣称首版发布通过。
 
 ## 有效验收清单
 

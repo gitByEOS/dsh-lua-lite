@@ -12,11 +12,11 @@ DeepSeek Harness 的 Lua 移植版：保留 Cordis 的插件装配语义，用 L
 
 ### 本地安装与运行
 
-需要 Python 3.12 及以上；模型网关必须提供 OpenAI Responses SSE。示例里的 `localhost:11434` 仅当该服务实际暴露 `/v1/responses` 时可用，不是 Chat Completions。令牌只通过环境注入，不写入源码或工作区。
+用[uv](https://docs.astral.sh/uv/getting-started/installation/)管理Python 3.12及以上环境和依赖；同步后激活，就可以直接使用`python`、`dsh-lua`和`dsh-lua-tui`。模型网关须提供OpenAI Responses SSE；示例`localhost:11434`仅当实际提供`/v1/responses`时可用。令牌只通过环境注入。
 
 ```sh
-python3 -m pip wheel . --no-deps --wheel-dir dist
-python3 -m pip install 'dist/dsh_lua-0.1.0-py3-none-any.whl[cli]'
+uv sync --extra tui
+source .venv/bin/activate
 
 export DSH_BASE_URL=http://localhost:11434
 export MODEL='gpt-6.1-terra[1m]'
@@ -36,10 +36,21 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 
 预览版已验证的切片和证据见[CLI 契约](tests/contracts/cli_contract.md)、[工具契约](tests/contracts/tools_contract.md)。首版全量门禁仍有未实现的验收锚点，不能以预览提交代替发布验收。
 
-### 独立终端界面
+### uv工作流
+
+首次按上面同步并激活；新终端只需`source .venv/bin/activate`。日常直接运行：
 
 ```sh
-python3 -m pip install 'dist/dsh_lua-0.1.0-py3-none-any.whl[tui]'
+dsh-lua-tui --workspace "$PWD"
+```
+
+开发安装会读取当前源码，修改代码不用反复装包；已启动进程需重启。依赖变化再执行`uv sync --extra tui`；需要浏览器E2E依赖时加`--group e2e`，仅用CLI可把extra换成`cli`。正式验收才走[独立安装包流程](#独立安装包验收)。
+
+### 独立终端界面
+
+激活项目环境后运行：
+
+```sh
 # 沿用DSH_BASE_URL、MODEL、EFFORT与DSH_API_KEY环境，令牌不进入命令行
 DSH_LUA_HOME=/private/path/dsh-lua dsh-lua-tui --workspace /path/to/workspace \
   --permission-mode read-only --approval-tool read_file
@@ -155,4 +166,35 @@ Lua Cordis 语义与上游对照 → Lua 后端切片与 Python 嵌入 → 项�
 bash "$HOME/.claude/skills/feat-verify/scripts/feat_check.sh" .
 ```
 
-首版产品验收仍未完成；缺少实际锚点的功能不进入产品测试。嵌入桥和 Cordis 的实现单测单独运行，不以空测试或跳过测试替代证据。
+首版产品验收仍未完成；缺少实际锚点的功能不进入产品测试。嵌入桥和Cordis的实现单测单独运行，不以空测试或跳过测试替代证据。
+
+### 独立安装包验收
+
+日常开发不需要这一步；产品验收才使用独立环境安装非可编辑wheel，不用开发环境代替。
+
+<details>
+<summary>构建并准备独立验收环境</summary>
+
+在项目根执行，重跑时选择新的临时目录：
+
+```sh
+uv build --out-dir /tmp/dsh-lua-dist
+uv export --locked --all-extras --group e2e --no-emit-project \
+  --output-file /tmp/dsh-lua-test-requirements.txt
+uv venv /tmp/dsh-lua-verify
+uv pip install --python /tmp/dsh-lua-verify/bin/python \
+  '/tmp/dsh-lua-dist/dsh_lua-0.1.0-py3-none-any.whl[tui]' \
+  --requirements /tmp/dsh-lua-test-requirements.txt
+source /tmp/dsh-lua-verify/bin/activate
+
+export DSH_LUA_EXECUTABLE="$VIRTUAL_ENV/bin/dsh-lua"
+export DSH_LUA_TUI_EXECUTABLE="$VIRTUAL_ENV/bin/dsh-lua-tui"
+# 官方受影响模块门禁通过后，再执行对应契约节点
+python -m pytest tests/unit --import-mode=importlib -q
+```
+
+构建默认经sdist生成干净wheel；导出锁定依赖时排除源码项目。验收环境激活后直接使用`python`和已安装入口，不在其中执行项目同步。仅需CLI时选择`[cli]`及对应依赖。维护依赖使用`uv lock`，检查锁文件使用`uv lock --check`。
+
+</details>
+
+手动网页E2E见[调试说明](tests/e2e/README.md)。历史执行记录原样保留；Lua5.4、bash门禁及上游Node命令不变。

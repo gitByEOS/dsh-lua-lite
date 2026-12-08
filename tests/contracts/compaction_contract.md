@@ -1,7 +1,7 @@
 # 验收契约：上下文切换
 
 > 功能来源：[上下文切换](../../docs/features/compaction.md)；设计：[D-CP-001](../../docs/designs/D-CP-001-same-session-context-switch.md)
-> 先运行 `feat-verify check`，失联即停止，不进入测试执行。门禁通过后使用安装 wheel 运行表中 pytest 节点，并加 `--import-mode=importlib`。缺失、skip 或阻塞均非通过。
+> 先运行 `feat-verify check`，失联即停止，不进入测试执行。门禁通过后按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后，使用`python -m pytest --import-mode=importlib`运行表中节点。缺失、skip 或阻塞均非通过。
 
 ## 验收清单
 

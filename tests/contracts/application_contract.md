@@ -1,7 +1,7 @@
 # 验收契约：可嵌入应用接口
 
 > 功能来源：[应用接口](../../docs/features/application.md)；设计：[D-AP-001](../../docs/designs/D-AP-001-embeddable-application.md)
-> 先运行 `feat-verify check`；通过后，在项目根目录执行 `python -m pytest` 加表中 `文件::测试名`
+> 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`
 
 ## 验收清单
 

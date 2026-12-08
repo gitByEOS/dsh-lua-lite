@@ -61,13 +61,13 @@ sdk-minimal的[发布组合](../../../deepseek-harness/packages/bundle/sdk-minim
 
 ## 本地对账与轨迹输入
 
-在本仓库根目录运行；`BASE`、`CANDIDATE` 必须是上游本地对象库中已存在的完整提交 ID，`UPSTREAM` 是其仓库根或裸仓路径。清单检查使用 Python 标准库及支持 `--no-lazy-fetch` 的 Git，不拉取缺失对象。只有显式为 `release` 指定两端发布入口才启动产品。
+先按[README](../../README.md#本地安装与运行)激活项目环境，在本仓库根目录运行；`BASE`、`CANDIDATE` 必须是上游本地对象库中已存在的完整提交 ID，`UPSTREAM` 是其仓库根或裸仓路径。清单检查使用 Python 标准库及支持 `--no-lazy-fetch` 的 Git，不拉取缺失对象。只有显式为 `release` 指定两端发布入口才启动产品。
 
 ```sh
-python3 tests/upstream/upstream_sync.py inventory "$UPSTREAM" "$BASE" "$CANDIDATE"
-python3 tests/upstream/upstream_sync.py audit "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json
-python3 tests/upstream/upstream_sync.py release "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json
-python3 -B -m unittest discover -s tests/unit -p test_upstream_sync.py -v
+python tests/upstream/upstream_sync.py inventory "$UPSTREAM" "$BASE" "$CANDIDATE"
+python tests/upstream/upstream_sync.py audit "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json
+python tests/upstream/upstream_sync.py release "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json
+python -B -m unittest discover -s tests/unit -p test_upstream_sync.py -v
 ```
 
 `inventory` 从两棵 Git 树及提交内的 `package.json` 读取包名，按当前 DSH 工作区布局识别包，不以本页映射表过滤新增包。对树项的类型、模式、对象 ID 或归属变化保留路径；根据包名在两端的存续情况生成 `added`、`modified`、`removed`。输出 `{version, base, candidate, changes}`，每项为 `{id, change, paths}`；`package:<包名>` 可含多条路径。Loader、引导、组合目录及可识别的配置文件另按 `composition:<路径>` 登记；不执行 YAML／`!!js`，不推断条目 ID 或依赖影响。无法归属的路径、未知布局的包清单和变动的子模块另列为 `unclassified:<路径>`，即使登记处置也会阻断发布。审计仍须人工核对组合条目、依赖者及同一文件里的不同行为。
@@ -103,7 +103,7 @@ pnpm run build:native-system
 pnpm exec tsx scripts/compile-referenced-projects.ts host-libraries
 
 # 回到本仓库根目录执行门禁
-python3 -B tests/upstream/upstream_sync.py release "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json \
+python -B tests/upstream/upstream_sync.py release "$UPSTREAM" "$BASE" "$CANDIDATE" dispositions.json \
   --upstream-build "$UPSTREAM_BUILD" --node "$NODE" --local-cli "$LOCAL_CLI"
 ```
 

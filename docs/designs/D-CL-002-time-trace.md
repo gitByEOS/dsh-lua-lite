@@ -16,6 +16,8 @@
 
 ### 用法与接口
 
+先按[README](../../README.md#本地安装与运行)准备并激活项目环境：
+
 ```sh
 dsh-lua run --workspace . --format jsonl -- '读取并修改已有网页' > run.jsonl
 jq 'select(.kind == "result") | .trace.records' run.jsonl

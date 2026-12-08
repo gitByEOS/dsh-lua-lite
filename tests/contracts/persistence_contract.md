@@ -1,7 +1,7 @@
 # 验收契约：持久化
 
 > 功能来源：[持久化](../../docs/features/persistence.md)；设计：[D-PS-001](../../docs/designs/D-PS-001-project-storage.md)
-> 先运行`feat-verify check`，失联即停止，不进入测试执行。门禁通过后使用安装wheel运行表中pytest节点，并加`--import-mode=importlib`；缺失、skip或阻塞均非通过。
+> 先运行`feat-verify check`，失联即停止，不进入测试执行。门禁通过后按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后，使用`python -m pytest --import-mode=importlib`运行表中节点；缺失、skip或阻塞均非通过。
 
 ## 验收清单
 

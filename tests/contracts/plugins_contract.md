@@ -1,7 +1,7 @@
 # 验收契约：Lua 插件移植
 
 > 功能来源：[插件移植](../../docs/features/plugins.md)；设计：[D-PL-001](../../docs/designs/D-PL-001-lua-cordis-parity.md)
-> 先运行 `feat-verify check`；通过后执行 `python -m pytest` 加表中 `文件::测试名`。使用真实 Lua 5.4 和公共装配入口，不以 Python 模拟容器替代。
+> 先运行 `feat-verify check`；通过后按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`。使用真实 Lua 5.4 和公共装配入口，不以 Python 模拟容器替代。
 
 ## 验收清单
 
