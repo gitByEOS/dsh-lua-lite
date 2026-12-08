@@ -57,7 +57,11 @@ class TurnDriver:
             raise ApplicationError("frame_identity_mismatch")
         if frame.get("kind") == "accepted":
             self.identity["session_id"] = frame["session_id"]
-        if frame.get("session_id") != self.identity["session_id"]:
+        session_id = frame.get("session_id")
+        own = self.identity["session_id"]
+        root = self.identity.get("root_session_id", own)
+        # 任务板写在根会话，动作发生在子轮次。只放行这一条根会话帧。
+        if session_id != own and not (session_id == root and frame.get("root_session_id") == root):
             raise ApplicationError("frame_identity_mismatch")
         if self._publish is not None:
             self._publish(self, frame)

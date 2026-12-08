@@ -407,6 +407,19 @@ async def test_task015_wake_reuses_registered_run_and_current_permission(tmp_pat
 
 
 @bounded
+async def test_child_turn_publishes_root_task_frame():
+    child = TurnDriver(None, None, ImageBudget(()), identity={
+        "session_id": "child", "turn_id": "turn-child", "root_session_id": "root"})
+    child.publish({"kind": "event", "turn_id": "turn-child", "session_id": "root",
+                   "root_session_id": "root", "name": "team/task"})
+    assert child.facts[-1]["session_id"] == "root"
+    with pytest.raises(ApplicationError) as error:
+        child.publish({"kind": "event", "turn_id": "turn-child", "session_id": "other",
+                       "root_session_id": "root"})
+    assert error.value.code == "frame_identity_mismatch"
+
+
+@bounded
 async def test_wake_waits_until_the_session_turn_finishes(tmp_path, monkeypatch):
     app, _, child = host_application(tmp_path)
     calls = []
