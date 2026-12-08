@@ -16,7 +16,8 @@ end
 
 return {
     inject = { session = true, session_persistence = true, agent = true, subagent = true,
-        llm = true, permission_policy = true, tools = true, compaction = true, jobs = false, questions = false },
+        llm = true, permission_policy = true, tools = true, compaction = true, jobs = false, questions = false,
+        goal_round_driver = false },
     setup = function(ctx)
         local session, model, policy = ctx.session, ctx.llm, ctx.permission_policy
         assert(type(session) == "table" and type(model) == "function" and type(policy) == "function",
@@ -163,6 +164,14 @@ return {
 
         local function accept_inbox(turn)
             for _, notification in ipairs(ctx.agent:pending(turn.session_id)) do
+                if ctx.goal_round_driver and ctx.goal_round_driver:on_enter_step(turn.session_id, notification) then
+                    local source = notification.source
+                    if type(source) == "table" then
+                        turn.input_source = "goal"
+                        turn.goal_message_id = source.message_id
+                        turn.goal_round = { id = source.goal_id, revision = source.revision, round = source.round }
+                    end
+                end
                 local completed, accepted = session.inbox(turn, notification)
                 ctx.subagent:reset_closing_text(turn.session_id)
                 ctx.agent:acknowledge(turn.session_id, notification.source.message_id or notification.source.run_id)
@@ -286,6 +295,7 @@ return {
             local turn = session.admit(input, identity)
             if ctx.jobs and not is_continuation then ctx.jobs:notify_input(turn.session_id) end
             ctx.agent:bind_turn(agent, turn)
+            turn.input_source = is_continuation and "inbox" or "user"
             turn.max_context = input.max_context
             if input.max_steps ~= host.null then turn.max_steps = input.max_steps end
             if is_text(input.provider) and is_text(input.model) then
@@ -305,12 +315,18 @@ return {
             local result = settle(turn)
             result.project_id = project.project_id
             ctx.agent:finish(agent, result)
+            if ctx.goal_round_driver then ctx.goal_round_driver:on_idle(agent.session_id) end
             return result
         end
 
         local function cancel(turn)
             if not turn or turn.state ~= "running" then return false end
             turn.state = "cancelling"
+            if ctx.goal_round_driver then
+                ctx.goal_round_driver:on_cancel(turn.session_id, {
+                    message_id = turn.goal_message_id or "unrelated-turn",
+                })
+            end
             local is_questions_closed, question_cleanup = pcall(function()
                 if ctx.questions then ctx.questions:expire_turn(turn) end
             end)
@@ -326,6 +342,7 @@ return {
 
         local function stop()
             is_accepting = false
+            if ctx.goal_round_driver then ctx.goal_round_driver:on_process_close() end
             local turns = {}
             for _, turn in pairs(active) do turns[#turns + 1] = turn end
             for _, turn in ipairs(turns) do cancel(turn) end

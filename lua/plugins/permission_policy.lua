@@ -3,7 +3,7 @@ local access_by_operation = {
     preview_text = "read", read_file = "read", read_image = "read",
     create_file = "write", edit_file = "write", bash = "execute",
     job_output = "compute", job_list = "compute", job_kill = "compute", ask_user = "compute",
-    todo_write = "compute",
+    todo_write = "compute", create_goal = "compute", get_goal = "compute", update_goal = "compute",
 }
 
 local Values = require("cordis.values")

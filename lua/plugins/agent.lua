@@ -10,7 +10,7 @@ local function present(value)
 end
 
 return { inject = { session = true }, setup = function(ctx)
-    local agents, trees, service, inbox_listeners = {}, {}, {}, {}
+    local agents, trees, service, inbox_listeners, lifecycle_listeners = {}, {}, {}, {}, {}
 
     function service:watch_inbox(listener)
         inbox_listeners[listener] = true
@@ -19,6 +19,17 @@ return { inject = { session = true }, setup = function(ctx)
 
     local function notify_inbox(session_id, notification)
         for listener in pairs(inbox_listeners) do listener(session_id, notification) end
+    end
+
+    function service:watch_lifecycle(listener)
+        lifecycle_listeners[listener] = true
+        return function() lifecycle_listeners[listener] = nil end
+    end
+
+    local function notify_lifecycle(edge, session_id)
+        local listeners = {}
+        for listener in pairs(lifecycle_listeners) do listeners[#listeners + 1] = listener end
+        for _, listener in ipairs(listeners) do listener(edge, session_id) end
     end
 
     function service:get(session_id)
@@ -43,6 +54,7 @@ return { inject = { session = true }, setup = function(ctx)
                 parent_session_id = header.parent_session_id, run_id = header.run_id, latest = latest,
                 state = "idle", inbox = ctx.session.pending(header.session_id), turns = history.turns, is_accepted = true }
             agents[header.session_id], trees[root_id].agents[header.session_id] = agent, agent
+            notify_lifecycle("restore", header.session_id)
         end
     end
 
@@ -77,6 +89,7 @@ return { inject = { session = true }, setup = function(ctx)
                 parent_session_id = identity.parent_session_id, run_id = identity.run_id,
                 state = "idle", inbox = {}, turns = {} }
             agents[id], tree.agents[id] = agent, agent
+            notify_lifecycle("agent/created", id)
         end
         if agent.depth > 0 and present(session_id) and not is_continuation then fail("subagent_not_resumable") end
         if agent.depth > 0 and agent.run_id ~= identity.run_id then fail("invalid_agent_identity") end
@@ -144,6 +157,7 @@ return { inject = { session = true }, setup = function(ctx)
             parent_session_id = identity.parent_session_id, depth = identity.depth, run_id = identity.run_id,
             state = "idle", inbox = ctx.session.pending(identity.session_id), turns = {}, is_accepted = true }
         agents[identity.session_id], tree.agents[identity.session_id] = agent, agent
+        notify_lifecycle("agent/created", identity.session_id)
         return agent
     end
 
