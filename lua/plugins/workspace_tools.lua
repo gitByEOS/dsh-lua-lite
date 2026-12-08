@@ -13,9 +13,9 @@ local function declare(ctx, name, description, entry, fields)
 end
 
 return { inject = { tools = true }, setup = function(ctx)
-    declare(ctx, "preview_text", "预览工作区根目录的普通文本文件", "preview", { "name" })
+    declare(ctx, "preview_text", "预览工作区内的普通文本，name 为相对路径", "preview", { "name" })
     declare(ctx, "create_file", "在工作区根目录新建文本文件，不覆盖已有文件", "create", { "name", "text" })
-    declare(ctx, "read_file", "完整读取工作区根目录 UTF-8 文本并返回 sha256，最多 256 KiB", "read", { "name" })
+    declare(ctx, "read_file", "完整读取工作区内 UTF-8 文本并返回 sha256，name 为相对路径，最多 256 KiB", "read", { "name" })
     declare(ctx, "read_image", "读取工作区根目录 JPEG／PNG，返回摘要并将原图交给下一步视觉模型；file_path 为根目录文件名", "image", { "file_path" })
     declare(ctx, "edit_file", "编辑已有文本：先用 read_file 获取摘要，以 expected_sha256 校验，old_text 必须唯一匹配；不全量替换或覆盖已变化内容", "edit",
         { "name", "old_text", "new_text", "expected_sha256" })

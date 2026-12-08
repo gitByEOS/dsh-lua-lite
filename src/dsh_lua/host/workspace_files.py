@@ -20,6 +20,21 @@ def basename(value):
             and len(os.fsencode(value)) <= 255)
 
 
+def path_parts(value):
+    """工作区内相对路径。拒绝绝对路径、反斜杠、隐藏段和父目录。"""
+    if type(value) is not str or not 1 <= len(value) <= 1024 or "\\" in value or value.startswith("/"):
+        return None
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
+    parts = value.split("/")
+    if not 1 <= len(parts) <= 32:
+        return None
+    for part in parts:
+        if part in ("", ".", "..") or part.startswith(".") or len(os.fsencode(part)) > 255:
+            return None
+    return parts
+
+
 class FileError(Exception):
     pass
 
@@ -28,8 +43,31 @@ class WorkspaceFiles:
     def __init__(self, root):
         self.root = root
 
+    def _open(self, name):
+        parts = path_parts(name)
+        if parts is None:
+            raise FileError("invalid_tool_arguments")
+        directory, parents = self.root, []
+        try:
+            for part in parts[:-1]:
+                fd = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=directory)
+                parents.append(fd)
+                directory = fd
+            return os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory), parents
+        except OSError:
+            for fd in parents:
+                os.close(fd)
+            raise
+
     def _snapshot(self, name):
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.root)
+        fd, parents = self._open(name)
+        try:
+            return self._read_fd(fd)
+        finally:
+            for parent in parents:
+                os.close(parent)
+
+    def _read_fd(self, fd):
         with os.fdopen(fd, "rb") as stream:
             before = os.fstat(stream.fileno())
             if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
@@ -47,7 +85,7 @@ class WorkspaceFiles:
         return info.st_dev, info.st_ino
 
     def read(self, arguments):
-        if set(arguments) != {"name"} or not basename(arguments["name"]):
+        if set(arguments) != {"name"} or path_parts(arguments["name"]) is None:
             raise FileError("invalid_tool_arguments")
         content, _ = self._snapshot(arguments["name"])
         return {"text": content.decode("utf-8"), "sha256": hashlib.sha256(content).hexdigest()}

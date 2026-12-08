@@ -550,6 +550,46 @@ return catalog
     assert 'start_ms' not in result['trace']['tool_calls'][-1]
 
 
+def test_ac_tl_027(tmp_path):
+    async def run():
+        nested = tmp_path / "pkg" / "src"
+        nested.mkdir(parents=True)
+        text = "notifySettlement\n"
+        (nested / "manager.ts").write_text(text, encoding="utf-8")
+        outside = tmp_path.parent / (tmp_path.name + "-outside.ts")
+        outside.write_text("secret", encoding="utf-8")
+        (tmp_path / "escape").symlink_to(outside)
+        (nested / "linked.ts").symlink_to(outside)
+        os.link(outside, nested / "hard.ts")
+        (nested / ".hidden.ts").write_text(text, encoding="utf-8")
+        reader = ToolProcesses(tmp_path, "read-only")
+        writer = ToolProcesses(tmp_path, "workspace-write")
+        try:
+            outcome = await reader.run(file_request("read_file", {"name": "pkg/src/manager.ts"}), nullcontext())
+            assert outcome == {"state": "succeeded", "value": {
+                "text": text, "sha256": hashlib.sha256(text.encode()).hexdigest(),
+            }}
+            preview = {"id": "preview", "name": "preview_text", "arguments": {"name": "pkg/src/manager.ts"},
+                       "executor": {"module": "tools.workspace", "export": "preview"}}
+            assert (await reader.run(preview, nullcontext()))["state"] == "succeeded"
+            for name in ("../" + outside.name, "pkg/../" + outside.name, "pkg/src/../../" + outside.name,
+                         "escape", "pkg/src/linked.ts", "pkg/src/hard.ts", "pkg/src/.hidden.ts",
+                         ".hidden/manager.ts", "/etc/passwd", "pkg\\src\\manager.ts", "pkg//src/manager.ts"):
+                failed = await reader.run(file_request("read_file", {"name": name}), nullcontext())
+                assert failed["state"] == "failed", name
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            edit = file_request("edit_file", {"name": "pkg/src/manager.ts", "old_text": "notifySettlement\n",
+                                               "new_text": "changed\n", "expected_sha256": digest})
+            assert (await writer.run(edit, nullcontext()))["state"] == "failed"
+            assert (nested / "manager.ts").read_text(encoding="utf-8") == text
+            assert outside.read_text(encoding="utf-8") == "secret"
+        finally:
+            await reader.aclose()
+            await writer.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
 def test_workspace_policy_rejects_escape_and_overwrite(tmp_path):
     asyncio.run(workspace_policy_rejects_escape_and_overwrite(tmp_path))
 
