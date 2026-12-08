@@ -7,7 +7,7 @@
 
 | AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
 |---|---|---|---|---|---|
-| AC-CL-001 | F-CL-001 | 不装 TUI 的环境能用发布命令创建会话并结算一轮 | 进程：安装基础包，启动命令，将 JSONL 结果与假模型响应对照 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_001` |
+| AC-CL-001 | F-CL-001 | 不装 TUI 的环境能用发布命令创建会话并结算一轮 | 进程：发布命令结算一轮；基础依赖不含 textual 与 prompt-toolkit，命令进程导入 TUI 渠道或这两个模块即失败 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_001` |
 | AC-CL-002 | F-CL-001 | 新进程指定原会话 ID 后，模型请求包含上一轮已提交正文 | 进程：两次启动使用相同工作区和数据目录，捕获第二次模型请求 | `tests/integration/test_cli_persistence.py` | `test_ac_cl_002` |
 | AC-CL-003 | F-CL-002 | 假模型未释放终态屏障前，调用方已从真实管道读到 JSONL 预览 | 进程：假模型只发第一段，测试读到 `preview` 才放行结束 | `tests/integration/test_cli.py` | `test_ac_cl_003` |
 | AC-CL-004 | F-CL-002 | 假模型未结束时，文本模式已输出首段 | 进程：管道读取 UTF-8 文本，读到首段才放行结束 | `tests/integration/test_cli.py` | `test_ac_cl_004` |

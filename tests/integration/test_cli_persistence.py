@@ -296,16 +296,30 @@ async def test_ac_cl_033(tmp_path):
             assert await tree_events(app, project, root) == data["events"]
 
 
+def base_requires_terminal_framework():
+    from importlib.metadata import requires
+    banned = {"textual", "prompt-toolkit"}
+    for spec in requires("dsh-lua") or []:
+        requirement, separator, marker = spec.partition(";")
+        name = requirement.split("[", 1)[0].strip().split()[0].lower().replace("_", "-")
+        for operator in ("=", "<", ">", "!", "~"):
+            name = name.split(operator, 1)[0]
+        if name not in banned:
+            continue
+        if separator and 'extra=="tui"' in marker.replace(" ", ""):
+            continue
+        return True
+    return False
+
+
 @bounded
 async def test_ac_cl_001(tmp_path):
     async with recorded_tree(tmp_path) as data:
         assert data["frames"][-1]["state"] == "succeeded"
         assert data["frames"][0]["project_id"] == data["project"]
         assert any(event["kind"] == "terminal" for event in data["events"])
-        # 可选渠道源码可以随包交付，实际CLI不得导入它或要求终端框架。
-        import importlib.util
-        assert importlib.util.find_spec("textual") is None
-        assert importlib.util.find_spec("prompt_toolkit") is None
+        # 基础安装不要求终端框架。命令进程导入 TUI 渠道或这两个模块才算失败。
+        assert not base_requires_terminal_framework()
         guard = tmp_path / "no-tui-import"
         guard.mkdir()
         marker = guard / "tui-imported"
