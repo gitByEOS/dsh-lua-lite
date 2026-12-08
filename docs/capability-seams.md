@@ -129,8 +129,8 @@ backend 同时装配待办、同会话目标与团队任务板。`todo` 以 `all
 
 后台任务、持久Shell与权限三态已接入当前装配。JB/PM模块门禁与 macOS 安装包验收已通过；全仓历史失联仍不放行首版，Linux bwrap仍无实机。实际边界见[后台任务](features/jobs.md)、[权限](features/permission.md)与对应契约。
 
-CLI `run --config` 已接入显式 JSON 的 `user_overlay`／`caller_overlay`，仍由现有 Lua Loader 校验及装配；`permission-policy.config.tools` 可声明已知工具的许可／拒绝／待审策略，不改变宿主文件硬上限。JSONL 后续根／子接纳使用顶层 `turn_accepted`，不再包装为普通 `event`。本轮实现单测与产品验收分开记录，见 [TUI 前核验](upstream/tui-readiness.md)。
+CLI `run --config` 与 TUI 执行模式 `--config` 共用宿主 `read_configuration`，只接受显式 JSON 的 `user_overlay`／`caller_overlay`，仍由现有 Lua Loader 校验及装配。TUI 的 `--project` 不加载该文件。`permission-policy.config.tools` 可声明已知工具的许可／拒绝／待审策略，不改变宿主文件硬上限。JSONL 后续根／子接纳使用顶层 `turn_accepted`，不再包装为普通 `event`。本轮实现单测与产品验收分开记录，见 [TUI 前核验](upstream/tui-readiness.md)。
 
-独立TUI直接接入同一Application：入场与聊天使用prompt_toolkit非全屏底带，正文按公开事实追加到终端主屏幕回滚，不用备用屏幕或鼠标上报；终端拥有滚轮／拖选／右键，Ctrl+C只取消所选轮次。斜杠注册命令与输入上方Pop提供历史、任务独立输出／停止、Agents、工具审批及Lua问题回答；控制器观察整树，取消只绑定所选轮次，退出统一收尾。底部statusline使用有效模型配置、权限和真实公开状态；标准Responses计量经host校验、Lua model_output.usage公开后展示输入占用，缺值不造零。`[tui]`为可选依赖，CLI与TUI互不导入；通用ask_user为root-only，应用内请求令牌与工具授权分离。实际证据见[UI契约](../tests/contracts/tui_contract.md)，不代表全部研究P1或首版全量放行。
+独立TUI直接接入同一Application：入场与聊天使用prompt_toolkit非全屏底带，正文按公开事实追加到终端主屏幕回滚，不用备用屏幕或鼠标上报；终端拥有滚轮／拖选／右键，Ctrl+C只取消所选轮次。斜杠注册命令与输入上方Pop提供历史、任务独立输出／停止、Agents、工具审批及Lua问题回答；控制器观察整树，取消只绑定所选轮次，退出统一收尾。底部statusline使用有效模型配置、权限和真实公开状态；标准Responses计量经host校验、Lua model_output.usage公开后展示输入占用，缺值不造零。`[tui]`为可选依赖，CLI与TUI互不导入。执行模式 `--config` 只调用宿主读取器，`--approval-tool` 的替换接在文件 `caller_overlay` 之后；`--project` 同时带 `--config` 时在打开界面前拒绝。通用ask_user为root-only，应用内请求令牌与工具授权分离。实际证据见[UI契约](../tests/contracts/tui_contract.md)，不代表全部研究P1或首版全量放行。
 
 尚未接入：远程／多级子代理及TUI动态重配、全文检索、富Markdown、图片选择／导出操作与费用计量。llm尚未分发瀑布，不能在发送前改写请求。任务状态只以[任务队列](task.md)为准。

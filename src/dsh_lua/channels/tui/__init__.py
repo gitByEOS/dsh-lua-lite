@@ -8,8 +8,13 @@ import signal
 import sys
 
 from dsh_lua import ApplicationError, ApplicationSpec
+from dsh_lua.host.configuration import read_configuration
 from dsh_lua.host.model_http import make_transport, responses_endpoint
 from dsh_lua.channels.tui.startup import ModelChoice, load_choices, parse_model, resolve_api_key
+
+
+_INVALID_CONFIG = "装配文件必须是有效的 JSON 覆盖配置，且不超过 1 MiB"
+_HISTORY_CONFIG = "只读历史不加载装配文件"
 
 
 def _parser():
@@ -17,6 +22,7 @@ def _parser():
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--workspace", type=Path, help="执行所在工作区")
     target.add_argument("--project", help="仅查看已有项目历史，无需模型配置")
+    parser.add_argument("--config", type=Path, help="显式 JSON 插件装配覆盖文件")
     parser.add_argument("--session", help="首先查看的会话标识")
     parser.add_argument("--models-file", type=Path, help="显式UTF-8模型候选文件")
     parser.add_argument("--model", help="初始模型意向，默认MODEL；仍需确认")
@@ -57,15 +63,21 @@ async def _run(args):
         return 0
     endpoint = responses_endpoint(selected.base_url)
     api_key = resolve_api_key(selected)
-    overlay = [{"op": "replace", "id": "permission-policy", "plugin": "permission-policy",
-                "config": {"tools": {name: "requires_approval" for name in args.approval_tool}}}] if args.approval_tool else None
+    user_overlay = args.assembly.get("user_overlay")
+    caller_overlay = args.assembly.get("caller_overlay")
+    if args.approval_tool:
+        caller_overlay = [*(caller_overlay or ()), {
+            "op": "replace", "id": "permission-policy", "plugin": "permission-policy",
+            "config": {"tools": {name: "requires_approval" for name in args.approval_tool}},
+        }]
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=30) as client:
         transport = make_transport(client, endpoint, selected.model, api_key, effort=selected.effort)
         transport.request_options = {"model": selected.model, "provider": selected.provider,
                                      "effort": selected.effort, "max_context": selected.max_context}
         spec = ApplicationSpec(workspace=args.workspace, project_home=home, model_transport=transport,
                                max_context=selected.max_context, permission_mode=args.permission_mode,
-                               approval_policy=args.approval_policy, caller_overlay=overlay)
+                               approval_policy=args.approval_policy, user_overlay=user_overlay,
+                               caller_overlay=caller_overlay)
         return await _interface(TuiApp(TuiController(spec, session_id=args.session)))
 
 
@@ -94,6 +106,17 @@ async def _interface(app, *, is_selection=False):
 
 def main(argv=None):
     args = _parser().parse_args(argv)
+    # 装配失败必须先于交互终端门槛，否则非法文件会被终端提示盖住。
+    if args.project and args.config is not None:
+        print(_HISTORY_CONFIG, file=sys.stderr)
+        return 2
+    try:
+        args.assembly = read_configuration(args.config)
+    except ApplicationError as error:
+        if error.code != "invalid_cli_config":
+            raise
+        print(_INVALID_CONFIG, file=sys.stderr)
+        return 2
     if os.name != "posix" or not sys.stdin.isatty() or not sys.stdout.isatty():
         print("请在POSIX交互终端运行此命令", file=sys.stderr)
         return 2

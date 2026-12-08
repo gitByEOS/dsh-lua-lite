@@ -212,6 +212,39 @@
 | AC-UI-134 | F-UI-010 | 仅后台时处理区为空 | 注入真实形状Job快照，核对处理区不显示标题或Job明细，底栏任务计数仍存在 | `tests/integration/test_tui_business.py` | `test_ac_ui_134` |
 | AC-UI-135 | F-UI-010、F-UI-017 | 前后台摘要隔离 | 同时有前台工具／Agent与后台Job时，处理区仅显示前台对象，底栏仍有后台计数 | `tests/integration/test_tui_business.py` | `test_ac_ui_135` |
 
+## 装配文件与规划回执（未完成）
+
+功能见 [终端界面](../../docs/features/tui.md) 的 F-UI-035 至 F-UI-045。设计见 [D-UI-007](../../docs/designs/D-UI-007-shared-overlay-file.md)。
+
+将来的测试写在 `tests/e2e/test_tui_planning_e2e.py`。本轮不创建该文件，也不写空测试函数。`pyproject.toml` 的 `testpaths` 保持 `tests/integration` 与 `tests/unit`，因此下面各项不进常规`python -m pytest`。通过条件不含滚轮、拖选、右键。
+
+手动运行：
+
+```text
+DSH_LUA_TUI_EXECUTABLE=<验证环境/bin/dsh-lua-tui> DSH_LUA_EXECUTABLE=<验证环境/bin/dsh-lua> python -m pytest tests/e2e/test_tui_planning_e2e.py --import-mode=importlib -v
+```
+
+PTY 写法沿用 `tests/integration/test_tui_scrollback.py`：`pty.openpty`、安装入口、假模型、pyte 主屏幕与回滚。假模型若收到目标驱动器排入的后续轮，只回普通结束文本。不新增产品入口，不改 todo、goal、team 插件。
+
+| AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
+|---|---|---|---|---|---|
+| AC-UI-136 | F-UI-035 | 非法装配拒绝 | 安装版 `dsh-lua-tui --workspace` 加非法 `--config`，标准输入不是终端。参数化缺文件、非普通文件、超过 1 MiB、坏 JSON、重复键、未知顶层字段。退出码 2，标准错误为「装配文件必须是有效的 JSON 覆盖配置，且不超过 1 MiB」，`DSH_LUA_HOME` 无新会话，模型端口零请求 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_136` |
+| AC-UI-137 | F-UI-036 | 只认显式文件 | 工作区外的合法文件显式设置defaultEnabled=false；工作区内另放一份会把 `defaultEnabled` 设为 true 的诱饵且不被 `--config` 指向。真实 PTY、假模型。首个模型请求含 `todo_write`、`create_goal`、`get_goal`，不含四个 `team_task_*` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_137` |
+| AC-UI-138 | F-UI-037 | 历史不加载装配 | 安装版 `dsh-lua-tui --project` 同时带合法 `--config`，管道即可。退出码 2，标准错误为「只读历史不加载装配文件」，输出不出现模型选择或历史列表，`DSH_LUA_HOME` 无新会话 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_138` |
+| AC-UI-139 | F-UI-038 | 三次规划回执上屏 | 真实 PTY。人提交一句。假模型调用 `todo_write`（一条合法待办）、`create_goal`（带 `objective`）、`get_goal`（空参数）。pyte 回滚含 `工具 todo_write：完成`、`工具 create_goal：完成`、`工具 get_goal：完成` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_139` |
+| AC-UI-140 | F-UI-039 | 退出后正文仍在 | 接上一次提交，`/quit` 确认退出且进程码为 0。退出后的 pyte 回滚仍含那句用户正文和上述三条回执。不发送滚轮、拖选或右键 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_140` |
+| AC-UI-141 | F-UI-045 | 四个任务回执上屏 | `--config` 的 `caller_overlay` 替换 `agent-team` 且 `defaultEnabled` 为 true。人提交一句。假模型再调用 `team_task_create`、`team_task_get`、`team_task_list`，以及对返回标识的合法 `claim` 形式 `team_task_update`。回滚含这四个 `工具 <名>：完成`，回执正文含 `task-` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_141` |
+| AC-UI-142 | F-UI-041 | `/tasks` 没有任务编号 | 主屏幕已有含 `task-` 的任务回执后提交 `/tasks`。任务 Pop 不出现 `task-`；没有 Job 时仍是现有的没有活任务说明 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_142` |
+| AC-UI-143 | F-UI-042 | 同一数据目录只读 | TUI 写下会话并退出。从该 `DSH_LUA_HOME/projects` 取出项目与根会话，运行安装版 `dsh-lua history show`。输出含刚才的用户正文，且 CLI 不新增会话目录。TUI 进程的导入钩子拒绝 `dsh_lua.channels.cli`，CLI 进程拒绝 `dsh_lua.channels.tui`，读取仍然成功 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_143` |
+| AC-UI-144 | F-UI-043 | 没有 `/team` | 真实 PTY 打开 `/help`，再输入斜杠前缀。帮助与候选文本都不含 `/team` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_144` |
+| AC-UI-145 | F-UI-044 | 更新工具没有模式开关 | 团队已因装配文件露出后，检查模型请求里 `team_task_update` 的参数名。其中没有 `mode`、`defaultEnabled`、`team/mode` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_145` |
+
+### 执行记录
+
+| 日期 | AC 编号 | 结果 | 证据 |
+|---|---|---|---|
+| 2026-12-03 | AC-UI-136–145 | 未执行 | 只写入契约。`tests/e2e/test_tui_planning_e2e.py` 未创建。`feat-verify check` 在测试落地前会把这些编号报为失联 |
+
 ## 后台仅底栏展示执行证据
 
 | 项目 | 真实结果 |
