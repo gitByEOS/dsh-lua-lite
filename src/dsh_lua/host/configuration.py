@@ -1,4 +1,4 @@
-"""显式读取纯数据装配文件，插件语义仍交给 Lua Loader。"""
+"""读取显式装配文件。两个入口共用这一处，不各自解析 JSON。"""
 
 import json
 import math
@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import stat
 
-from dsh_lua import ApplicationError
+from dsh_lua.api import ApplicationError
 
 
 _MAX_BYTES = 1024 * 1024

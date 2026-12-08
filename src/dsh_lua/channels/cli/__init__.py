@@ -12,8 +12,8 @@ from pathlib import Path
 
 from dsh_lua import ApplicationError, ApplicationSpec, RunInput, open_application
 from dsh_lua.api import MAX_CONTEXT
-from dsh_lua.channels.cli.configuration import read_configuration
 from dsh_lua.channels.cli.output import Output, OutputError, output_mode
+from dsh_lua.host.configuration import read_configuration
 from dsh_lua.host.image_input import read_images
 from dsh_lua.host.model_http import EFFORTS, make_transport, responses_endpoint
 

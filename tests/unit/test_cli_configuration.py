@@ -9,6 +9,7 @@ import pytest
 
 from dsh_lua import ApplicationError
 from dsh_lua.channels.cli.output import Output
+from dsh_lua.host.configuration import read_configuration
 
 
 def test_later_turn_acceptance_remains_a_top_level_frame():
@@ -18,11 +19,6 @@ def test_later_turn_acceptance_remains_a_top_level_frame():
         asyncio.run(Output("jsonl", 1, target.fileno()).frame(frame))
         target.seek(0)
         assert json.loads(target.read()) == {"version": 1, **frame}
-
-
-def read_configuration(path):
-    from dsh_lua.channels.cli.configuration import read_configuration as read
-    return read(path)
 
 
 def test_configuration_is_explicit_and_preserves_overlay_order(tmp_path):
