@@ -15,7 +15,7 @@ from dsh_lua.api import MAX_CONTEXT
 from dsh_lua.channels.cli.output import Output, OutputError, output_mode
 from dsh_lua.host.configuration import read_configuration
 from dsh_lua.host.image_input import read_images
-from dsh_lua.host.model_http import EFFORTS, make_transport, responses_endpoint
+from dsh_lua.host.model_http import EFFORTS, make_transport, model_client_timeout, responses_endpoint
 
 
 _MESSAGES = {
@@ -337,7 +337,7 @@ async def _run(args, output) -> int:
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, interrupted.set)
     try:
-        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=30.0) as client:
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=model_client_timeout()) as client:
             result, status = await _turn(args, client, output, interrupted)
         if status != 0:
             code = result.get("cleanup_code", result["code"])

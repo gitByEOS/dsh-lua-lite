@@ -293,6 +293,12 @@ async def _stream_responses(response):
     raise ModelGatewayError("model_response_incomplete")
 
 
+def model_client_timeout():
+    """连接保持短超时；流式读取允许推理间隙，避免静默三十秒被当成传输失败。"""
+    from httpx import Timeout
+    return Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0)
+
+
 def make_transport(client, endpoint: str, model: str, api_key: str | None, *, effort: str | None = None):
     validate_endpoint(endpoint)
     if effort is not None and effort not in EFFORTS:

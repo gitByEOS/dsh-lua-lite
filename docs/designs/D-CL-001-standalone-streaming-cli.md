@@ -31,7 +31,7 @@ DSH_BASE_URL=http://localhost:11434 MODEL=gpt-6.1-terra EFFORT=high \
   -- '用工具创建离线待办清单 todo.html'
 ```
 
-远程端点只允许 HTTPS；HTTP 仅允许数字回环地址或严格映射到回环的 `localhost`，不跟随重定向。令牌不进入模型参数、Lua 轮次或输出。Responses 的工具调用只在成功终态后交给 Lua；后续请求按原调用 ID 发送结果，网关续接材料不进入公开帧。传输使用 `parallel_tool_calls=false` 满足当前网关协议，不改变 Lua 对收到的批次的调度规则。
+远程端点只允许 HTTPS；HTTP 仅允许数字回环地址或严格映射到回环的 `localhost`，不跟随重定向。模型连接超时 10 秒，两次响应字节之间最多等 180 秒，避免推理静默被当成传输失败。令牌不进入模型参数、Lua 轮次或输出。Responses 的工具调用只在成功终态后交给 Lua；后续请求按原调用 ID 发送结果，网关续接材料不进入公开帧。传输使用 `parallel_tool_calls=false` 满足当前网关协议，不改变 Lua 对收到的批次的调度规则。
 
 `--max-parallel-tool-calls` 覆盖 `DSH_MAX_PARALLEL_TOOL_CALLS`，两者省略时默认 10；只接受正整数，非法环境值在模型请求前输出 `invalid_max_parallel_tool_calls` 并退出 2；非法参数语法沿用 argparse，只向 stderr 输出诊断并退出 2。参数覆盖非法环境值后可正常运行。该配置同时用于 Lua 滚动调度与应用 worker 池，不改变独立的每批 64 调用预算；Responses 仍限制 64 个输出项，不再另设 8 调用上限。CLI 不提供任意工具源码或模块导入旗标。
 

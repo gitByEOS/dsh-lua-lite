@@ -9,7 +9,7 @@ import sys
 
 from dsh_lua import ApplicationError, ApplicationSpec
 from dsh_lua.host.configuration import read_configuration
-from dsh_lua.host.model_http import make_transport, responses_endpoint
+from dsh_lua.host.model_http import make_transport, model_client_timeout, responses_endpoint
 from dsh_lua.channels.tui.startup import ModelChoice, load_choices, parse_model, resolve_api_key
 
 
@@ -70,7 +70,7 @@ async def _run(args):
             "op": "replace", "id": "permission-policy", "plugin": "permission-policy",
             "config": {"tools": {name: "requires_approval" for name in args.approval_tool}},
         }]
-    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=30) as client:
+    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=model_client_timeout()) as client:
         transport = make_transport(client, endpoint, selected.model, api_key, effort=selected.effort)
         transport.request_options = {"model": selected.model, "provider": selected.provider,
                                      "effort": selected.effort, "max_context": selected.max_context}

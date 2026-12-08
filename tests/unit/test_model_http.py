@@ -5,7 +5,17 @@ from itertools import product
 import httpx
 
 from dsh_lua.api import ApplicationError
-from dsh_lua.host.model_http import ModelGatewayError, make_transport, responses_endpoint
+from dsh_lua.host.model_http import ModelGatewayError, make_transport, model_client_timeout, responses_endpoint
+
+
+class ModelTimeoutTest(unittest.TestCase):
+    def test_read_timeout_covers_a_reasoning_gap(self):
+        timeout = model_client_timeout()
+        self.assertEqual(timeout.connect, 10)
+        self.assertEqual(timeout.read, 180)
+        self.assertLess(timeout.connect, timeout.read)
+
+
 
 
 class ResponsesEndpointTest(unittest.TestCase):
