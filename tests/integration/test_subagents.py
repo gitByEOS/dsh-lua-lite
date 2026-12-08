@@ -175,7 +175,7 @@ class Script:
         assert source["sender_name"] == "lead" and source["sender_session_id"] in self.roots
         assert source["target_session_id"] == request["session_id"] and source["message_id"]
         assert CHILD_PREFIX in first["text"]
-        name = first["text"].split(CHILD_PREFIX, 1)[1]
+        name = first["text"].split(CHILD_PREFIX, 1)[1].splitlines()[0]
         requests = self.children[name]
         requests.append(request)
         self.entered[name].set()
@@ -1094,7 +1094,7 @@ async def test_qa010_child_session_cannot_resume_with_parent_authority(tmp_path)
 
     async def model(request):
         requests.append(request)
-        if request["messages"][0]["text"] == CHILD_PREFIX + "worker":
+        if request["messages"][0]["text"].split("\n\n", 1)[0] == CHILD_PREFIX + "worker":
             yield "只读子任务结束"
         elif len(request["messages"]) == 1:
             yield tool_calls(delegation("worker"))
@@ -1122,7 +1122,11 @@ return catalog
         await tree_wait(app, handle)
         linked = await relation(app, handle, "worker")
         child_request = next(request for request in requests if request["session_id"] == linked["child_session_id"])
-        assert child_request["messages"] == [{"role": "user", "text": CHILD_PREFIX + "worker"}]
+        assert len(child_request["messages"]) == 1
+        first = child_request["messages"][0]
+        assert first["role"] == "user"
+        assert first["text"].split("\n\n", 1)[0] == CHILD_PREFIX + "worker"
+        assert "结果和相关证据" in first["text"]
         descriptor = {tool["name"]: tool for tool in requests[0]["tools"]}["subagent"]
         assert "只执行一次任务" in descriptor["description"] and "send_message" not in descriptor["description"]
         before = len(requests)

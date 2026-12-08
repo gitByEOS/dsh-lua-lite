@@ -355,7 +355,7 @@ async def permission_process(configuration, workspace):
     environment.pop("PYTHONHOME", None)
     child = await asyncio.create_subprocess_exec(sys.executable, str(Path(__file__).resolve()),
         "--permission-worker", json.dumps(configuration), cwd=workspace, env=environment,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=8 * 1024 * 1024)
     try:
         yield child
     finally:

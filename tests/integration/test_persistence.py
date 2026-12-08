@@ -111,7 +111,7 @@ class Model:
             assert first["text"].startswith(prefix)
             assert first["source"]["sender_name"] == "lead"
             assert first["source"]["target_session_id"] == request["session_id"]
-            name = first["text"].removeprefix(prefix)
+            name = first["text"].removeprefix(prefix).splitlines()[0]
             self.entered[name].set()
             if self.hold:
                 await self.release.wait()
@@ -923,7 +923,8 @@ def test_ac_ps_019(tmp_path, project):
         initial = [event for event in selected(child["events"], "inbox")
                    if event.get("source", {}).get("kind") == "agent-message"]
         assert len(initial) == 1
-        assert initial[0]["text"] == "代理「lead」发送消息：\n" + header["prompt"]
+        assert initial[0]["text"].split("\n\n", 1)[0] == "代理「lead」发送消息：\n" + header["prompt"]
+        assert "结果和相关证据" in initial[0]["text"]
         assert initial[0]["source"]["sender_session_id"] == root["session_id"]
         assert initial[0]["source"]["target_session_id"] == header["session_id"]
         assert not selected(child["events"], "input")

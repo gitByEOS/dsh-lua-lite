@@ -164,6 +164,7 @@ return {
         local function accept_inbox(turn)
             for _, notification in ipairs(ctx.agent:pending(turn.session_id)) do
                 local completed, accepted = session.inbox(turn, notification)
+                ctx.subagent:reset_closing_text(turn.session_id)
                 ctx.agent:acknowledge(turn.session_id, notification.source.message_id or notification.source.run_id)
                 emit(completed)
                 if accepted then emit(accepted) end
@@ -188,6 +189,7 @@ return {
             end
             local options = {
                 registry = registry, context = ctx, access = access,
+                on_call = function() ctx.subagent:reset_closing_text(turn.session_id) end,
                 bind_native = function(call)
                     turn.native_calls = turn.native_calls or {}
                     turn.native_calls[call.id] = { state = "pending", call = call }

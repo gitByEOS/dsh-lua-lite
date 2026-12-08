@@ -94,7 +94,7 @@ async def run():
         calls.append(request)
         first = request['messages'][0]
         if first.get('source', {}).get('kind') == 'agent-message':
-            assert first['text'] == '代理「lead」发送消息：\\n独立子011'
+            assert first['text'].split('\\n\\n', 1)[0] == '代理「lead」发送消息：\\n独立子011'
             yield '子答案011'
         elif data['phase'] == 'create' and len(request['messages']) == 1:
             yield {'kind': 'tool_calls', 'calls': [{'id': 'child011', 'name': 'subagent',
@@ -518,7 +518,7 @@ def task010_model(child_entered, child_release, resumed, resumed_release):
     async def model(request):
         first = request["messages"][0]
         if first.get("source", {}).get("kind") == "agent-message":
-            assert first["text"] == "代理「lead」发送消息：\n独立任务010"
+            assert first["text"].split("\n\n", 1)[0] == "代理「lead」发送消息：\n独立任务010"
             child_entered.set()
             await child_release.wait()
             yield "子原始正文010"

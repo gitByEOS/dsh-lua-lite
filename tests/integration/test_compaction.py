@@ -952,7 +952,8 @@ async def test_ac_cp_013(project):
             child_requests = [request for request in requests if request["session_id"] == relation["child_session_id"]]
             assert len(child_requests) == 1 and len(child_requests[0]["messages"]) == 1
             initial = child_requests[0]["messages"][0]
-            assert initial["role"] == "user" and initial["text"] == "代理「lead」发送消息：\n子任务独立原句"
+            assert initial["role"] == "user" and initial["text"].split("\n\n", 1)[0] == "代理「lead」发送消息：\n子任务独立原句"
+            assert "结果和相关证据" in initial["text"]
             assert initial["source"]["kind"] == "agent-message"
             assert initial["source"]["sender_session_id"] == session
             assert initial["source"]["target_session_id"] == relation["child_session_id"]

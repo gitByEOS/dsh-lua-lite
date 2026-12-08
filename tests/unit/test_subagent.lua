@@ -397,6 +397,76 @@ local function rejected_creation_is_not_continuable()
     assert(kept)
 end
 
+local function underscore_name_starts()
+    local _, _, start = service_fixture()
+    local result = start("repo_investigator")
+    assert(result.state == "succeeded" and result.value.name == "repo_investigator")
+end
+
+local function initial_delivery_guidance()
+    local test = fixture()
+    test.start()
+    test.start_child(test.children[1])
+    local text = test.inputs[3].messages[1].text
+    assert(text:find("结果和相关证据", 1, true))
+    assert(text:find("最后动作", 1, true))
+    local descriptor = test.services(function(ctx) return ctx.tools:get(ctx, "subagent") end)
+    assert(descriptor.input_schema.properties.name.description:find("下划线", 1, true))
+    assert(descriptor.description:find("最终回答", 1, true))
+    test.close()
+end
+
+local function closing_text_follows_last_action()
+    for _, order in ipairs({ { "send_message", "list_agents" }, { "list_agents", "send_message" },
+        { "send_message", "unknown_tool" } }) do
+        local child_step = 0
+        local test = fixture({ response = function(request)
+            if request.session_id == "root" then
+                if #request.messages == 1 then
+                    return { text = "", calls = host.array({ { id = "launch", name = "subagent",
+                        arguments = { name = "worker", description = "核对", prompt = "输入" } } }) }
+                end
+                return "收到"
+            end
+            child_step = child_step + 1
+            if child_step > 1 then return "子最终回答" end
+            local calls = host.array()
+            for index, name in ipairs(order) do
+                calls[index] = { id = "call-" .. index, name = name,
+                    arguments = name == "send_message" and { agent = "lead", message = "调查结论" } or {} }
+            end
+            return { text = "", calls = calls }
+        end })
+        test.start()
+        test.start_child(test.children[1])
+        local pending = test.services(function(ctx) return ctx.agent:pending("root") end)
+        local notice = pending[#pending].text
+        local is_omitted = order[#order] == "send_message"
+        assert((notice:find("子最终回答", 1, true) == nil) == is_omitted, table.concat(order, ","))
+        assert(not is_omitted or notice:find("结束语已省略", 1, true))
+        test.continue()
+        assert(test.invoke("wait", { session_id = "root" }).text == "收到")
+        test.close()
+    end
+end
+
+local function closing_notice_states()
+    local test = fixture()
+    test.start()
+    test.start_child(test.children[1])
+    test.services(function(ctx)
+        for _, state in ipairs({ "succeeded", "failed", "cancelled" }) do
+            local message = ctx.session.complete_activation({ session_id = "child-1", root_session_id = "root",
+                parent_session_id = "root", parent_turn_id = "root-turn", parent_call_id = "launch",
+                name = "worker", run_id = "notice-" .. state },
+                { state = state, code = state ~= "succeeded" and "原因" or nil })
+            assert(message.text:find(state == "succeeded" and "再发送消息" or "未完成", 1, true))
+            assert(state == "succeeded" or message.text:find("原因", 1, true))
+        end
+    end)
+    test.close()
+end
+
 local function child_approval_denied()
     local test = fixture({ policy = function(request)
         return request.depth > 0 and "requires_approval" or "allow"
@@ -413,6 +483,7 @@ local tests = { asynchronous_receipt, early_notification_pairing, limits_and_cle
     native_identity, configured_capacity_and_permission, creation_ceiling_rejects_before_reservation,
     rejected_creation_is_not_continuable, completion_waits_for_cleanup,
     interrupt_preserves_children, pending_creation_cancelled,
-    closed_tree_rejects_unstarted_child, child_approval_denied }
+    closed_tree_rejects_unstarted_child, underscore_name_starts, child_approval_denied,
+    initial_delivery_guidance, closing_text_follows_last_action, closing_notice_states }
 for _, test in ipairs(tests) do test() end
 print("子代理Lua单测通过：" .. #tests)

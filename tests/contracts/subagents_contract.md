@@ -11,7 +11,7 @@
 | AC-SA-007 | F-SA-005 | 子代理的越权能力请求未进入执行器 | 集成：父会话可读工作区文本但子有效策略不允许；假子模型触发真实Lua工具，在宿主能力执行器验证无调用，不新增grant表 | `tests/integration/test_subagents.py` | `test_ac_sa_007` |
 | AC-SA-009 | F-SA-014 | 恢复不会重新调用子模型 | TASK-011：恢复中断委派后，以子模型调用捕获器确认未重新发送请求 | `tests/integration/test_subagents.py` | `test_ac_sa_009` |
 | AC-SA-010 | F-SA-007 | 子模型仍被屏障挂起时，父下一次模型请求已含启动回执 | 安装版嵌入：首批发subagent，保持子模型未结束，检查父tool结果为activation/name而不是子答案；父继续发普通工具 | `tests/integration/test_subagents.py` | `test_ac_sa_010` |
-| AC-SA-011 | F-SA-007 | 原创建调用键查到唯一子会话、显式任务与宿主分配身份 | 安装版嵌入：通过正式application查询，核对子ID／来源；子只见prompt、不含父历史，伪造或重复来源不会覆盖会话 | `tests/integration/test_subagents.py` | `test_ac_sa_011` |
+| AC-SA-011 | F-SA-007 | 原创建调用键查到唯一子会话、显式任务与宿主分配身份 | 安装版嵌入：通过正式application查询，核对子ID／来源；子只见显式prompt及投递说明、不含父历史，伪造或重复来源不会覆盖会话 | `tests/integration/test_subagents.py` | `test_ac_sa_011` |
 | AC-SA-012 | F-SA-008 | 父运行中接纳子完成通知，不改写原启动回执 | 安装版嵌入：控制父步骤与子终态屏障，核对清理后通知进入父后续步骤，原call_id结果仍为启动回执，通知带子与run来源 | `tests/integration/test_subagents.py` | `test_ac_sa_012` |
 | AC-SA-013 | F-SA-008、F-SA-009 | 父idle后，子完成通知唤醒新的父turn | 安装版嵌入：先让父正常结束而子仍在途，再结束子；检查新父turn ID、仅一次通知、未重开旧turn，子不因父正常终态取消 | `tests/integration/test_subagents.py` | `test_ac_sa_013` |
 | AC-SA-014 | F-SA-010 | 默认活跃8；第9项拒绝且没有子会话，清理释放后可再启动 | 安装版嵌入：挂起8个本地activation，核对第9个明确错误，释放一个并确认清理后新建成功，不存在累计16上限 | `tests/integration/test_subagents.py` | `test_ac_sa_014` |
@@ -90,6 +90,14 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 
 新增测试名虽共用既有AC语义，也必须纳入整项执行；只匹配主表函数不算覆盖完整。
 
+## 投递说明与完成通知对齐
+
+| AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
+|---|---|---|---|---|---|
+| AC-SA-044 | F-SA-022 | 子初始输入含结果证据投递说明，工具name规则与服务一致，原prompt和父私有历史不变 | 安装版嵌入：捕获父子模型输入、工具schema与创建来源；一次性／可继续说明分别验证 | `tests/integration/test_subagent_delivery.py` | `test_ac_sa_044` |
+| AC-SA-045 | F-SA-023 | 最后直接父发信省略，同批后续工具、被拒／未知调用或新输入恢复结束语 | 安装版参数化屏障：两种调用顺序、多消息、兄弟／失败发信、新输入及新activation；检查通知实际正文 | `tests/integration/test_subagent_delivery.py` | `test_ac_sa_045` |
+| AC-SA-046 | F-SA-024 | 成功／失败／取消及一次性说明正确，完成通知仍唤醒父，最终wait保留最新轮而非旧报告 | 安装版嵌入及真实CLI回环：父先结论再确认，检查新turn与唯一result；失败取消不隐藏 | `tests/integration/test_subagent_delivery.py` | `test_ac_sa_046`、`test_ac_sa_046_terminal_notice` |
+
 ## 退役清单
 
 编号只增不减、不复用；原要求由Git追溯，退役不计通过。
@@ -123,3 +131,4 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 |---|---|---|---|
 | 2026-12-03 | AC-SA-009 | 安装版通过 | `tests/integration/test_subagents.py::test_ac_sa_009`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-03 | AC-SA-024 | 安装版通过 | `tests/integration/test_subagents.py::test_ac_sa_024`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
+| 2026-12-04 | AC-SA-044–046 | 安装版新增切片通过 | 非编辑uv wheel，投递说明、10种复位场景、父新轮／真实CLI唯一result、4种终态／提供方共17节点通过，仍取末轮“收到”；与内部单测合跑308项及172子测试通过、0skip。证据`.claude/subagent-delivery-acceptance/focused-unit-final.log`；不代表历史SA／CP全量通过 |

@@ -463,7 +463,8 @@ async def test_ac_cp_013_child_compaction_does_not_lock_or_replace_parent(projec
             initial = [message for message in retry
                        if message.get("source", {}).get("kind") == "agent-message"]
             assert len(initial) == 1
-            assert initial[0]["role"] == "user" and initial[0]["text"] == "代理「lead」发送消息：\n" + CHILD_PROMPT
+            assert initial[0]["role"] == "user" and initial[0]["text"].split("\n\n", 1)[0] == "代理「lead」发送消息：\n" + CHILD_PROMPT
+            assert "结果和相关证据" in initial[0]["text"]
             assert initial[0]["source"]["sender_session_id"] == session
             assert initial[0]["source"]["target_session_id"] == child
             assert not any(message.get("tool_call_id") == "child-shadowed" for message in retry)

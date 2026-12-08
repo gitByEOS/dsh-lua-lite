@@ -87,9 +87,12 @@ function Batch.run(calls, options)
     end
     for index, call in ipairs(calls) do
         local access = options.access(call.name)
-        local is_concurrent = access == "read" or access == "compute"
+        local descriptor = options.registry:get(options.context, call.name)
+        local is_concurrent = (access == "read" or access == "compute")
+            and not (descriptor and descriptor.is_concurrency_safe == false)
         while pending >= options.max_parallel_tool_calls or (pending > 0 and not is_concurrent) do receive() end
         if not options.is_running() then break end
+        options.on_call(call)
         local result = start(call, options, sources[index])
         if result then
             finish(index, result)

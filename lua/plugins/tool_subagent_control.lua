@@ -7,7 +7,7 @@ return { inject = { tools = true, subagent = true, agent = true }, setup = funct
             agent = { type = "string", description = "接收者名称、lead或同树会话ID" },
             message = { type = "string", description = "交给接收者的完整消息" },
         }, required = host.array({ "agent", "message" }), additionalProperties = false },
-        executor = { kind = "lua" },
+        executor = { kind = "lua" }, is_concurrency_safe = false,
     }, function(turn, call)
         local sender = ctx.agent:require_agent(turn.session_id)
         if turn.state ~= "running" then error({ code = "turn_cancelled" }, 0) end

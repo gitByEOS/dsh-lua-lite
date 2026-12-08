@@ -1,7 +1,8 @@
 local Fiber = require("cordis.fiber")
 local Values = require("cordis.values")
 
-local descriptor_fields = { name = true, description = true, input_schema = true, output_schema = true, executor = true }
+local descriptor_fields = { name = true, description = true, input_schema = true, output_schema = true,
+    executor = true, is_concurrency_safe = true }
 local executor_fields = { kind = true, module = true, export = true }
 local identifier = "^[A-Za-z_][A-Za-z0-9_]*$"
 
@@ -35,6 +36,8 @@ local function normalize(definition)
     local descriptor = Values.copy(definition, 63)
     check_record(descriptor, descriptor_fields)
     assert(is_tool_name(descriptor.name), "无效工具名称")
+    assert(descriptor.is_concurrency_safe == nil or type(descriptor.is_concurrency_safe) == "boolean",
+        "工具并发声明必须是布尔值")
     local description = descriptor.description
     assert(type(description) == "string" and description:find("%S"), "工具描述不能为空")
     check_schema(descriptor.input_schema)

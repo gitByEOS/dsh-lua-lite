@@ -636,9 +636,28 @@ return { inject = { session_persistence = true }, setup = function(ctx)
     function service.complete_activation(identity, result)
         local source = creation_source(identity, identity.name)
         source.kind, source.state, source.code = "subagent", result.state, result.code
-        local closing = identity.omit_closing_text and "" or (present(result.text) and result.text or "")
-        if closing == "" and present(result.code) then closing = result.code end
-        local text = "子代理「" .. identity.name .. "」已结束（" .. result.state .. "）\n" .. closing
+        local mode
+        -- 通知描述已存模式，不在收尾时追加续聊准入校验。
+        for _, event in ipairs(sessions[identity.session_id].events) do
+            if event.kind == "subagent/descriptor" then mode = event.mode end
+        end
+        local summary = "子代理「" .. identity.name .. "」"
+        if result.state == "succeeded" then
+            summary = summary .. "已完成；" .. (mode == "continuable"
+                and "除非你再发送消息，否则不会继续工作" or "不能接收后续消息")
+        elseif result.state == "cancelled" then
+            summary = summary .. "在完成前被停止，任务未完成"
+        else
+            summary = summary .. "执行失败，任务未完成"
+        end
+        local closing = "未留下结束语"
+        if identity.omit_closing_text then
+            closing = "结束前刚向你发送过消息，因此结束语已省略"
+        elseif present(result.text) and result.text ~= "" then
+            closing = "结束语：\n" .. result.text
+        end
+        local text = summary .. "（" .. result.state .. "）\n" .. closing
+        if present(result.code) then text = text .. "\n原因：" .. result.code end
         local parent = { session_id = identity.parent_session_id, root_session_id = identity.root_session_id }
         commit({
             envelope(agent_identity(identity), "activation_finished", { event_key = "finished:" .. identity.run_id,

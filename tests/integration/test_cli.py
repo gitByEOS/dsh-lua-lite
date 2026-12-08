@@ -124,7 +124,7 @@ def task010_endpoint_reply(requests, child_entered, child_release, parent_receip
     async def reply(writer):
         request = requests[-1]
         user_text = next(item["content"] for item in request["input"] if item.get("role") == "user")
-        if user_text == "代理「lead」发送消息：\nCLI独立子任务010":
+        if user_text.split("\n\n", 1)[0] == "代理「lead」发送消息：\nCLI独立子任务010":
             child_entered.set()
             await child_release.wait()
             await send(writer, chunk("绝不能拼接的子原始正文010"))
@@ -261,7 +261,8 @@ async def test_ac_cl_028(tmp_path):
                 initial = [event for event in events if event["kind"] == "inbox"
                            and event.get("source", {}).get("kind") == "agent-message"]
                 assert len(initial) == 1
-                assert initial[0]["text"] == "代理「lead」发送消息：\nCLI独立子任务010"
+                assert initial[0]["text"].split("\n\n", 1)[0] == "代理「lead」发送消息：\nCLI独立子任务010"
+                assert "结果和相关证据" in initial[0]["text"]
                 assert initial[0]["source"]["sender_session_id"] == seen[0]["session_id"]
                 assert initial[0]["source"]["target_session_id"] == initial[0]["session_id"]
                 assert any(event["kind"] == "subagent_completed" for event in events)

@@ -99,6 +99,7 @@ local function invalid_descriptors()
             function(value) value.input_schema.self = value.input_schema end,
             function(value) value.input_schema.bad = math.huge end,
             function(value) value.output_schema = { "不是记录" } end,
+            function(value) value.is_concurrency_safe = "false" end,
             function(value) setmetatable(value.input_schema, { __index = { type = "object" } }) end,
         }
         for _, change in ipairs(invalid) do
@@ -112,12 +113,29 @@ local function invalid_descriptors()
     assert(registry:get(root, "preview_text").description == "有效声明")
 end
 
-local suite = { scopes = scopes, lifecycle = lifecycle, invalid_descriptors = invalid_descriptors }
+local function concurrency_declaration()
+    local root = Context.new()
+    local registry = new_registry(root)
+    assert(Fiber.new(root, { tools = true }, function(ctx)
+        local value = definition("排他控制")
+        value.is_concurrency_safe = false
+        ctx.tools:register(ctx, value)
+        value.is_concurrency_safe = true
+    end).state == "active")
+    local descriptor = registry:get(root, "preview_text")
+    assert(descriptor.is_concurrency_safe == false)
+    descriptor.is_concurrency_safe = true
+    assert(registry:list(root)[1].is_concurrency_safe == false)
+end
+
+local suite = { scopes = scopes, lifecycle = lifecycle, invalid_descriptors = invalid_descriptors,
+    concurrency_declaration = concurrency_declaration }
 if arg[1] then
     assert(suite[arg[1]], "未知工具测试")()
 else
     scopes()
     lifecycle()
     invalid_descriptors()
+    concurrency_declaration()
 end
 print("工具注册单测通过")

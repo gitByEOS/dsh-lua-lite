@@ -109,7 +109,7 @@ async def recorded_tree(tmp_path):
 
     async def reply(writer):
         request = requests[-1]
-        is_child = user_text(request) == "代理「lead」发送消息：\n" + _CHILD_PROMPT
+        is_child = user_text(request).split("\n\n", 1)[0] == "代理「lead」发送消息：\n" + _CHILD_PROMPT
         outputs = [item for item in request["input"] if item.get("type") == "function_call_output"]
         if outputs:
             await send(writer, complete("子结果011" if is_child else "根结果011"))
@@ -179,7 +179,8 @@ async def test_ac_cl_030(tmp_path):
             assert tool["result"]["state"] == "succeeded" and tool["result"]["value"]["text"] == text
         initial = [event for event in events if event["kind"] == "inbox" and event["session_id"] == child
                    and event.get("source", {}).get("kind") == "agent-message"]
-        assert len(initial) == 1 and initial[0]["text"] == "代理「lead」发送消息：\n" + _CHILD_PROMPT
+        assert len(initial) == 1 and initial[0]["text"].split("\n\n", 1)[0] == "代理「lead」发送消息：\n" + _CHILD_PROMPT
+        assert "结果和相关证据" in initial[0]["text"]
         assert initial[0]["source"]["sender_session_id"] == root
         assert initial[0]["source"]["target_session_id"] == child
         assert not any(event["kind"] == "input" and event["session_id"] == child for event in events)

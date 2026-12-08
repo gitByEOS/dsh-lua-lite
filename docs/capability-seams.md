@@ -111,6 +111,10 @@ flowchart LR
 | 本地一级子代理 | 启动回执、子清理后通知、父后续turn、活跃8／深度1、树wait／来源停止；新增默认spawn prepare_continuable、同session消息续聊与新activation、持久descriptor/catalog及冷恢复，TASK-015 已通过。根 `start_turn` 对子仍拒绝，一次性 provider 不可续聊 |
 | 本地上游对账 | 单轮文本与本地spawn异步路径已做双端实际发布入口切片对照；不代表完整行为等价 |
 
+## 子代理投递与控制工具顺序
+
+子初始任务追加结果／证据投递说明，原创建prompt不改；完成通知区分终态与可继续模式，最后向直接父发信时省略结束语并解释原因，认领新输入或后续工具进入调度恢复结束语。统一tools声明支持`is_concurrency_safe=false`，`send_message`形成排他屏障，其他独立读取／计算并发不变；agent-loop在逐输入认领及逐调用策略判断前通知subagent复位。`agent.latest`、`wait`及CLI最后根轮结果语义不变，不新增答案选择机制，见[D-SA-001](designs/D-SA-001-local-delegation.md)。
+
 ## 工具池契约与验收边界
 
 `ApplicationSpec.max_parallel_tool_calls`、CLI `--max-parallel-tool-calls` 与 `DSH_MAX_PARALLEL_TOOL_CALLS` 共用配置，默认 10、仅正整数，参数优先于环境；Lua 滚动调度和 Python worker 池容量一致，同批写调用阻隔前后读取。`turn.tool_limits` 同时返回独立每批预算 64，不再另限 8 调用。

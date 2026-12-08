@@ -11,6 +11,12 @@ local function is_text(value)
     return type(value) == "string" and value:find("%S") ~= nil and utf8.len(value) ~= nil
 end
 
+local function with_result_delivery_guidance(prompt)
+    return prompt .. "\n\n父代理仍在线时，你的最终回答会自动交付。请在最终回答中包含结果和相关证据；"
+        .. "父代理不会收到你的完整会话、工具输出或推理。若最后动作是向直接父代理发送消息，"
+        .. "完成通知将省略最终回答，请把结果和相关证据写入那条消息。"
+end
+
 local function source_key(session_id, turn_id, call_id)
     return session_id .. "\0" .. turn_id .. "\0" .. call_id
 end
@@ -82,6 +88,11 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
             if providers[name] then listener(true) end
             return function() listeners[changed] = nil; listener(false) end
         end)
+    end
+
+    function service:reset_closing_text(session_id)
+        local activation = resident[session_id]
+        if activation then activation.omit_closing_text = false end
     end
 
     -- 同一驻留期可含多个turn；只有待消息与后续turn均结清才归还容量。
@@ -367,7 +378,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         end
         validate_model_arguments(arguments)
         if arguments.name ~= nil and (not is_text(arguments.name) or #arguments.name > 32
-            or arguments.name == "lead" or not arguments.name:match("^[a-z][a-z0-9-]*$")) then fail("invalid_subagent_name") end
+            or arguments.name == "lead" or not arguments.name:match("^[a-z][a-z0-9_-]*$")) then fail("invalid_subagent_name") end
         local tree, provider = ctx.agent:tree(turn.session_id), providers[provider_name]
         if tree.state ~= "open" or turn.state ~= "running"
             or closed_sources[source_key(turn.session_id, turn.turn_id, "")] then fail("turn_cancelled") end
@@ -412,7 +423,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         if mode == "continuable" then
             resident[identity.session_id] = activation
             local child = ctx.agent:register_child(identity)
-            queue_message(parent, child, arguments.prompt)
+            queue_message(parent, child, with_result_delivery_guidance(arguments.prompt))
             child.state = "scheduled"
         end
         if tree.state ~= "open" or activation.state == "cancelling" or turn.state ~= "running" then
@@ -423,7 +434,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
             fail("turn_cancelled")
         end
         local function launch()
-            local request = { identity = identity, prompt = arguments.prompt, permission_mode = permission_mode,
+            local request = { identity = identity, prompt = with_result_delivery_guidance(arguments.prompt), permission_mode = permission_mode,
                 max_steps = turn.max_steps, max_context = turn.max_context, is_continuation = mode == "continuable" }
             if is_text(arguments.provider) and is_text(arguments.model) then
                 request.provider, request.model = arguments.provider, arguments.model

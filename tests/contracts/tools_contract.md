@@ -33,6 +33,16 @@
 | AC-TL-024 | F-TL-014 | 非映射、路径式模块、非法标识符及非 UTF-8／空源码被拒绝 | 安装版公开应用与宿主：逐项注入非法模块，核对 invalid_tool_modules | `tests/integration/test_tool_pool.py` | `test_ac_tl_024` |
 | AC-TL-025 | F-TL-012 | 默认策略拒绝自定义计算工具；显式授权后可计算，但不能取得文件能力 | 安装版嵌入与真实 worker：注册 compute 模块，核对默认拒绝、自定义许可的计算值及文件请求拒绝 | `tests/integration/test_tool_pool.py` | `test_ac_tl_025` |
 
+## 控制工具排他屏障
+
+| AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
+|---|---|---|---|---|---|
+| AC-TL-026 | F-TL-015 | 排他声明形成前后屏障，独立计算仍并发，声明不能扩大写入并发 | 安装版嵌入与有界屏障：挂起前项、消息送达和后项，检查先结算再推进、原序结果；Lua注册校验非法声明 | `tests/integration/test_subagent_delivery.py` | `test_ac_tl_026` |
+
+## 本次控制工具验收
+
+AC-TL-026：2026-12-04，独立非编辑uv wheel的真实worker／发信前后屏障与独立读取重叠通过，Lua5.4注册校验与5项批次语义通过；安装版与内部合跑308项及172子测试通过、0skip。证据`.claude/subagent-delivery-acceptance/focused-unit-final.log`及`lua-second.log`，原TL-018／025旧包失败另列，不计本次通过。
+
 ## 执行记录
 
 | 日期 | AC 编号 | 结果 | 证据 |
