@@ -76,6 +76,7 @@ send_message({agent:"worker-a",message:"继续核验"}) → {messageId}
 | 竞争 | 裁决 |
 |---|---|
 | 同一目标并发发信 | 目标准入在首次await前认领；消息序由持久seq确定，不产生两个并行turn或重复activation。等待使用既有宿主异步I/O层的目标准入变化generation/event，释放锁和完成清理显式唤醒；不能借存储generation推断锁释放 |
+| 宿主重复唤醒 | 目标会话仍有未结束轮次时，`agent_wake` 接受这次唤醒，但不启动第二条 `continue_agent`。该轮次结束后只启动一次；期间多次唤醒合并成这一次。应用关闭时不再启动 |
 | 发信与自然settle | 若发信先被接纳，待消息阻止settle；若已进入closing，等旧activation清理后再重新准入新activation，不丢已确认消息 |
 | 消息与工具配对 | 只在现有 `accept_inbox` 的安全步骤接纳；不得插入assistant工具调用与结果之间 |
 | 取消前后 | 发送者取消只控制接纳前；持久接纳后消息属于目标，不因发送工具返回等待被取消而删除。目标普通interrupt只停当前turn，pending保留可显式唤醒；stop_tree关准入并排空所属活动 |
@@ -114,7 +115,7 @@ send_message({agent:"worker-a",message:"继续核验"}) → {messageId}
 | agent/session Lua | messageId键的待消息、来源投影、同子多turn、独立run完成、描述/目录读取与恢复；复用现有messages及压缩fold |
 | 工具插件 | 新 `tool_subagent_control.lua` 注册send_message，backend显式装配；subagent创建工具根据provider能力给出真实描述 |
 | agent_loop | 新子消息走既有continue_agent安全接纳；末轮结算交回subagent仲裁，不把每个driver结束直接当activation结束 |
-| Python宿主 | 现有child_identity/child_start扩展到已验证session的新运行；agent_wake按本次run身份启动；完成回调携带当前run；存储仍为受限原语，模式与目录在Lua |
+| Python宿主 | 现有child_identity/child_start扩展到已验证session的新运行。`agent_wake` 在没有未结束轮次时，用已登记身份和本次新 turn_id 启动 `continue_agent`；已有未结束轮次则只保留一次待唤醒。完成回调携带当前run。存储仍为受限原语，模式与目录在Lua |
 
 ## 验收边界
 

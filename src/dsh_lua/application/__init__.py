@@ -73,6 +73,7 @@ class Application:
         self._native_calls = {}
         self._stopped_agents = set()
         self._agent_changes = {}
+        self._pending_wakes: set[str] = set()
         self._is_turn_backend = False
         self._closing: asyncio.Task[None] | None = None
 
@@ -351,6 +352,21 @@ class Application:
         reserved["task"] = task
         return {"state": "accepted"}
 
+    def _active_turn(self, session_id):
+        for driver in self._turns.values():
+            task = getattr(driver, "task", None)
+            if driver.identity.get("session_id") == session_id and task is not None and not task.done():
+                return driver
+        return None
+
+    def _release_wake(self, _completed):
+        if self._closing is not None:
+            return
+        ready = [session_id for session_id in tuple(self._pending_wakes) if self._active_turn(session_id) is None]
+        for session_id in ready:
+            self._pending_wakes.discard(session_id)
+            self._agent_wake({"session_id": session_id})
+
     def _agent_wake(self, payload, root_session_id=None):
         if self._closing is not None:
             return {"state": "cancelled", "code": "application_closed"}
@@ -358,6 +374,12 @@ class Application:
         agent = self._agents.get(session_id)
         if agent is None or (root_session_id is not None and agent["identity"]["root_session_id"] != root_session_id):
             return {"state": "rejected", "code": "agent_not_found"}
+        active = self._active_turn(session_id)
+        if active is not None:
+            # 子运行时看不到父轮次仍在跑，等它结束后再续，避免两条模型请求叠在同一会话上。
+            self._pending_wakes.add(session_id)
+            active.task.add_done_callback(self._release_wake)
+            return {"state": "accepted"}
         identity = {**agent["identity"], "turn_id": uuid4().hex}
         self._launch("continue_agent", self._turn_options("", session_id), identity, ImageBudget(()), agent["permission_mode"])
         return {"state": "accepted"}

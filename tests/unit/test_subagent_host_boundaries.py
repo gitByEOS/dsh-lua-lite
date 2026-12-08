@@ -407,6 +407,26 @@ async def test_task015_wake_reuses_registered_run_and_current_permission(tmp_pat
 
 
 @bounded
+async def test_wake_waits_until_the_session_turn_finishes(tmp_path, monkeypatch):
+    app, _, child = host_application(tmp_path)
+    calls = []
+    monkeypatch.setattr(app, "_launch", lambda *args: (None, calls.append(args)))
+    running = asyncio.Event()
+
+    async def hold():
+        await running.wait()
+
+    task = asyncio.create_task(hold())
+    app._turns["busy"] = SimpleNamespace(identity=dict(child), task=task)
+    assert await app._control_host("agent_wake", {"session_id": "child"}) == {"state": "accepted"}
+    assert calls == []
+    running.set()
+    await task
+    await asyncio.sleep(0)
+    assert len(calls) == 1 and calls[0][0] == "continue_agent" and calls[0][1]["session_id"] == "child"
+
+
+@bounded
 async def test_task015_driver_wake_rejects_foreign_tree(tmp_path, monkeypatch):
     app, parent, child = host_application(tmp_path)
     app._agents["child"]["identity"] = {**child, "root_session_id": "elsewhere"}
