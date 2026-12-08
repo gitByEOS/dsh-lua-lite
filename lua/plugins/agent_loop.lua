@@ -138,8 +138,8 @@ return {
             local function ordinary()
                 local input = session.model_input(turn)
                 input.max_context, input.purpose = turn.max_context, "conversation"
-                if type(policy_text) == "string" and policy_text ~= "" then
-                    input.messages[#input.messages + 1] = { role = "developer", text = policy_text }
+                if ctx.tool_agent_team and type(policy_text) == "string" and policy_text ~= "" then
+                    input.messages = ctx.tool_agent_team:place(input.messages, policy_text)
                 end
                 if #tools > 0 then input.tools = tools end
                 return invoke_model(turn, input)

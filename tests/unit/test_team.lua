@@ -890,6 +890,28 @@ local function test_ac_tm_033()
     assert(#fx.state.events == events and latest(fx, task.id).task.ownerId == "coder")
 end
 
+local function test_ac_tm_037()
+    local fx = fixture()
+    local policy = fx.tools:policy()
+    local history = items({ role = "user", text = "看报错" })
+    local first = fx.tools:place(history, policy)
+    assert(first[1].role == "developer" and first[1].text == policy)
+    assert(first[2].role == "user" and first[2].text == "看报错" and #first == 2)
+    assert(#history == 1 and history[1].role == "user")
+    local longer = items(
+        { role = "user", text = "看报错" },
+        { role = "assistant", text = "" },
+        { role = "tool", tool_call_id = "c1", result = { state = "succeeded" } }
+    )
+    local second = fx.tools:place(longer, policy)
+    assert(second[1].text == first[1].text and #second == 4)
+    assert(second[2].role == "user" and second[3].role == "assistant" and second[4].role == "tool")
+    assert(second[#second].role ~= "developer")
+    local plain = fx.tools:place(history, "")
+    assert(rawequal(plain, history))
+end
+
+test_ac_tm_037()
 test_ac_tm_034()
 test_ac_tm_035()
 test_ac_tm_036()

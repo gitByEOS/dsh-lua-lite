@@ -29,6 +29,7 @@
 准备步骤读取活根的 team/mode
   关 → 不挂团队工具，不注入团队提示
   开 → tool-agent-team 挂四个工具 + 固定 team:policy
+  说明放在请求第一条，不贴在会被下一步替换的末尾（D-TM-002）
 
 team_task_* → agent-team 判定身份与整图
             → 获准才向根会话追加完整 team/task
