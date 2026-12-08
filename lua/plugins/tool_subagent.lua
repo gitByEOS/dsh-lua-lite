@@ -11,8 +11,9 @@ return { inject = { tools = true, subagent = true }, setup = function(ctx, confi
             and "；运行中可用send_message引导，结束后可继续其会话" or "；该提供方只执行一次任务，不能接收后续消息"
         local properties = {
             description = { type = "string" }, prompt = { type = "string" },
-            name = { type = "string", description = "可选短名，在你创建的子代理中唯一；小写字母开头，"
-                .. "可含小写字母、数字、连字符和下划线，最长32字符；lead为根代理保留；省略时自动分配agent-1等名字" },
+            name = { type = "string", minLength = 1, maxLength = 32, pattern = "^[a-z][a-z0-9_-]*$",
+                description = "必填变量名，在你创建的子代理中唯一；小写字母开头，可含小写字母、数字、连字符和下划线，"
+                    .. "最长32字符；不能中文；lead为根代理保留" },
         }
         if model_selection then
             properties.provider = { type = "string" }
@@ -23,7 +24,7 @@ return { inject = { tools = true, subagent = true }, setup = function(ctx, confi
             name = "subagent", description = "启动独立子代理执行完整任务；立即返回其名字。你仍在线时，"
                 .. "完成通知会自动送达并包含最终回答；若子代理刚向你发送消息，则省略最终回答" .. continuation,
             input_schema = { type = "object", properties = properties,
-                required = host.array({ "description", "prompt" }), additionalProperties = false },
+                required = host.array({ "description", "prompt", "name" }), additionalProperties = false },
             executor = { kind = "lua" },
         }, function(turn, call)
             if not model_selection then

@@ -29,7 +29,7 @@
 ## 模型与嵌入接口
 
 ```text
-subagent({description,prompt,name?}) → {kind:"activation",name}
+subagent({description,prompt,name}) → {kind:"activation",name}
 send_message({agent:"worker-a",message:"继续核验"}) → {messageId}
 忙碌目标 → 安全步骤接纳；idle目标 → 新turn
 已settle目标 → 复用session建立新activation → 接纳消息
@@ -53,7 +53,7 @@ send_message({agent:"worker-a",message:"继续核验"}) → {messageId}
 |---|---|
 | 子 header | 初始 parent_session_id／parent_turn_id／parent_call_id／child_turn_id／run_id保持创建事实，只创建一次；不改schema或覆盖唯一创建索引 |
 | `subagent/descriptor` | 子日志首次创建时写一次：`mode = continuable / one-shot`、provider、name、创建时 permission_mode；不含凭证、函数或模型可写权限。descriptor 自身属于该子并与header、父catalog双向核验 |
-| `subagent/catalog` | 父日志创建事实：child_session_id、name、mode、provider及创建来源。名称占用跨settle保留，自动名取最小可用agent-N；不在仅内存表中另建权威目录 |
+| `subagent/catalog` | 父日志创建事实：child_session_id、name、mode、provider及创建来源。名称占用跨settle保留。名字规则见 D-SA-001，缺名或非法名字在占名额前拒绝。不在仅内存表中另建权威目录 |
 | `activation_created` | 每次 materialize 都写当前 run_id、child_session_id、owner_root、创建/续聊调用来源及 permission_mode；`event_key=created:<run_id>`，不能由初始header.run_id派生新运行 |
 | `activation_finished`＋父 `inbox_pending` | 以当前 run_id 同库事务提交，保留原创建回执；当前运行通知去重，与旧run通知互不覆盖 |
 | agent-message待输入 | 复用 `inbox_pending/inbox_claimed/inbox`，以 messageId 独立去重并保留 sender_session_id、sender_name、target_session_id 与种类；不得只以旧run_id作为全部消息键 |

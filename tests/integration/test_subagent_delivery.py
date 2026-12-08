@@ -58,7 +58,7 @@ async def test_ac_sa_044(project):
         for phrase in ("立即返回", "名字", "最终回答", "send_message"):
             assert phrase in tool["description"]
         name = tool["input_schema"]["properties"]["name"]["description"]
-        for phrase in ("小写字母", "下划线", "32", "lead", "agent-1"):
+        for phrase in ("小写字母", "下划线", "连字符", "32", "lead", "不能中文"):
             assert phrase in name
 
 

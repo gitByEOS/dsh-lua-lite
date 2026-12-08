@@ -243,7 +243,7 @@ local function limits_and_cleanup()
     root.agent:admit({ session_id = "child-1", turn_id = "child-turn", run_id = "run-1", root_session_id = "root", depth = 1 }, host.null)
     expect_error("subagent_depth_limit", function()
         root.subagent:start("spawn", { session_id = "child-1", turn_id = "child-turn", state = "running" },
-            { id = "nested", arguments = { description = "嵌套", prompt = "不允许" } })
+            { id = "nested", arguments = { name = "nested", description = "嵌套", prompt = "不允许" } })
     end)
     finish_child_turn(root, children[2].identity)
     assert(root.subagent:complete("run-2", { state = "cancelled", code = "turn_cancelled" }))
@@ -400,6 +400,14 @@ local function rejected_creation_is_not_continuable()
     assert(kept)
 end
 
+local function test_ac_sa_047()
+    local _, _, start = service_fixture()
+    expect_error("invalid_subagent_name", function() start(nil) end)
+    expect_error("invalid_subagent_name", function() start("调查源码") end)
+    local result = start("trace-chain")
+    assert(result.state == "succeeded" and result.value.name == "trace-chain")
+end
+
 local function underscore_name_starts()
     local _, _, start = service_fixture()
     local result = start("repo_investigator")
@@ -486,7 +494,7 @@ local tests = { asynchronous_receipt, early_notification_pairing, limits_and_cle
     native_identity, configured_capacity_and_permission, creation_ceiling_rejects_before_reservation,
     rejected_creation_is_not_continuable, completion_waits_for_cleanup,
     interrupt_preserves_children, pending_creation_cancelled,
-    closed_tree_rejects_unstarted_child, underscore_name_starts, child_approval_denied,
+    closed_tree_rejects_unstarted_child, underscore_name_starts, test_ac_sa_047, child_approval_denied,
     initial_delivery_guidance, closing_text_follows_last_action, closing_notice_states }
 for _, test in ipairs(tests) do test() end
 print("子代理Lua单测通过：" .. #tests)

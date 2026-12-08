@@ -377,8 +377,8 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
             end
         end
         validate_model_arguments(arguments)
-        if arguments.name ~= nil and (not is_text(arguments.name) or #arguments.name > 32
-            or arguments.name == "lead" or not arguments.name:match("^[a-z][a-z0-9_-]*$")) then fail("invalid_subagent_name") end
+        if not is_text(arguments.name) or #arguments.name > 32 or arguments.name == "lead"
+            or not arguments.name:match("^[a-z][a-z0-9_-]*$") then fail("invalid_subagent_name") end
         local tree, provider = ctx.agent:tree(turn.session_id), providers[provider_name]
         if tree.state ~= "open" or turn.state ~= "running"
             or closed_sources[source_key(turn.session_id, turn.turn_id, "")] then fail("turn_cancelled") end
@@ -391,9 +391,7 @@ return { inject = { agent = true, session = true }, setup = function(ctx, config
         for _, entry in ipairs(ctx.session.catalog(parent.session_id)) do
             names[parent.root_session_id][entry.name] = names[parent.root_session_id][entry.name] or entry
         end
-        local sequence = 1
-        while names[parent.root_session_id]["agent-" .. sequence] do sequence = sequence + 1 end
-        local name = arguments.name or ("agent-" .. sequence)
+        local name = arguments.name
         if names[parent.root_session_id][name] then fail("subagent_name_in_use") end
         -- 有效权限不得超过当前父 turn 的宿主上限；超限不得先占名额或写创建事实。
         local ceiling = turn.permission_mode

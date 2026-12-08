@@ -97,6 +97,7 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 | AC-SA-044 | F-SA-022 | 子初始输入含结果证据投递说明，工具name规则与服务一致，原prompt和父私有历史不变 | 安装版嵌入：捕获父子模型输入、工具schema与创建来源；一次性／可继续说明分别验证 | `tests/integration/test_subagent_delivery.py` | `test_ac_sa_044` |
 | AC-SA-045 | F-SA-023 | 最后直接父发信省略，同批后续工具、被拒／未知调用或新输入恢复结束语 | 安装版参数化屏障：两种调用顺序、多消息、兄弟／失败发信、新输入及新activation；检查通知实际正文 | `tests/integration/test_subagent_delivery.py` | `test_ac_sa_045` |
 | AC-SA-046 | F-SA-024 | 成功／失败／取消及一次性说明正确，完成通知仍唤醒父，最终wait保留最新轮而非旧报告 | 安装版嵌入及真实CLI回环：父先结论再确认，检查新turn与唯一result；失败取消不隐藏 | `tests/integration/test_subagent_delivery.py` | `test_ac_sa_046`、`test_ac_sa_046_terminal_notice` |
+| AC-SA-047 | F-SA-025 | 缺名或中文名拒绝且不创建子会话；连字符名字可以启动 | Lua 5.4 源码：`service:start` 缺名、中文名、`trace-chain` | `tests/unit/test_subagent.lua` | `test_ac_sa_047` |
 
 ## 退役清单
 
@@ -132,3 +133,4 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 | 2026-12-03 | AC-SA-009 | 安装版通过 | `tests/integration/test_subagents.py::test_ac_sa_009`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-03 | AC-SA-024 | 安装版通过 | `tests/integration/test_subagents.py::test_ac_sa_024`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-04 | AC-SA-044–046 | 安装版新增切片通过 | 非编辑uv wheel，投递说明、10种复位场景、父新轮／真实CLI唯一result、4种终态／提供方共17节点通过，仍取末轮“收到”；与内部单测合跑308项及172子测试通过、0skip。证据`.claude/subagent-delivery-acceptance/focused-unit-final.log`；不代表历史SA／CP全量通过 |
+| 2026-12-08 | AC-SA-047 | 源码单测通过 | `LUA_PATH=./lua/?.lua;./lua/?/init.lua;; lua5.4 tests/unit/test_subagent.lua` 输出「子代理Lua单测通过：18」。缺名与中文名 `invalid_subagent_name`，`trace-chain` 启动成功。未重装 wheel，安装版 AC-SA-044 仍会读到旧「agent-1」说明 |
