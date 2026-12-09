@@ -16,3 +16,6 @@ dist/
 
 # 浏览器验收留痕
 /e2e/
+
+# 本地缺陷排查稿
+docs/bugs_report/
