@@ -40,6 +40,16 @@
   - 轮次1：JB/PM模块门禁44/44与12/12通过。非可编辑wheel上pytest 121项通过、0跳过；Lua 5.4的jobs、permission、job_ring通过。F-JB-001–007与F-PM-001–003标✓。SA-040–042通过，并重跑SA-029/030/031/039共7项通过，F-SA-018恢复✓。全仓39个历史失联不放行首版。Linux bwrap无实机。wheel SHA256 bd5d569b5bd89d4b78dfe9ddf73bfe6f3abf891ba9f8bdea745ed64259a7699a；<dirs:README.md;docs;lua;src;tests;>
 - [x] TASK-017 [c8364dd]: 实现 subagent 模型指定透传骨架与 e2e 测试隔离
   - 轮次1：实现 subagent 模型指定透传骨架 D-SA-003 并将 e2e 测试隔离到 tests/e2e 不进常规门禁；<dirs:docs;lua;src;tests;>
+- [x] TASK-019 [e5c6d49]: 工作台从项目库列出已落盘根会话并续跑。只接受该工作区项目库里的根会话，库中没有的标识仍拒绝。不改 CLI `--session`，不猜迁移 UUID 项目目录
+  - 轮次1：工作台用已安装 CLI 的 history list 列出该工作区项目库中的根会话并据此续跑；<dirs:docs;src;tests;>
+- [x] TASK-020 [e5c6d49]: 模型步骤公开缓存键哈希、请求前缀哈希、本轮是否带路由状态。不写密钥、不写原文，不改写上游返回的缓存读数
+  - 轮次1：成功的模型步骤公开缓存键哈希、前缀哈希和路由状态有无，不改上游缓存读数；<dirs:docs;lua;src;tests;>
+- [x] TASK-021 [e5c6d49]: 根会话仍有未完成团队任务时，`update_goal complete` 失败且任务状态不变。不自动把未完成任务标完成
+  - 轮次1：未完成团队任务时 complete 失败且目标和任务状态都不变；<dirs:docs;lua;src;tests;>
+- [x] TASK-022 [e5c6d49]: `create_file`、`edit_file`、`read_image` 接受与 `read_file` 相同的工作区内相对路径。仍拒绝绝对路径、`..`、隐藏段和符号链接
+  - 轮次1：新建编辑和读图接受与读取相同的工作区相对路径，父目录必须已存在，符号链接仍拒绝；<dirs:docs;lua;src;tests;>
+- [x] TASK-023 [e5c6d49]: 宿主把 `ApplicationError.code` 原样交到工具结果。未知异常仍是 `host_operation_failed` 加异常类名，不带密钥
+  - 轮次1：工具结果保留 ApplicationError 原码，未知异常只附加类名不带异常文本；<dirs:docs;lua;src;tests;>
 
 ## 远期规划
 - [ ] 替换codex-app-server
