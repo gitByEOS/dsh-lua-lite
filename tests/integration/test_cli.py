@@ -43,6 +43,12 @@ async def endpoint(respond, *, path="/v1/responses", host="127.0.0.1", authoriza
         handlers.add(task)
         try:
             headers = (await reader.readuntil(b"\r\n\r\n")).decode().splitlines()
+            if headers[0] == "GET /api/tags HTTP/1.1":
+                body = json.dumps({"models": [{"name": name} for name in (
+                    "回环模型", "回环调试模型", "回环团队模型", "cache-usage-loopback")]}).encode()
+                writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+                await writer.drain()
+                return
             assert headers[0] == f"POST {path} HTTP/1.1"
             if authorization is not None:
                 assert f"authorization: {authorization}" in [line.lower() for line in headers[1:]]

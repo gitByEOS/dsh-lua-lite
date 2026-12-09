@@ -114,6 +114,12 @@ async def gateway(respond):
         handlers.add(task)
         try:
             headers = (await reader.readuntil(b"\r\n\r\n")).decode().splitlines()
+            if headers[0] == "GET /api/tags HTTP/1.1":
+                body = json.dumps({"models": [{"name": name} for name in (
+                    "回环模型", "回环调试模型", "回环团队模型", "cache-usage-loopback")]}).encode()
+                writer.write(f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
+                await writer.drain()
+                return
             assert headers[0] == "POST /v1/responses HTTP/1.1"
             length = next(int(line.split(":", 1)[1]) for line in headers if line.lower().startswith("content-length:"))
             request = json.loads(await reader.readexactly(length))
