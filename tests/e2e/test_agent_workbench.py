@@ -223,14 +223,14 @@ def test_ac_aw_009(tmp_path):
             page.goto(base)
             browser_wait(page, '() => !document.getElementById("play").disabled')
             page.fill('#prompt', '缓存显示根核验')
-            page.fill('#model', 'cache-usage-loopback')
+            page.select_option('#model', 'cache-usage-loopback')
             page.click('#play')
             browser_wait(page, '() => window.agentWorkbenchUI.store.exit !== null', timeout=40)
             snapshots = page.evaluate('() => [...window.agentWorkbenchUI.store.snapshots.values()].map(s=>({id:s.id,root:s.event.session_id===window.agentWorkbenchUI.store.root,seq:s.event.seq}))')
             roots = sorted((item for item in snapshots if item['root']), key=lambda item: item['seq'])
             child = next(item for item in snapshots if not item['root'])
-            expected = ['入1k 出80 缓750·75%', '入1k 出80 缓0·0%', '入1k 出80 缓1k·100%',
-                        '入1k 出80 缓—', '入0 出0 缓0·—', '用量—']
+            expected = ['入1k 出80 缓750·75%', '入1k 出80 缓0·0% 丢失750', '入1k 出80 缓1k·100%',
+                        '入1k 出80 缓—', '入0 出0 缓0·— 丢失1k', '用量—']
             assert len(roots) == len(expected)
             for snapshot, label in zip(roots, expected):
                 page.select_option('#snapshot', snapshot['id'])
@@ -349,11 +349,12 @@ def test_ac_aw_003(tmp_path):
                 running = await asyncio.to_thread(request, base + "/api/run", payload())
                 run = manager.require(running["run_id"])
                 await arrived.wait()
-                with pytest.raises(urllib.error.HTTPError) as error:
-                    await asyncio.to_thread(request, base + "/api/run", payload())
-                assert error.value.code == 409
                 records = request(base + f"/api/runs/{run.id}/events")["records"]
-                assert any(record["frame"].get("kind") == "accepted" for record in records)
+                accepted = next(record["frame"] for record in records if record["frame"].get("kind") == "accepted")
+                assert accepted["session_id"] == accepted["root_session_id"]
+                with pytest.raises(urllib.error.HTTPError) as busy:
+                    await asyncio.to_thread(request, base + "/api/run", payload() | {"session_id": accepted["session_id"]})
+                assert busy.value.code == 409
                 release.set()
                 await wait_until(lambda: run.state == "finished")
                 assert run.exit_code == 0
@@ -445,7 +446,7 @@ def test_ac_aw_007(tmp_path):
             assert "无模型输入" in page.locator("#context").inner_text()
             assert "可认领" in page.locator("#context").inner_text()
             page.fill("#prompt", "创建认领并完成一条团队任务")
-            page.fill("#model", "回环团队模型")
+            page.select_option("#model", "回环团队模型")
             page.click("#play")
             browser_wait(page, "() => window.agentWorkbenchUI.store.exit!==null", timeout=30)
             browser_wait(page, "() => document.getElementById('context').textContent.includes('确认团队状态')")
@@ -516,7 +517,7 @@ def test_ac_aw_005(tmp_path):
             page.goto(base)
             browser_wait(page, "() => !document.getElementById('play').disabled")
             page.fill("#prompt", "真实工具与子代理调试")
-            page.fill("#model", "回环调试模型")
+            page.select_option("#model", "回环调试模型")
             page.select_option("#permission", "workspace-write")
             page.click("#play")
             browser_wait(page, "() => window.agentWorkbenchUI.store.exit!==null", timeout=40)

@@ -1,6 +1,6 @@
 # 验收契约：Agent工作台
 
-功能来源：[Agent工作台](../../docs/features/agent-workbench.md)；设计：[D-AW-001](../../docs/designs/D-AW-001-agent-workbench.md)
+功能来源：[Agent工作台](../../docs/features/agent-workbench.md)；设计：[D-AW-001](../../docs/designs/D-AW-001-agent-workbench.md)、[D-AW-003](../../docs/designs/D-AW-003-model-catalog.md)、[D-AW-004](../../docs/designs/D-AW-004-session-runs.md)
 
 先运行官方`feat_check.sh . AW`，通过后按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后手动运行`python -m pytest tests/e2e/test_agent_workbench.py --import-mode=importlib -v`；真实CLI节点必须指定非可编辑安装命令`DSH_LUA_EXECUTABLE`及匹配解释器，浏览器使用本机Chromium。缺失、跳过和环境阻塞均非通过，不进入常规产品目录。
 
@@ -19,6 +19,11 @@
 | AC-AW-009 | F-AW-006 | 真实Responses计量经CLI在前台浏览器显示，步骤切换、回放及桌面窄屏一致 | 已安装非编辑CLI、回环网关、Chromium；核对短文案、title、aria、布局及截图 | `tests/e2e/test_agent_workbench.py` | `test_ac_aw_009` |
 
 | AC-AW-010 | F-AW-007 | 安装命令在非源码目录启动，默认使用同解释器CLI，页面来自wheel资源，停止与路径校验正确 | 独立非编辑wheel；实际dsh-lua-workbench子进程启动、HTTP页面与设置核对、SIGINT退出；单测验证默认路径与参数 | `tests/e2e/test_agent_workbench.py` | `test_ac_aw_010` |
+| AC-AW-011 | F-AW-008 | 未结束的运行优先，否则保留最后一次；页面脚本会轮询并避开导入回放 | Node执行网页内选择函数，并核对页面脚本含跟随与回放隔离 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_011` |
+| AC-AW-012 | F-AW-009 | 同会话缓存下降标出丢失量和精确差；无前值、上升、缺值、压缩和另一会话不标；回放一致 | Node执行网页内比较函数，并核对用量行有丢失样式 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_012` |
+| AC-AW-013 | F-AW-010 | tags 名字去重保序；`名字[上限]` 只改写同名项；只监听 ::1 的 tags 能被 localhost 读到 | Python 解析与本机 tags 服务；Node 执行网页内候选函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_013` |
+| AC-AW-014 | F-AW-011 | 两条新根会话可同时未结束；同一根再续被拒绝，未见过的根被拒绝；停止后 `--session` 续上。页面选定会话时不跟到另一条 | 桩 CLI 同时启动两条运行，再续同一根与未知根；Node 执行网页内会话选择函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_014` |
+| AC-AW-015 | F-AW-012 | 新会话把指定目录和 `--effort` 传给 CLI；续跑沿用该目录，另一目录被拒绝；无效档位和不存在的目录被拒绝。页面有努力程度和工作区 | 桩 CLI 记录参数；核对网页控件 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_015` |
 
 ## 执行记录
 
@@ -38,6 +43,9 @@
 | 日期 | AC 编号 | 结果 | 证据 |
 |---|---|---|---|
 | 2026-12-08 | AC-AW-001–010 | 安装版通过 | 官方AW10/10后，新包工作台实现与HTML均从site-packages读取；10项AW＋3项入口单测最终13通过、0skip、18.85秒；内部293项及172子测试通过。真实安装命令在非仓库工作区启动、同环境默认CLI、旧URL404、页面资源、SIGINT退出通过；前台另6检查真实执行／子代理／团队／缓存／取消130／88条日志回放通过，44截图与报告`e2e/261208-10-44-21-7b943d/`，新旧页面均保留 |
+| 2026-12-08 | AC-AW-012 | 通过 | 源码投影 `test_ac_aw_012` 通过：同会话 750→0 标 `丢失750`，缺值与压缩不标，另一会话不串，回放文案一致。打开中的工作台刷新后，原运行标出 `丢失2k` 与 `丢失5.6k`。AC-AW-009 的浏览器期望已改，本轮未重跑安装包全量 |
+| 2026-12-08 | AC-AW-013 | 源码单测通过 | `PYTHONPATH=src .venv/bin/python -c 'import tests.unit.test_agent_workbench as t; t.test_ac_aw_013()'` 输出 `ac_aw_013 ok`。::1 上的 tags 经 localhost 读到 `gpt-6.1-terra`、`gpt-6-luna`；`gpt-6.1-terra[1m]` 只改写同名项。未重跑安装包浏览器全量 |
+| 2026-12-08 | AC-AW-015 | 源码单测通过 | `PYTHONPATH=src .venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_014 tests/unit/test_agent_workbench.py::test_ac_aw_015 -q` 为 2 passed。新目录带 `--effort high`，续跑沿用该目录并改用 `low`，另一目录与无效档位被拒绝。未重跑安装包浏览器全量 |
 
 工作台wheel SHA256 `42a10814422d97cefb2035a74880d1c38f74c12c944dd7ce5ceca65cfb15186d`，85个Python／Lua／HTML文件与源码及独立安装包一致；解释器`/tmp/dsh-lua-agent-workbench-verify/bin/python`，完整证据`.claude/agent-workbench-acceptance/README.md`。下方旧安装与原始日志路径是历史证据，不改写为新入口。
 

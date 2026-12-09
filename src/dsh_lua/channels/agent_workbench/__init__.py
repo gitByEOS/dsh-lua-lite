@@ -2,6 +2,7 @@
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -11,8 +12,12 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+import urllib.error
+import urllib.request
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 import uuid
+
+from dsh_lua.host.model_http import EFFORTS
 
 
 PAGE = Path(__file__).with_name("index.html")
@@ -22,10 +27,84 @@ MAX_LOG = 32 * 1024 * 1024
 _SECRET = re.compile(r"api.?key|authorization|password|secret|credential|access.?token|refresh.?token|_private", re.I)
 
 
+def _is_root_session(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value) is not None
+
+
 class RequestError(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status = status
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RequestError("模型列表不能跳转", 502)
+
+
+def _is_loopback(hostname):
+    try:
+        return ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
+def _tags_target(base):
+    if not isinstance(base, str) or not base or any(ord(char) <= 32 or char == "\\" for char in base):
+        raise RequestError("模型端点无效", 502)
+    try:
+        url = urlsplit(base.strip())
+        hostname, port = url.hostname, url.port
+    except ValueError:
+        raise RequestError("模型端点无效", 502) from None
+    if (not hostname or url.username is not None or url.password is not None
+            or url.fragment or url.query or port == 0):
+        raise RequestError("模型端点无效", 502)
+    allowed = url.scheme == "https" or (url.scheme == "http" and (hostname == "localhost" or _is_loopback(hostname)))
+    if not allowed:
+        raise RequestError("模型端点无效", 502)
+    return url._replace(path=url.path.rstrip("/") + "/api/tags", query="", fragment="")
+
+
+def model_names(payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get("models"), list):
+        raise RequestError("模型列表缺少 models", 502)
+    names, seen = [], set()
+    for item in payload["models"]:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not name or len(name) > 200 or any(ord(char) <= 32 for char in name):
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        names.append(name)
+    return names
+
+
+def fetch_model_names(base):
+    url = _tags_target(base)
+    targets = [url]
+    if url.scheme == "http" and url.hostname == "localhost":
+        port = f":{url.port}" if url.port is not None else ""
+        targets = [url._replace(netloc=host + port) for host in ("[::1]", "127.0.0.1")]
+    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler({}))
+    for target in targets:
+        request = urllib.request.Request(urlunsplit(target), method="GET")
+        try:
+            with opener.open(request, timeout=5) as response:
+                body = response.read(1_048_577)
+        except RequestError:
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError):
+            continue
+        if len(body) > 1_048_576:
+            raise RequestError("模型列表过大", 502)
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            raise RequestError("模型列表不是JSON", 502) from None
+        return model_names(payload)
+    raise RequestError("读不到模型列表", 502)
 
 
 def public_value(value, secrets=()):
@@ -42,8 +121,12 @@ def public_value(value, secrets=()):
 
 
 class Run:
-    def __init__(self, manager, payload):
+    def __init__(self, manager, payload, session_id, workspace, effort):
+        self.manager = manager
         self.id = uuid.uuid4().hex
+        self.session_id = session_id
+        self.workspace = workspace
+        self.effort = effort
         self.path = manager.logs / (self.id + ".jsonl")
         self.records = []
         self.state = "running"
@@ -55,10 +138,14 @@ class Run:
         self._secrets = manager.secrets
         self._file = self.path.open("x", encoding="utf-8")
         os.chmod(self.path, 0o600)
-        command = [str(manager.cli), "run", "--workspace", str(manager.workspace),
+        command = [str(manager.cli), "run", "--workspace", str(workspace),
                    "--format", "jsonl", "--permission-mode", payload["permission_mode"]]
         if payload["model"]:
             command += ["--model", payload["model"]]
+        if effort:
+            command += ["--effort", effort]
+        if self.session_id:
+            command += ["--session", self.session_id]
         if manager.config:
             command += ["--config", str(manager.config)]
         command += ["--", payload["prompt"]]
@@ -71,8 +158,10 @@ class Run:
             self._file.close()
             raise RequestError("无法启动已安装CLI，请检查命令路径", 500) from None
         self.append("bridge", {"kind": "run_started", "run_id": self.id,
-                               "workspace": str(manager.workspace), "model": payload["model"],
-                               "permission_mode": payload["permission_mode"]})
+                               "workspace": str(workspace), "model": payload["model"],
+                               "permission_mode": payload["permission_mode"],
+                               **({} if not effort else {"effort": effort}),
+                               **({} if self.session_id is None else {"session_id": self.session_id})})
         self.thread = threading.Thread(target=self._collect, daemon=True)
         self.thread.start()
 
@@ -106,6 +195,8 @@ class Run:
                             raise ValueError
                     except (ValueError, RecursionError):
                         raise RequestError("CLI输出不是JSONL对象，运行已停止") from None
+                if channel == "stdout":
+                    self._remember_root(frame)
                 self.append(channel, frame)
         except (RequestError, OSError) as error:
             # 预留的终态预算用于错误事实，不以截断日志冒充完整记录。
@@ -150,11 +241,25 @@ class Run:
                     self.signal(signal.SIGKILL)
                     self.process.wait(timeout=2)
 
+    def _remember_root(self, frame):
+        """只登记本次接纳的根会话。子会话不能拿来续跑。"""
+        if frame.get("kind") != "accepted":
+            return
+        session_id = frame.get("session_id")
+        if session_id != frame.get("root_session_id") or not _is_root_session(session_id):
+            return
+        with self.manager._lock:
+            if self.session_id is None:
+                self.session_id = session_id
+            self.manager.roots.setdefault(session_id, self.workspace)
+
     def snapshot(self, after):
         with self._lock:
             records = self.records[after:after + 500]
-            return {"run_id": self.id, "records": records, "cursor": after + len(records),
-                    "state": self.state, "exit_code": self.exit_code, "total": len(self.records)}
+            return {"run_id": self.id, "session_id": self.session_id,
+                    "workspace": str(self.workspace), "records": records,
+                    "cursor": after + len(records), "state": self.state,
+                    "exit_code": self.exit_code, "total": len(self.records)}
 
 
 class Manager:
@@ -174,18 +279,39 @@ class Manager:
         self.secrets = tuple(value for key, value in self.environment.items()
                              if _SECRET.search(key) and len(value) >= 4)
         self.runs = {}
+        self.roots = {}
         self._lock = threading.Lock()
+
+    def _directory(self, value):
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            path = self.workspace / path
+        path = path.resolve()
+        if not path.is_dir():
+            raise RequestError("工作区不是可访问的目录")
+        return path
 
     def settings(self):
         with self._lock:
             runs = list(self.runs.values())
+            sessions = [{"session_id": session_id, "workspace": str(path)}
+                        for session_id, path in self.roots.items()]
         return {"cli": str(self.cli), "workspace": str(self.workspace),
                 "config": str(self.config) if self.config else None,
                 "model": self.environment.get("MODEL", ""),
+                "effort": self.environment.get("EFFORT") or "",
+                "sessions": sessions,
                 "runs": [run.snapshot(0) | {"records": []} for run in runs]}
 
+    def models(self):
+        base = self.environment.get("DSH_BASE_URL", "")
+        if not str(base).strip():
+            raise RequestError("未配置模型端点", 502)
+        return {"models": fetch_model_names(str(base).strip())}
+
     def start(self, payload):
-        if not isinstance(payload, dict) or set(payload) != {"prompt", "model", "permission_mode"}:
+        fields = {"prompt", "model", "permission_mode"}
+        if not isinstance(payload, dict) or not fields <= set(payload) <= fields | {"session_id", "effort", "workspace"}:
             raise RequestError("请提供提示词、模型与权限")
         if any(not isinstance(value, str) or "\x00" in value for value in payload.values()):
             raise RequestError("运行参数必须是有效文本")
@@ -193,10 +319,28 @@ class Manager:
             raise RequestError("提示词不能为空，且必须在长度限制内")
         if payload["permission_mode"] not in {"read-only", "workspace-write"}:
             raise RequestError("只允许只读或工作区可写权限")
+        effort = payload.get("effort", "")
+        if effort not in ("", *EFFORTS):
+            raise RequestError("推理档位无效")
+        session_id = payload.get("session_id", "")
+        if session_id == "":
+            session_id = None
+        elif not _is_root_session(session_id):
+            raise RequestError("会话标识无效")
+        raw_workspace = payload.get("workspace", "")
         with self._lock:
-            if any(run.state != "finished" for run in self.runs.values()):
-                raise RequestError("已有运行尚未结束，请先停止或等待", 409)
-            run = Run(self, payload)
+            if session_id is not None and session_id not in self.roots:
+                raise RequestError("只能续本工作台见过的根会话")
+            if session_id is not None and any(
+                    run.session_id == session_id and run.state != "finished" for run in self.runs.values()):
+                raise RequestError("这一会话仍有运行尚未结束，请先停止或等待", 409)
+            if session_id is None:
+                workspace = self._directory(raw_workspace) if raw_workspace else self.workspace
+            else:
+                workspace = self.roots[session_id]
+                if raw_workspace and self._directory(raw_workspace) != workspace:
+                    raise RequestError("这一会话的工作区已经固定")
+            run = Run(self, payload, session_id, workspace, effort)
             self.runs[run.id] = run
             return {"run_id": run.id}
 
@@ -251,6 +395,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if url.path == "/api/settings":
                 self.reply(200, self.server.manager.settings())
+                return
+            if url.path == "/api/models":
+                self.reply(200, self.server.manager.models())
                 return
             match = re.fullmatch(r"/api/runs/([a-f0-9]{32})/(events|log)", url.path)
             if not match:
