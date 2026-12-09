@@ -563,7 +563,6 @@ def test_ac_tl_027(tmp_path):
         os.link(outside, nested / "hard.ts")
         (nested / ".hidden.ts").write_text(text, encoding="utf-8")
         reader = ToolProcesses(tmp_path, "read-only")
-        writer = ToolProcesses(tmp_path, "workspace-write")
         try:
             outcome = await reader.run(file_request("read_file", {"name": "pkg/src/manager.ts"}), nullcontext())
             assert outcome == {"state": "succeeded", "value": {
@@ -577,14 +576,71 @@ def test_ac_tl_027(tmp_path):
                          ".hidden/manager.ts", "/etc/passwd", "pkg\\src\\manager.ts", "pkg//src/manager.ts"):
                 failed = await reader.run(file_request("read_file", {"name": name}), nullcontext())
                 assert failed["state"] == "failed", name
-            digest = hashlib.sha256(text.encode()).hexdigest()
-            edit = file_request("edit_file", {"name": "pkg/src/manager.ts", "old_text": "notifySettlement\n",
-                                               "new_text": "changed\n", "expected_sha256": digest})
-            assert (await writer.run(edit, nullcontext()))["state"] == "failed"
             assert (nested / "manager.ts").read_text(encoding="utf-8") == text
             assert outside.read_text(encoding="utf-8") == "secret"
         finally:
             await reader.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
+def test_ac_tl_028(tmp_path):
+    png = bytes.fromhex(
+        "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
+        "890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
+    )
+
+    async def run():
+        nested = tmp_path / "pkg" / "src"
+        nested.mkdir(parents=True)
+        text = "notifySettlement\n"
+        (nested / "manager.ts").write_text(text, encoding="utf-8")
+        (nested / "dot.png").write_bytes(png)
+        outside = tmp_path / "outside.ts"
+        outside.write_text("secret", encoding="utf-8")
+        (nested / "linked.ts").symlink_to(outside)
+        writer = ToolProcesses(tmp_path, "workspace-write")
+        try:
+            created = await writer.run({
+                "id": "create", "name": "create_file",
+                "arguments": {"name": "pkg/src/new.txt", "text": "新建"},
+                "executor": {"module": "tools.workspace", "export": "create"},
+            }, nullcontext())
+            assert created["state"] == "succeeded"
+            assert (nested / "new.txt").read_text(encoding="utf-8") == "新建"
+            missing = await writer.run({
+                "id": "missing", "name": "create_file",
+                "arguments": {"name": "pkg/missing/new.txt", "text": "不建目录"},
+                "executor": {"module": "tools.workspace", "export": "create"},
+            }, nullcontext())
+            assert missing["state"] == "failed"
+            assert not (tmp_path / "pkg" / "missing").exists()
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            edited = await writer.run(file_request("edit_file", {
+                "name": "pkg/src/manager.ts", "old_text": text, "new_text": "changed\n",
+                "expected_sha256": digest,
+            }), nullcontext())
+            assert edited["state"] == "succeeded"
+            assert (nested / "manager.ts").read_text(encoding="utf-8") == "changed\n"
+            image = await writer.run({
+                "id": "image", "name": "read_image", "arguments": {"file_path": "pkg/src/dot.png"},
+                "executor": {"module": "tools.workspace", "export": "image"},
+            }, nullcontext())
+            assert image["state"] == "succeeded"
+            assert image["value"]["images"][0]["sha256"] == hashlib.sha256(png).hexdigest()
+            for name in ("../outside.ts", "pkg/src/linked.ts", "pkg/src/.hidden.ts", "/etc/passwd"):
+                for operation, field, export in (
+                    ("create_file", "name", "create"),
+                    ("read_image", "file_path", "image"),
+                ):
+                    arguments = {field: name, "text": "禁止"} if operation == "create_file" else {field: name}
+                    failed = await writer.run({
+                        "id": "bad", "name": operation, "arguments": arguments,
+                        "executor": {"module": "tools.workspace", "export": export},
+                    }, nullcontext())
+                    assert failed["state"] == "failed", (operation, name)
+            assert outside.read_text(encoding="utf-8") == "secret"
+        finally:
             await writer.aclose()
 
     asyncio.run(asyncio.wait_for(run(), 15))

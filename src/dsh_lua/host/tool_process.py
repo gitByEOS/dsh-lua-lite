@@ -12,7 +12,7 @@ from dsh_lua.host.image_input import read_image
 from dsh_lua.host.tool_ipc import packet, unpack
 from dsh_lua.host.tool_modules import EXPORT_NAME, module_snapshot
 from dsh_lua.host.tool_pool import ToolPool
-from dsh_lua.host.workspace_files import WorkspaceFiles, basename, failure, path_parts
+from dsh_lua.host.workspace_files import WorkspaceFiles, failure, path_parts
 
 
 FILE_TOOLS = {"preview_text", "create_file", "read_file", "edit_file", "read_image"}
@@ -83,7 +83,7 @@ class ToolProcesses:
             return failure("invalid_tool_arguments")
         if operation == "read_image":
             path = arguments.get("file_path")
-            if set(arguments) != {"file_path"} or not basename(path):
+            if set(arguments) != {"file_path"} or path_parts(path) is None:
                 return failure("invalid_tool_arguments")
             try:
                 image = read_image(path, root=self.root, is_private=True)
@@ -203,7 +203,7 @@ class ToolProcesses:
             arguments = request["arguments"]
             field = "file_path" if operation == "read_image" else "name"
             value = arguments.get(field)
-            allowed = path_parts(value) is not None if operation in ("read_file", "preview_text") else basename(value)
+            allowed = path_parts(value) is not None
             if not allowed:
                 return failure("invalid_tool_arguments")
             lock = self._locks.setdefault(arguments[field], asyncio.Lock())

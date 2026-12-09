@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-import re
 import stat
 from uuid import uuid4
 
@@ -12,12 +11,6 @@ LIMIT = 256 * 1024
 
 def failure(code):
     return {"state": "failed", "code": code}
-
-
-def basename(value):
-    return (type(value) is str and not value.startswith(".")
-            and re.fullmatch(r"[^/\\\x00-\x1f\x7f]{1,255}", value) is not None
-            and len(os.fsencode(value)) <= 255)
 
 
 def path_parts(value):
@@ -81,8 +74,14 @@ class WorkspaceFiles:
         return content, after
 
     def identity(self, name):
-        info = os.stat(name, dir_fd=self.root, follow_symlinks=False)
-        return info.st_dev, info.st_ino
+        fd, parents = self._open(name)
+        try:
+            info = os.fstat(fd)
+            os.close(fd)
+            return info.st_dev, info.st_ino
+        finally:
+            for parent in parents:
+                os.close(parent)
 
     def read(self, arguments):
         if set(arguments) != {"name"} or path_parts(arguments["name"]) is None:
@@ -92,33 +91,46 @@ class WorkspaceFiles:
 
     def publish(self, arguments, *, identity=None):
         fields = {"name", "text"} if identity is None else {"name", "text", "expected_sha256"}
-        if set(arguments) != fields or not basename(arguments["name"]) or type(arguments["text"]) is not str:
+        parts = path_parts(arguments["name"])
+        if set(arguments) != fields or parts is None or type(arguments["text"]) is not str:
             raise FileError("invalid_tool_arguments")
-        name, content = arguments["name"], arguments["text"].encode("utf-8")
+        content = arguments["text"].encode("utf-8")
         if len(content) > LIMIT:
             raise FileError("file_too_large")
-        temporary = f".dsh-{uuid4().hex}.tmp"
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.root)
+        directory, parents = self.root, []
+        try:
+            for part in parts[:-1]:
+                opened = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=directory)
+                parents.append(opened)
+                directory = opened
+        except OSError:
+            for opened in parents:
+                os.close(opened)
+            raise
+        leaf, temporary = parts[-1], f".dsh-{uuid4().hex}.tmp"
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
         try:
             with os.fdopen(fd, "wb") as stream:
                 stream.write(content)
                 stream.flush()
                 os.fsync(stream.fileno())
                 if identity is not None:
-                    current, info = self._snapshot(name)
+                    current, info = self._snapshot(arguments["name"])
                     if identity != (info.st_dev, info.st_ino) or hashlib.sha256(current).hexdigest() != arguments["expected_sha256"]:
                         raise FileError("file_changed")
                     os.fchmod(stream.fileno(), stat.S_IMODE(info.st_mode))
             if identity is None:
-                os.link(temporary, name, src_dir_fd=self.root, dst_dir_fd=self.root, follow_symlinks=False)
+                os.link(temporary, leaf, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
             else:
                 # 原子发布不是跨进程 CAS；外部不合作写者仍需项目写锁。
-                os.replace(temporary, name, src_dir_fd=self.root, dst_dir_fd=self.root)
+                os.replace(temporary, leaf, src_dir_fd=directory, dst_dir_fd=directory)
                 temporary = None
         finally:
             if temporary is not None:
-                os.unlink(temporary, dir_fd=self.root)
-        value = {"name": name}
+                os.unlink(temporary, dir_fd=directory)
+            for opened in parents:
+                os.close(opened)
+        value = {"name": arguments["name"]}
         if identity is not None:
             value["sha256"] = hashlib.sha256(content).hexdigest()
         return value

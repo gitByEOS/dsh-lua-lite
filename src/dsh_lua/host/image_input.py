@@ -6,10 +6,17 @@ import stat
 from dsh_lua.api import ApplicationError, ImageInput, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_IMAGES_BYTES
 
 
+def _open_image(path, root):
+    if root is None:
+        return os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), []
+    from dsh_lua.host.workspace_files import WorkspaceFiles
+    return WorkspaceFiles(root)._open(path)
+
+
 def read_image(path, *, root=None, is_private=False) -> ImageInput:
+    parents = []
     try:
-        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
-        fd = os.open(path, flags, dir_fd=root)
+        fd, parents = _open_image(path, root)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             if (not stat.S_ISREG(info.st_mode) or info.st_size > MAX_IMAGE_BYTES
@@ -18,6 +25,9 @@ def read_image(path, *, root=None, is_private=False) -> ImageInput:
             return ImageInput(stream.read(MAX_IMAGE_BYTES + 1))
     except OSError as error:
         raise ApplicationError("invalid_image") from error
+    finally:
+        for parent in parents:
+            os.close(parent)
 
 
 def validate_images(images):
