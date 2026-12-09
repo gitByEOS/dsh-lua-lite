@@ -49,6 +49,7 @@
 | AC-CL-036 | F-CL-016 | 覆盖优先级 | 安装版CLI参数化：对同一工具配置相反的两层策略，核对模型收到的该调用结果是否符合F定义的最终策略 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_036` |
 | AC-CL-037 | F-CL-016 | 文件权限保护 | 安装版CLI参数化：显式只读权限下配置放行写工具，检查调用结果与磁盘副作用；两组相反的读取策略均作为输入，不对读取结果断言 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_037` |
 | AC-CL-038 | F-CL-017 | 对话请求的缓存键等于会话标识，压缩键分开，非法或缺省标识不出现 | 直接构造 Responses 请求体与请求头 | `tests/unit/test_model_http.py` | `test_ac_cl_038` |
+| AC-CL-039 | F-CL-018 | 同轮回传首次路由状态，新轮、子会话、压缩隔离；非法状态拒绝且不进入正文、事件 | 模拟HTTP响应头并交错执行多轮请求，核对实际出站头与公开结果 | `tests/unit/test_model_http.py` | `test_ac_cl_039` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 

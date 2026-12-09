@@ -328,13 +328,29 @@ def make_transport(client, endpoint: str, model: str, api_key: str | None, *, ef
             raise ApplicationError("invalid_auth_token")
         headers["Authorization"] = f"Bearer {api_key}"
 
+    routing_states = {}
+
     async def transport(request: dict[str, Value]):
         hints = _delegation_hints(request)
         if hints:
             transport.delegation_hints = hints
         outbound = _outbound_headers(headers, request)
+        conversation = _conversation_id(request)
+        turn_id = request.get("turn_id")
+        is_routing_scope = conversation is not None and type(turn_id) is str and 1 <= len(turn_id) <= 200 and all(
+            32 < ord(char) < 127 for char in turn_id)
+        if is_routing_scope:
+            if conversation not in routing_states or routing_states[conversation][0] != turn_id:
+                routing_states[conversation] = (turn_id, None)
+            if state := routing_states[conversation][1]:
+                outbound["x-codex-turn-state"] = state
         async with _post(client, endpoint, outbound, _responses_request(request, model, effort)) as response:
             await _check_response(response)
+            state = response.headers.get("x-codex-turn-state")
+            if state is not None and (not 1 <= len(state) <= 16384 or any(not 32 < ord(char) < 127 for char in state)):
+                raise ModelGatewayError("model_routing_state_invalid")
+            if is_routing_scope and state is not None and routing_states[conversation] == (turn_id, None):
+                routing_states[conversation] = (turn_id, state)
             async for event in _stream_responses(response):
                 yield event
 

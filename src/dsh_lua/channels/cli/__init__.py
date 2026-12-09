@@ -36,6 +36,7 @@ _MESSAGES = {
     "invalid_auth_token": "模型访问令牌格式无效",
     "model_not_found": "网关不支持所选模型，请核对模型名称",
     "model_response_incomplete": "模型响应未正常完成",
+    "model_routing_state_invalid": "模型服务返回的会话路由状态无效",
     "invalid_turn_input": "请输入非空提示词和有效的会话标识",
     "invalid_image": "图片必须是可读取的普通 JPEG 或 PNG 文件，且不超过 5 MiB",
     "image_budget_exceeded": "每轮最多八张图片，图片总计不超过 20 MiB",

@@ -65,6 +65,73 @@ def completed_packet():
 
 
 class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
+    async def test_ac_cl_039(self):
+        requests = []
+        states = ["parent-state", "child-state", "replacement", None, "compact-state", None, None, "new-turn-state", None]
+
+        def handle(request):
+            requests.append(request)
+            response = event_response(completed_packet())
+            state = states[len(requests) - 1]
+            if state is not None:
+                response.headers["x-codex-turn-state"] = state
+            return response
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            transport = make_transport(client, "https://example.invalid/v1/responses", "test-model", None)
+            cases = [
+                ("parent", "turn", "conversation", None),
+                ("child", "turn", "conversation", None),
+                ("parent", "turn", "conversation", "parent-state"),
+                ("parent", "turn", "conversation", "parent-state"),
+                ("parent", "turn", "compaction", None),
+                ("parent", "turn", "conversation", "parent-state"),
+                ("parent", "turn", "compaction", "compact-state"),
+                ("parent", "next-turn", "conversation", None),
+                ("parent", "next-turn", "conversation", "new-turn-state"),
+            ]
+            for session_id, turn_id, purpose, expected in cases:
+                events = [event async for event in transport({
+                    "messages": [{"role": "user", "text": "问题"}],
+                    "session_id": session_id, "turn_id": turn_id, "purpose": purpose,
+                })]
+                self.assertEqual(requests[-1].headers.get("x-codex-turn-state"), expected)
+                self.assertEqual(events, ["完成"])
+                self.assertNotIn("state", requests[-1].content.decode())
+
+    async def test_routing_state_requires_identity_and_does_not_capture_http_errors(self):
+        requests = []
+        replies = [200, 200, 200, 200, 500, 200, 200]
+
+        def handle(request):
+            requests.append(request)
+            status = replies[len(requests) - 1]
+            response = event_response(completed_packet()) if status == 200 else httpx.Response(500)
+            response.headers["x-codex-turn-state"] = "opaque-state"
+            return response
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            transport = make_transport(client, "https://example.invalid/v1/responses", "test-model", None)
+            for identity in ({"session_id": "session"}, {"session_id": "session"},
+                             {"turn_id": "turn"}, {"turn_id": "turn"}):
+                self.assertEqual([event async for event in transport({"messages": [], **identity})], ["完成"])
+                self.assertNotIn("x-codex-turn-state", requests[-1].headers)
+            request = {"messages": [], "session_id": "session", "turn_id": "turn"}
+            with self.assertRaises(httpx.HTTPStatusError):
+                self.assertEqual([event async for event in transport(request)], ["完成"])
+            self.assertEqual([event async for event in transport(request)], ["完成"])
+            self.assertNotIn("x-codex-turn-state", requests[-1].headers)
+            self.assertEqual([event async for event in transport(request)], ["完成"])
+            self.assertEqual(requests[-1].headers["x-codex-turn-state"], "opaque-state")
+
+    async def test_invalid_routing_state_is_rejected(self):
+        for state in ("", "two words", "x" * 16385, "bad\tvalue"):
+            with self.subTest(state=state[:20]):
+                response = event_response(completed_packet())
+                response.headers["x-codex-turn-state"] = state
+                with self.assertRaises(ModelGatewayError):
+                    await self.run_response(response, session_id="session", turn_id="turn")
+
     async def run_response(self, response, **options):
         self.requests = []
 
