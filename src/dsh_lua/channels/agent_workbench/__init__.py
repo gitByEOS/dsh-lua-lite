@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 import uuid
 
 from dsh_lua.host.model_http import EFFORTS
+from dsh_lua.host.project_store import workspace_project_id
 
 
 PAGE = Path(__file__).with_name("index.html")
@@ -303,6 +304,48 @@ class Manager:
                 "sessions": sessions,
                 "runs": [run.snapshot(0) | {"records": []} for run in runs]}
 
+    def _library_roots(self, workspace):
+        """向已安装 CLI 要这个工作区项目库里的根会话。项目不存在就是空名单。"""
+        project_id = workspace_project_id(str(workspace))
+        command = [str(self.cli), "history", "list", "--project", project_id, "--format", "jsonl"]
+        try:
+            completed = subprocess.run(
+                command, cwd=workspace, env=self.environment,
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise RequestError("读不到项目会话", 502) from error
+        found = None
+        code = None
+        for line in completed.stdout.splitlines():
+            try:
+                frame = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(frame, dict) or frame.get("kind") != "result":
+                continue
+            code = frame.get("code")
+            found = frame.get("sessions") if frame.get("state") == "succeeded" else None
+        if code == "project_not_found":
+            return {}
+        if not isinstance(found, list):
+            raise RequestError("读不到项目会话", 502)
+        roots = {}
+        for header in found:
+            if not isinstance(header, dict) or header.get("depth") != 0:
+                continue
+            session_id = header.get("session_id")
+            if session_id != header.get("root_session_id") or not _is_root_session(session_id):
+                continue
+            roots[session_id] = workspace
+        return roots
+
+    def library(self, raw_workspace=""):
+        workspace = self._directory(raw_workspace) if raw_workspace else self.workspace
+        roots = self._library_roots(workspace)
+        return {"sessions": [{"session_id": session_id, "workspace": str(path)}
+                             for session_id, path in roots.items()]}
+
     def models(self):
         base = self.environment.get("DSH_BASE_URL", "")
         if not str(base).strip():
@@ -329,17 +372,27 @@ class Manager:
             raise RequestError("会话标识无效")
         raw_workspace = payload.get("workspace", "")
         with self._lock:
-            if session_id is not None and session_id not in self.roots:
-                raise RequestError("只能续本工作台见过的根会话")
+            remembered = None if session_id is None else self.roots.get(session_id)
+            busy = session_id is not None and any(
+                run.session_id == session_id and run.state != "finished" for run in self.runs.values())
+        if busy:
+            raise RequestError("这一会话仍有运行尚未结束，请先停止或等待", 409)
+        if session_id is None:
+            workspace = self._directory(raw_workspace) if raw_workspace else self.workspace
+        elif remembered is not None:
+            workspace = remembered
+            if raw_workspace and self._directory(raw_workspace) != workspace:
+                raise RequestError("这一会话的工作区已经固定")
+        else:
+            workspace = self._directory(raw_workspace) if raw_workspace else self.workspace
+            if session_id not in self._library_roots(workspace):
+                raise RequestError("只能续该工作区项目库里的根会话")
+        with self._lock:
             if session_id is not None and any(
                     run.session_id == session_id and run.state != "finished" for run in self.runs.values()):
                 raise RequestError("这一会话仍有运行尚未结束，请先停止或等待", 409)
-            if session_id is None:
-                workspace = self._directory(raw_workspace) if raw_workspace else self.workspace
-            else:
-                workspace = self.roots[session_id]
-                if raw_workspace and self._directory(raw_workspace) != workspace:
-                    raise RequestError("这一会话的工作区已经固定")
+            if session_id is not None and session_id in self.roots and self.roots[session_id] != workspace:
+                raise RequestError("这一会话的工作区已经固定")
             run = Run(self, payload, session_id, workspace, effort)
             self.runs[run.id] = run
             return {"run_id": run.id}
@@ -398,6 +451,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if url.path == "/api/models":
                 self.reply(200, self.server.manager.models())
+                return
+            if url.path == "/api/sessions":
+                raw = parse_qs(url.query).get("workspace", [""])[0]
+                self.reply(200, self.server.manager.library(raw))
                 return
             match = re.fullmatch(r"/api/runs/([a-f0-9]{32})/(events|log)", url.path)
             if not match:

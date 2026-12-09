@@ -198,6 +198,9 @@ assert.equal(sessionWatch([{run_id:"done",session_id:root,state:"finished"}], ro
 import json, os, sys, time
 args = sys.argv[1:]
 home = os.environ["STUB_DIR"]
+if args[:2] == ["history", "list"]:
+    print(json.dumps({{"kind": "result", "state": "succeeded", "sessions": []}}))
+    raise SystemExit(0)
 if "--session" in args:
     session = args[args.index("--session") + 1]
 else:
@@ -320,3 +323,109 @@ time.sleep(30)
         manager.require(continued["run_id"]).stop()
     finally:
         manager.close()
+
+
+def test_ac_aw_016(tmp_path):
+    import os
+    import time
+
+    from dsh_lua.host.project_store import workspace_project_id
+
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script and "/api/sessions" in source
+    code = r"""
+const assert=require('node:assert/strict');
+const {sessionChoices}=AgentWorkbench;
+const root="a".repeat(32), live="d".repeat(32);
+assert.deepEqual(sessionChoices(
+  [{session_id:live},{session_id:"nope"}],
+  [{session_id:root},{session_id:root}]
+), [root, live]);
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+    launch = tmp_path / "launch"
+    other = tmp_path / "other"
+    launch.mkdir()
+    other.mkdir()
+    root = "a" * 32
+    child = "c" * 32
+    launch_project = workspace_project_id(str(launch.resolve()))
+    stub_dir = tmp_path / "stub"
+    stub_dir.mkdir()
+    cli = tmp_path / "cli"
+    cli.write_text(f"""#!{sys.executable}
+import json, os, sys, time
+args = sys.argv[1:]
+if args[:2] == ["history", "list"]:
+    project = args[args.index("--project") + 1]
+    sessions = []
+    if project == {launch_project!r}:
+        sessions = [
+            {{"session_id": {root!r}, "root_session_id": {root!r}, "depth": 0}},
+            {{"session_id": {child!r}, "root_session_id": {root!r}, "depth": 1}},
+        ]
+    print(json.dumps({{"kind": "result", "state": "succeeded", "sessions": sessions}}))
+    raise SystemExit(0)
+home = os.environ["STUB_DIR"]
+open(os.path.join(home, "run"), "w").write("\\n".join(args))
+print(json.dumps({{"version": 1, "kind": "accepted", "session_id": {root!r}, "root_session_id": {root!r}, "turn_id": "turn", "project_id": "project"}}), flush=True)
+time.sleep(30)
+""")
+    cli.chmod(0o755)
+    manager = agent_workbench.Manager(cli, launch, tmp_path / "logs", environment={
+        "PATH": os.environ["PATH"], "STUB_DIR": str(stub_dir),
+    })
+    body = {"prompt": "续库", "model": "stub", "permission_mode": "read-only"}
+    try:
+        listed = manager.library("")
+        assert listed["sessions"] == [{"session_id": root, "workspace": str(launch.resolve())}]
+        assert manager.library(str(other))["sessions"] == []
+        with pytest.raises(agent_workbench.RequestError) as missing:
+            manager.start(body | {"session_id": "b" * 32})
+        assert missing.value.status == 400
+        with pytest.raises(agent_workbench.RequestError) as nested:
+            manager.start(body | {"session_id": child})
+        assert nested.value.status == 400
+        assert not (stub_dir / "run").exists()
+        with pytest.raises(agent_workbench.RequestError):
+            manager.start(body | {"session_id": root, "workspace": str(other)})
+        started = manager.start(body | {"session_id": root})
+        deadline = time.monotonic() + 5
+        text = ""
+        while time.monotonic() < deadline:
+            path = stub_dir / "run"
+            if path.exists():
+                text = path.read_text(encoding="utf-8")
+                if "--session" in text.splitlines():
+                    break
+            time.sleep(0.05)
+        argv = text.splitlines()
+        assert argv[argv.index("--session") + 1] == root
+        assert argv[argv.index("--workspace") + 1] == str(launch.resolve())
+        manager.require(started["run_id"]).stop()
+    finally:
+        manager.close()
+
+
+def test_ac_aw_017():
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script and "cacheIdentity(snapshot && snapshot.output)" in source
+    code = r"""
+const assert=require('node:assert/strict');
+const {cacheIdentity}=AgentWorkbench;
+const key="a".repeat(64), prefix="b".repeat(64);
+const shown=cacheIdentity({cache_identity:{cache_key_hash:key,prefix_hash:prefix,routing_state:false}});
+assert.equal(shown.text, "键aaaaaaaa 前缀bbbbbbbb 路由无");
+assert.equal(shown.title, key+" "+prefix);
+assert.deepEqual(cacheIdentity({cache_identity:{prefix_hash:"short",routing_state:true}}), {text:"路由有", title:""});
+assert.deepEqual(cacheIdentity({}), {text:"", title:""});
+assert.equal(cacheIdentity({cache_identity:{prefix_hash:prefix,cache_key_hash:"计量问题"}}).text, "前缀bbbbbbbb");
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

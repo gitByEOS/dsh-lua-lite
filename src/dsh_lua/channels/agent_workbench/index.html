@@ -1386,6 +1386,35 @@
           }
           return latestRun(list);
         }
+        function sessionChoices(runs, library) {
+          // 项目库里的根在前，本进程刚接纳、库刷新前的根补在后面。
+          const ids = [];
+          const seen = new Set();
+          const take = (id) => {
+            if (typeof id === "string" && /^[a-f0-9]{32}$/.test(id) && !seen.has(id)) {
+              seen.add(id);
+              ids.push(id);
+            }
+          };
+          for (const item of Array.isArray(library) ? library : []) take(item && item.session_id);
+          for (const run of Array.isArray(runs) ? runs : []) take(run && run.session_id);
+          return ids;
+        }
+        function cacheIdentity(event) {
+          // 只展示公开哈希。缺字段、短串和原文都不显示成空哈希。
+          const identity = event && event.cache_identity;
+          if (!identity || typeof identity !== "object") return { text: "", title: "" };
+          const hex = (value) => (typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : "");
+          const key = hex(identity.cache_key_hash);
+          const prefix = hex(identity.prefix_hash);
+          const parts = [];
+          if (key) parts.push("键" + key.slice(0, 8));
+          if (prefix) parts.push("前缀" + prefix.slice(0, 8));
+          if (identity.routing_state === true) parts.push("路由有");
+          if (identity.routing_state === false) parts.push("路由无");
+          const title = [key, prefix].filter(Boolean).join(" ");
+          return { text: parts.join(" "), title };
+        }
         global.AgentWorkbench = {
           Store,
           labels,
@@ -1397,6 +1426,8 @@
           cacheLosses,
           latestRun,
           sessionWatch,
+          sessionChoices,
+          cacheIdentity,
           modelChoices,
         };
       })(globalThis);
@@ -1404,7 +1435,7 @@
     <script>
       (function () {
         "use strict";
-        const { Store, labels, states, text, formatUsage, annotateUsage, cacheLosses, latestRun, sessionWatch, modelChoices } =
+        const { Store, labels, states, text, formatUsage, annotateUsage, cacheLosses, latestRun, sessionWatch, sessionChoices, cacheIdentity, modelChoices } =
           AgentWorkbench;
         const compactLoss = (value) => {
           const unit = value >= 1e6 ? 1e6 : value >= 1e3 ? 1e3 : 1;
@@ -1426,6 +1457,8 @@
           tab = "messages",
           pollTimer = null,
           watchTimer = null,
+          libraryTimer = null,
+          librarySessions = [],
           settings = null,
           renderPending = false;
         const expanded = new Set(),
@@ -1760,9 +1793,11 @@
           const rows = store.context(snapshot);
           $("context-count").textContent = String(rows.length);
           renderUsage(annotateUsage(store, snapshot));
+          const identity = cacheIdentity(snapshot && snapshot.output);
           $("context-identity").textContent = snapshot
-            ? `${snapshot.event.session_id} · seq ${snapshot.event.seq} · ${snapshot.event.purpose || "conversation"} · ${rows.length}条明细`
+            ? `${snapshot.event.session_id} · seq ${snapshot.event.seq} · ${snapshot.event.purpose || "conversation"} · ${rows.length}条明细${identity.text ? " · " + identity.text : ""}`
             : "只展示公开模型输入，不读取私有载荷";
+          $("context-identity").title = identity.title;
           if (!snapshot) {
             target.replaceChildren(
               element(
@@ -1848,15 +1883,7 @@
         }
         function syncSessionSelect() {
           const select = $("session");
-          const ids = [];
-          const seen = new Set();
-          for (const run of settings?.runs || []) {
-            const id = run && run.session_id;
-            if (typeof id === "string" && /^[a-f0-9]{32}$/.test(id) && !seen.has(id)) {
-              seen.add(id);
-              ids.push(id);
-            }
-          }
+          const ids = sessionChoices(settings?.runs, librarySessions);
           const value = wantNew ? "" : watchedSession || "";
           select.replaceChildren();
           const fresh = element("option", "", "新会话");
@@ -1875,7 +1902,7 @@
           const input = $("workspace");
           if (!input || !settings) return;
           const chosen = $("session").value;
-          const bound = (settings.sessions || []).find((item) => item.session_id === chosen);
+          const bound = (settings.sessions || []).concat(librarySessions).find((item) => item.session_id === chosen);
           if (chosen && bound) {
             input.value = bound.workspace;
             input.disabled = true;
@@ -1950,6 +1977,7 @@
               isRunning = false;
               $("stop").disabled = true;
               $("play").disabled = !settings;
+              loadLibrary();
               return;
             }
             pollTimer = setTimeout(() => poll(token), 150);
@@ -2033,10 +2061,24 @@
           }
         }
         $("play").addEventListener("click", play);
+        async function loadLibrary() {
+          if (!settings) return;
+          const workspace = $("workspace").value || settings.workspace || "";
+          const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+          try {
+            const page = await api("/api/sessions" + query);
+            librarySessions = Array.isArray(page.sessions) ? page.sessions : [];
+          } catch (error) {
+            librarySessions = [];
+          }
+          syncSessionSelect();
+        }
         $("workspace").addEventListener("input", () => {
           if ($("session").value) return;
           $("workspace").dataset.draft = $("workspace").value;
           $("workspace-summary").textContent = " · " + $("workspace").value;
+          clearTimeout(libraryTimer);
+          libraryTimer = setTimeout(loadLibrary, 400);
         });
         $("session").addEventListener("change", () => {
           wantNew = !$("session").value;
@@ -2237,6 +2279,7 @@
             $("workspace").dataset.draft = settings.workspace || "";
             if ([...$("effort").options].some((item) => item.value === settings.effort))
               $("effort").value = settings.effort;
+            await loadLibrary();
             syncWorkspaceField();
             $("connection").textContent = "127.0.0.1 · 已连接";
             $("play").disabled = false;
