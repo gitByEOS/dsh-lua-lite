@@ -96,7 +96,9 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
                     "session_id": session_id, "turn_id": turn_id, "purpose": purpose,
                 })]
                 self.assertEqual(requests[-1].headers.get("x-codex-turn-state"), expected)
-                self.assertEqual(events, ["完成"])
+                self.assertEqual(events[0]["kind"], "model_identity")
+                self.assertIs(events[0]["routing_state"], expected is not None)
+                self.assertEqual(events[1:], ["完成"])
                 self.assertNotIn("state", requests[-1].content.decode())
 
     async def test_routing_state_requires_identity_and_does_not_capture_http_errors(self):
@@ -114,14 +116,25 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
             transport = make_transport(client, "https://example.invalid/v1/responses", "test-model", None)
             for identity in ({"session_id": "session"}, {"session_id": "session"},
                              {"turn_id": "turn"}, {"turn_id": "turn"}):
-                self.assertEqual([event async for event in transport({"messages": [], **identity})], ["完成"])
+                events = [event async for event in transport({"messages": [], **identity})]
+                self.assertEqual(events[0]["kind"], "model_identity")
+                self.assertIs(events[0]["routing_state"], False)
+                if "session_id" in identity:
+                    self.assertIn("cache_key_hash", events[0])
+                else:
+                    self.assertNotIn("cache_key_hash", events[0])
+                self.assertEqual(events[1:], ["完成"])
                 self.assertNotIn("x-codex-turn-state", requests[-1].headers)
             request = {"messages": [], "session_id": "session", "turn_id": "turn"}
             with self.assertRaises(httpx.HTTPStatusError):
                 self.assertEqual([event async for event in transport(request)], ["完成"])
-            self.assertEqual([event async for event in transport(request)], ["完成"])
+            plain = [event async for event in transport(request)]
+            self.assertIs(plain[0]["routing_state"], False)
+            self.assertEqual(plain[1:], ["完成"])
             self.assertNotIn("x-codex-turn-state", requests[-1].headers)
-            self.assertEqual([event async for event in transport(request)], ["完成"])
+            followed = [event async for event in transport(request)]
+            self.assertIs(followed[0]["routing_state"], True)
+            self.assertEqual(followed[1:], ["完成"])
             self.assertEqual(requests[-1].headers["x-codex-turn-state"], "opaque-state")
 
     async def test_invalid_routing_state_is_rejected(self):
@@ -265,13 +278,13 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(raised.exception.code, "model_response_incomplete")
 
     async def test_output_tokens_are_omitted_unless_explicitly_requested(self):
-        self.assertEqual(await self.run_response(event_response(completed_packet())), ["完成"])
+        self.assertEqual((await self.run_response(event_response(completed_packet())))[1:], ["完成"])
         self.assertNotIn("max_output_tokens", self.requests[0])
 
     async def test_explicit_output_tokens_are_sent_unchanged(self):
         for value in (1, 8192, 2**63 - 1):
             with self.subTest(value=value):
-                self.assertEqual(await self.run_response(event_response(completed_packet()), max_output_tokens=value),
+                self.assertEqual((await self.run_response(event_response(completed_packet()), max_output_tokens=value))[1:],
                                  ["完成"])
                 self.assertEqual(self.requests[0]["max_output_tokens"], value)
 

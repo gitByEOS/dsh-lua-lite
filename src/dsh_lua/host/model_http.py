@@ -1,5 +1,6 @@
 """可取消的模型 HTTP 传输；Lua 决定何时调用和如何结算。"""
 
+import hashlib
 import json
 from contextlib import AsyncExitStack, asynccontextmanager
 from ipaddress import ip_address
@@ -218,6 +219,19 @@ def _responses_request(request, model, effort):
     return payload
 
 
+def _cache_identity(payload, outbound):
+    """公开哈希和路由状态有无。不包含键、前缀或状态原文。"""
+    encoded = json.dumps(payload["input"], ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+    identity = {
+        "prefix_hash": hashlib.sha256(encoded).hexdigest(),
+        "routing_state": "x-codex-turn-state" in outbound,
+    }
+    key = payload.get("prompt_cache_key")
+    if isinstance(key, str):
+        identity["cache_key_hash"] = hashlib.sha256(key.encode()).hexdigest()
+    return identity
+
+
 def _response_completion(response):
     if response["status"] != "completed":
         raise ModelGatewayError("model_response_incomplete")
@@ -344,7 +358,9 @@ def make_transport(client, endpoint: str, model: str, api_key: str | None, *, ef
                 routing_states[conversation] = (turn_id, None)
             if state := routing_states[conversation][1]:
                 outbound["x-codex-turn-state"] = state
-        async with _post(client, endpoint, outbound, _responses_request(request, model, effort)) as response:
+        payload = _responses_request(request, model, effort)
+        yield {"kind": "model_identity", **_cache_identity(payload, outbound)}
+        async with _post(client, endpoint, outbound, payload) as response:
             await _check_response(response)
             state = response.headers.get("x-codex-turn-state")
             if state is not None and (not 1 <= len(state) <= 16384 or any(not 32 < ord(char) < 127 for char in state)):
