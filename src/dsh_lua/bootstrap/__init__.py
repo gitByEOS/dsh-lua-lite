@@ -115,23 +115,25 @@ class EmbeddedRuntime:
             payload = self._decode(encoded)
             result = await (operation(name[5:], payload) if is_internal else operation(payload))
         except (Exception, asyncio.CancelledError) as error:
-            code = "background_cancelled" if isinstance(error, asyncio.CancelledError) else "host_operation_failed"
-            if name in ("turn.model_open", "turn.model_next") and isinstance(error, ModelGatewayError):
-                code = error.code
             if name.startswith("turn.storage_") and isinstance(error, ApplicationError):
                 details = {"code": error.code, "operation": name}
                 if isinstance(error.details, dict):
                     details.update({key: value for key, value in error.details.items()
                                     if key in ("path", "digest") and isinstance(value, str)})
                 return False, self.encode(details)
-            if name in ("turn.model_open", "turn.model_next") and isinstance(error, ApplicationError) and error.code == "turn_interrupted":
+            code, error_type = "host_operation_failed", None
+            if isinstance(error, asyncio.CancelledError):
+                code = "background_cancelled"
+            elif isinstance(error, ApplicationError):
                 code = error.code
-            if name.startswith(("turn.shell_", "turn.background_", "turn.job_")):
-                if isinstance(error, ApplicationError):
-                    code = error.code
-                elif isinstance(error, asyncio.CancelledError):
-                    code = "background_cancelled"
-            return False, self._lua.table(code=code, operation=name)
+            elif name in ("turn.model_open", "turn.model_next") and isinstance(error, ModelGatewayError):
+                code = error.code
+            elif type(error).__name__.isidentifier():
+                error_type = type(error).__name__
+            fields = {"code": code, "operation": name}
+            if error_type is not None and len(error_type) <= 128:
+                fields["error_type"] = error_type
+            return False, self._lua.table(**fields)
         try:
             return True, self.encode(result)
         except ApplicationError:

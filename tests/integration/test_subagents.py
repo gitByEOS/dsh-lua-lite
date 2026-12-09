@@ -766,7 +766,7 @@ async def test_ac_sa_020(monkeypatch):
         await handle.result()
         frames = [frame async for frame in handle.frames()]
         outcomes = [frame["result"] for frame in frames if frame["kind"] == "tool_result"]
-        assert outcomes == [{"state": "failed", "code": "host_operation_failed"}]
+        assert outcomes == [{"state": "failed", "code": "host_operation_failed", "error_type": "RuntimeError"}]
         assert "不得泄漏" not in str(frames)
         assert await relation(app, handle, "worker") is None
 

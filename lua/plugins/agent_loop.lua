@@ -389,7 +389,12 @@ return {
             entry.state = "settled"
             if is_success then return result end
             local code = issue_code(result)
-            return { state = code == "turn_cancelled" and "cancelled" or "failed", code = code }
+            local settled = { state = code == "turn_cancelled" and "cancelled" or "failed", code = code }
+            local error_type = type(result) == "table" and result.error_type
+            if is_text(error_type) and #error_type <= 128 and error_type:match("^[A-Za-z_][A-Za-z0-9_]*$") then
+                settled.error_type = error_type
+            end
+            return settled
         end
 
         local controls = {

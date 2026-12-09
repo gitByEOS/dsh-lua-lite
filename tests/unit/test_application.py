@@ -37,6 +37,10 @@ local plugin = { setup = function(ctx, config)
             local ok, err = pcall(host.await, 'fail', input)
             return { ok = ok, code = err.code }
         end
+        if operation == 'surface' then
+            local ok, err = pcall(host.await, 'fail', input)
+            return { ok = ok, code = err.code, error_type = err.error_type }
+        end
         input.lua = { host.null, host.array(), {} }
         return host.await('echo', input)
     end)
@@ -104,6 +108,21 @@ class ApplicationTests(unittest.IsolatedAsyncioTestCase):
                 await app.invoke("echo", {})
             self.assertEqual(calls, [{"lua": [None, [], {}]}])
             self.assertEqual(await app.invoke("recover", {}), {"ok": False, "code": "host_operation_failed"})
+
+    async def test_ac_tl_029(self):
+        async def fail(value):
+            if value == "known":
+                raise ApplicationError("file_not_available")
+            raise RuntimeError("sk-secret-value")
+
+        async with open_application(spec({"start": identity, "stop": identity, "fail": fail})) as app:
+            known = await app.invoke("surface", "known")
+            unknown = await app.invoke("surface", "unknown")
+        self.assertEqual(known, {"ok": False, "code": "file_not_available"})
+        self.assertEqual(unknown, {
+            "ok": False, "code": "host_operation_failed", "error_type": "RuntimeError",
+        })
+        self.assertNotIn("sk-secret", str(unknown))
 
     async def test_only_driven_coroutine_can_request_host_io(self):
         seen = []

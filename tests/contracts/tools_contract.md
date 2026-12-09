@@ -1,6 +1,6 @@
 # 验收契约：并行工具
 
-> 功能来源：[并行工具](../../docs/features/tools.md)；设计：[D-TL-001](../../docs/designs/D-TL-001-parallel-tools.md)
+> 功能来源：[并行工具](../../docs/features/tools.md)；设计：[D-TL-001](../../docs/designs/D-TL-001-parallel-tools.md)、[D-TL-002](../../docs/designs/D-TL-002-error-code.md)
 > 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`
 
 ## 验收清单
@@ -40,6 +40,7 @@
 | AC-TL-026 | F-TL-015 | 排他声明形成前后屏障，独立计算仍并发，声明不能扩大写入并发 | 安装版嵌入与有界屏障：挂起前项、消息送达和后项，检查先结算再推进、原序结果；Lua注册校验非法声明 | `tests/integration/test_subagent_delivery.py` | `test_ac_tl_026` |
 | AC-TL-027 | F-TL-016 | 子目录相对路径读到原文与摘要；越界、隐藏、链接被拒绝 | 安装版 worker：写入子目录文本后读取，再逐项注入越界与链接路径 | `tests/integration/test_tools.py` | `test_ac_tl_027` |
 | AC-TL-028 | F-TL-017 | 同一相对路径可新建、编辑和读图；父目录不存在、绝对路径、`..`、隐藏段和符号链接被拒绝 | 工作区 worker：在已有子目录写入、改写和读取图片，再注入拒绝路径 | `tests/integration/test_tools.py` | `test_ac_tl_028` |
+| AC-TL-029 | F-TL-018 | 工具宿主失败时结果码等于 `ApplicationError.code`；未知异常为 `host_operation_failed` 加类名且不含异常文本 | 嵌入应用：一次已知错误和一次带密钥文本的未知异常，核对返回码、类名和文本缺失 | `tests/unit/test_application.py` | `test_ac_tl_029` |
 
 ## 本次控制工具验收
 
@@ -65,3 +66,4 @@ AC-TL-026：2026-12-04，独立非编辑uv wheel的真实worker／发信前后�
 | 2026-12-02 | AC-TL-001–011、013 | TUI公开展示变更后回归通过 | 安装冻结wheel，工具／权限／持久Shell／子代理四文件92项通过，105.32秒；`/tmp/dsh-lua-tui-feedback-tools-fixed.log`。首次TL005装配失败在旧包同样复现，空注册表探针漏移除新tool-questions，只补隔离项，副本／排序／重名原断言不变；初始失败保留`/tmp/dsh-lua-tui-feedback-tools-regression.log`及旧包对照日志 |
 | 2026-12-02 | AC-TL-012、014–025 | 公开展示变更后工具池回归通过 | 工具池与图片CLI节点30通过、15.14秒，`/tmp/dsh-lua-tui-feedback-tool-pool-final.log`；首次图片节点未设安装CLI入口而失败，显式DSH_LUA_EXECUTABLE绑定独立安装命令后复验，原断言不变 |
 | 2026-12-09 | AC-TL-027、AC-TL-028 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/integration/test_tools.py::test_ac_tl_027 tests/integration/test_tools.py::test_ac_tl_028` 通过。子目录读取仍拒绝越界和链接。新建、编辑、读图写入已有子目录。缺父目录、绝对路径、`..`、隐藏段和符号链接失败。未重跑安装包 |
+| 2026-12-09 | AC-TL-029 | 通过 | 可编辑环境 `tests/unit/test_application.py::ApplicationTests::test_ac_tl_029` 通过。`file_not_available` 原样返回。`RuntimeError` 为 `host_operation_failed` 加类名，结果不含异常文本。`test_ac_sa_020` 的工具结果带上同类名且不含密钥。未重跑安装包 |
