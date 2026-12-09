@@ -284,6 +284,11 @@ return { inject = { session = true, agent = true }, setup = function(ctx, config
         local state = folded(turn.session_id)
         local current = require_current(state, ref)
         if current.phase == "complete" then fail("GOAL_INVALID_TRANSITION") end
+        local agent = ctx.agent:get(turn.session_id)
+        local root_id = type(agent) == "table" and agent.root_session_id or turn.session_id
+        if ctx.agent_team ~= nil and ctx.agent_team:has_open_task(root_id) then
+            fail("GOAL_TEAM_UNFINISHED")
+        end
         return snapshot(turn, state, "complete", goal_record({
             id = current.id, revision = current.revision + 1, objective = current.objective,
             phase = "complete", max_goal_rounds = current.max_goal_rounds,

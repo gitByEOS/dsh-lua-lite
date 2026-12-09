@@ -581,6 +581,16 @@ return { inject = { session = true, agent = true }, setup = function(ctx, config
         end)
     end
 
+    function service:has_open_task(root_id)
+        local state = replay(root_id)
+        if state.enabled ~= true then return false end
+        for _, id in ipairs(state.order) do
+            local task = state.by_id[id]
+            if task.status ~= "deleted" and task.status ~= "completed" then return true end
+        end
+        return false
+    end
+
     function service:get(turn, arguments)
         local agent = require_member(turn)
         reject_unknown(arguments, { task_id = true })

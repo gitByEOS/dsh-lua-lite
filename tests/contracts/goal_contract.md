@@ -1,6 +1,6 @@
 # 验收契约：同会话目标
 
-> 功能来源：[目标](../../docs/features/goal.md)；设计：[D-GL-001](../../docs/designs/D-GL-001-same-session-goal.md)
+> 功能来源：[目标](../../docs/features/goal.md)；设计：[D-GL-001](../../docs/designs/D-GL-001-same-session-goal.md)、[D-GL-002](../../docs/designs/D-GL-002-goal-team-gate.md)
 > 先运行 `feat-verify check`。Lua 5.4 运行 `tests/unit/test_goal.lua`，测试名即锚点。缺失或跳过不算通过。
 
 ## 验收清单
@@ -37,9 +37,11 @@
 | AC-GL-028 | F-GL-028 | 上限用尽写入 round-limit 并不再排队 | Lua 5.4：上限 2，两次进入后空闲 | `tests/unit/test_goal.lua` | `test_ac_gl_028` |
 | AC-GL-029 | F-GL-029 | 目标轮取消在下次空闲暂停且不重开；无关取消只解除武装 | Lua 5.4：两个会话分别取消 | `tests/unit/test_goal.lua` | `test_ac_gl_029` |
 | AC-GL-030 | F-GL-030 | 卸驱动器、关进程、卸目标服务都只解除武装，阶段可保持 active | Lua 5.4：三次解除前后核对阶段与事件数 | `tests/unit/test_goal.lua` | `test_ac_gl_030` |
+| AC-GL-031 | F-GL-031 | 未完成团队任务使 complete 失败，目标与任务都不变；任务完成后 complete 成功 | Lua 5.4：同一日志里的任务板与 update_goal | `tests/unit/test_goal.lua` | `test_ac_gl_031` |
 
 ## 执行记录
 
 | 日期 | AC 编号 | 结果 | 证据 |
 |---|---|---|---|
 | 2026-12-03 | AC-GL-001–030 | 通过 | Lua 5.4 退出 0：`LUA_PATH='./lua/?.lua;./lua/?/init.lua;;' lua5.4 tests/unit/test_goal.lua`，输出「目标单测通过」 |
+| 2026-12-09 | AC-GL-031 | 通过 | 同上命令退出 0。未完成任务拒绝 complete，修订与任务状态不变；任务完成后 complete 成功 |

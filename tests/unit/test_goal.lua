@@ -674,6 +674,30 @@ function test_ac_gl_030()
     assert(current(ctx).objective == "卸下后仍有效")
 end
 
+function test_ac_gl_031()
+    local ctx, state = boot()
+    function ctx.session.raw_events(session_id)
+        local log = state.logs[session_id]
+        return log and log.events or {}
+    end
+    require("plugins.agent_team").setup(ctx)
+    local turn = human("root")
+    local goal = create_goal(ctx, turn, "做完印章")
+    local log = state.logs.root.events
+    local task = { id = "task-1", revision = 1, status = "pending", subject = "剩一项", description = "还没做" }
+    log[#log + 1] = { kind = "team/mode", version = 2, enabled = true }
+    log[#log + 1] = { kind = "team/task", version = 2, task = task }
+    local before = #log
+    expect_error("GOAL_TEAM_UNFINISHED", function() update_goal(ctx, turn, goal, "complete") end)
+    assert(current(ctx).phase == "active" and current(ctx).revision == goal.revision)
+    assert(task.status == "pending" and #log == before)
+    log[#log + 1] = { kind = "team/task", version = 2, task = {
+        id = "task-1", revision = 2, status = "completed", subject = "剩一项", description = "还没做",
+    } }
+    local done = succeeded(update_goal(ctx, turn, goal, "complete")).goal
+    assert(done.phase == "complete" and task.status == "pending")
+end
+
 local function run_named(name)
     local case = _G[name]
     assert(type(case) == "function", "未知目标测试：" .. tostring(name))
@@ -683,7 +707,7 @@ end
 if arg and arg[1] then
     run_named(arg[1])
 else
-    for index = 1, 30 do
+    for index = 1, 31 do
         local name = string.format("test_ac_gl_%03d", index)
         local ok, err = xpcall(run_named, function(issue)
             if type(issue) == "table" then return tostring(issue.code) .. "\n" .. debug.traceback("", 2) end
