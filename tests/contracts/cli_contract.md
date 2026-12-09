@@ -1,6 +1,6 @@
 # 验收契约：命令行
 
-> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-CL-004](../../docs/designs/D-CL-004-session-cache-key.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)
+> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-CL-004](../../docs/designs/D-CL-004-session-cache-key.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)
 > 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`。进程用例启动已安装的 `dsh-lua`；工具计时用例通过安装包嵌入后端运行真实 worker。模型请求只发往回环夹具，不需要真实凭据。
 
 ## 验收清单
@@ -50,6 +50,7 @@
 | AC-CL-037 | F-CL-016 | 文件权限保护 | 安装版CLI参数化：显式只读权限下配置放行写工具，检查调用结果与磁盘副作用；两组相反的读取策略均作为输入，不对读取结果断言 | `tests/integration/test_cli_configuration.py` | `test_ac_cl_037` |
 | AC-CL-038 | F-CL-017 | 对话请求的缓存键等于会话标识，压缩键分开，非法或缺省标识不出现 | 直接构造 Responses 请求体与请求头 | `tests/unit/test_model_http.py` | `test_ac_cl_038` |
 | AC-CL-039 | F-CL-018 | 同轮回传首次路由状态，新轮、子会话、压缩隔离；非法状态拒绝且不进入正文、事件 | 模拟HTTP响应头并交错执行多轮请求，核对实际出站头与公开结果 | `tests/unit/test_model_http.py` | `test_ac_cl_039` |
+| AC-CL-040 | F-CL-019 | 成功步骤的公开身份等于这次请求的键哈希和前缀哈希，路由状态与出站头一致；用量缓存读数不变，身份里没有原文 | 回环 Responses 跑一轮，并交错同轮传输核对布尔值 | `tests/unit/test_model_usage.py` | `test_ac_cl_040` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
@@ -110,3 +111,4 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-12-03 | AC-CL-036 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_036`：2项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-03 | AC-CL-037 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_037`：2项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-08 | AC-CL-038 | 源码单测通过 | `PYTHONPATH=src .venv/bin/python -c 'import tests.unit.test_model_http as t; t.test_ac_cl_038()'` 输出 `ac_cl_038 ok`。未重跑安装包 CLI |
+| 2026-12-09 | AC-CL-040 | 源码单测通过 | 可编辑安装后 `pytest tests/unit/test_model_usage.py::test_ac_cl_040 tests/unit/test_model_http.py -q` 通过。公开步骤的键哈希、前缀哈希与这次请求一致，首轮路由为无，缓存读数仍是 20。未重跑安装包 CLI |

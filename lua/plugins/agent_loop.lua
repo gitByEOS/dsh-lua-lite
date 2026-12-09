@@ -126,6 +126,7 @@ return {
                 purpose = input.purpose, compaction_id = input.compaction_id,
                 timing = timing, source_event_seqs = host.array({ attempt.input_seq }),
                 usage = type(response) == "table" and response.usage or nil,
+                cache_identity = type(response) == "table" and response.cache_identity or nil,
                 _private = { response = response } })
             if input.purpose == "conversation" then
                 turn.model_input_seq, turn.model_output_seq = attempt.input_seq, output.seq
