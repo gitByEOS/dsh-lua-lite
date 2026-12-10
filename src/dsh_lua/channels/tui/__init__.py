@@ -30,6 +30,7 @@ def _parser():
     parser.add_argument("--permission-mode", choices=("read-only", "workspace-write", "danger-full-access"), default="read-only", help="文件权限，默认只读")
     parser.add_argument("--approval-policy", choices=("ask", "never"), default="ask", help="需要确认时询问或直接拒绝")
     parser.add_argument("--approval-tool", action="append", default=[], help="需要确认的已知工具，可重复指定")
+    parser.add_argument("--statusline", help="底栏命令；未设置则不执行外部命令")
     return parser
 
 
@@ -43,13 +44,26 @@ def _home():
         raise ApplicationError("invalid_project_home") from None
 
 
+def _catalog_refresh(args):
+    path = getattr(args, "models_file", None)
+    if not path or not os.environ.get("DSH_BASE_URL"):
+        return None
+    from dsh_lua.channels.tui.catalog import catalog_file, refresh_choices
+    try:
+        if Path(path).expanduser().resolve() != catalog_file().resolve():
+            return None
+    except OSError:
+        return None
+    return refresh_choices
+
+
 async def _run(args):
     from dsh_lua.channels.tui.app import TuiApp
     from dsh_lua.channels.tui.controller import TuiController
     home = _home()
     if args.project:
         spec = ApplicationSpec(profile="history", project_home=home)
-        return await _interface(TuiApp(TuiController(spec, project_id=args.project, session_id=args.session)))
+        return await _interface(TuiApp(TuiController(spec, project_id=args.project, session_id=args.session), statusline_command=args.statusline))
     import httpx
     from dsh_lua.channels.tui.selector import StartupApp
     if not args.workspace.is_dir():
@@ -58,7 +72,8 @@ async def _run(args):
     hint = args.model or os.environ.get("MODEL")
     if hint:
         hint, _ = parse_model(hint)
-    selected = await _interface(StartupApp(choices, model_hint=hint), is_selection=True)
+    on_refresh = _catalog_refresh(args)
+    selected = await _interface(StartupApp(choices, model_hint=hint, on_refresh=on_refresh), is_selection=True)
     if selected is None:
         return 0
     endpoint = responses_endpoint(selected.base_url)
@@ -78,7 +93,7 @@ async def _run(args):
                                max_context=selected.max_context, permission_mode=args.permission_mode,
                                approval_policy=args.approval_policy, user_overlay=user_overlay,
                                caller_overlay=caller_overlay)
-        return await _interface(TuiApp(TuiController(spec, session_id=args.session)))
+        return await _interface(TuiApp(TuiController(spec, session_id=args.session), statusline_command=args.statusline))
 
 
 async def _interface(app, *, is_selection=False):

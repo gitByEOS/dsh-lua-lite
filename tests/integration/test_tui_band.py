@@ -24,7 +24,7 @@ async def test_ac_ui_006(tmp_path):
     async with pty_support.terminal(tmp_path) as (view, requests):
         await pty_support.enter_chat(view)
         view.send("实际独立入口\r")
-        await view.until(lambda: "助手：真正提交正文独有标记" in view.visible + view.history)
+        await view.until(lambda: "⏺ 真正提交正文独有标记" in view.visible + view.history)
         assert len(requests) == 1 and requests[0]["input"][-1]["content"] == "实际独立入口"
         await view.quit()
 
@@ -94,8 +94,8 @@ async def test_ac_ui_030(tmp_path):
         band = app.band
         assert not band.application.full_screen and not band.application.mouse_support()
         assert band.application.erase_when_done and band.height == 16
-        assert band.content_height + band.input_height + 3 == band.height
-        assert app.pop is None and "❯" in str(band.input_control.input_processors)
+        assert band.content_height + band.input_height + 4 == band.height
+        assert app.pop is None and "> " in str(band.input_control.input_processors)
 
 
 @bounded
@@ -110,9 +110,8 @@ async def test_ac_ui_065(tmp_path):
             await support.send(app, "保持活轮")
             await entered.wait()
             await support.send(app, "/quit")
-            assert app.pop.choices[0].id == "cancel"
-            await support.press(pipe, "\r")
-            assert app.pop is None and controller.state.turn_state == "running"
+            assert app.pop is None
+            await support.reached(lambda: controller.state.mode == "closed")
             assert not release.is_set()
     finally:
         release.set()
@@ -122,7 +121,7 @@ async def test_ac_ui_065(tmp_path):
 async def test_ac_ui_066(tmp_path):
     async with support.interface(tmp_path) as (app, pipe, controller):
         assert app.panel_text(100, 10).plain == ""
-        assert "Enter发送" in app.hint_text()
+        assert app.hint_text() == ""
         assert app.status_text(100).cell_len <= 100 and app.printed == ()
 
 
@@ -141,12 +140,13 @@ async def test_ac_ui_067(tmp_path, kind):
 @bounded
 async def test_ac_ui_068(tmp_path, width, height):
     async with support.interface(tmp_path, size=(width, height)) as (app, pipe, controller):
-        await app.open_popup("quit")
-        await support.press(pipe, "\x1b[B\r")
         if width < 20 or height < 8:
-            assert app._view_state == "ready" and "尺寸不足" in app.hint_text()
-        else:
-            await support.reached(lambda: app._view_state == "closed")
+            await app.open_popup("help")
+            await support.press(pipe, "\r")
+            assert app._view_state == "ready" and app.pop is not None and "尺寸不足" in app.hint_text()
+            app.close_popup()
+        await support.send(app, "/quit")
+        await support.reached(lambda: app._view_state == "closed")
         assert app.status_text(width).cell_len <= width
 
 
@@ -162,7 +162,20 @@ async def test_ac_ui_085(tmp_path):
     async def model(request):
         yield "真实模型已生效"
     model.request_options = {"model": "已确认模型", "provider": "已确认连接", "max_context": 128000, "effort": "high"}
-    async with support.interface(tmp_path, model, permission_mode="read-only", approval_policy="ask") as (app, pipe, controller):
-        line = app.status_text(200).plain
-        assert "已确认模型" in line and "已确认连接" in line and "128k(声明)" in line
-        assert "只读+询问" in line
+    async with support.interface(tmp_path, model, permission_mode="workspace-write", approval_policy="ask") as (app, pipe, controller):
+        line = app.status_text(200)
+        assert "[已确认模型] · 128k" in line.plain and "已确认连接" not in line.plain
+        assert "⏵⏵ accept edits on (shift+tab to cycle)" in line.plain
+        assert any("af87ff" in str(span.style) for span in line.spans)
+
+
+@bounded
+async def test_ac_ui_153(tmp_path):
+    async with support.interface(tmp_path, permission_mode="read-only") as (app, pipe, controller):
+        await support.press(pipe, "\x1b[Z")
+        await support.reached(lambda: "⏵⏵ accept edits on" in app.status_text(200).plain)
+        assert controller.app._permission_mode == "workspace-write"
+        assert controller.app._tools.permission_mode == "workspace-write"
+        assert controller.app._shells.sandbox.permission_mode == "workspace-write"
+        await support.press(pipe, "\t")
+        assert controller.app._permission_mode == "workspace-write"

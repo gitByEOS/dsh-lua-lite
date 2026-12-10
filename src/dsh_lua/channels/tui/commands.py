@@ -41,9 +41,10 @@ COMMANDS = (
     Command("/ask", "查看工具确认与问题回答", "[request_id]"),
     Command("/history", "预览项目历史，明确查看或继续", "[session_id | --next]"),
     Command("/resume", "选择根会话继续对话", "[session_id]"),
+    Command("/model", "记下当前根的下一次模型，下一条消息才使用", "<model>"),
     Command("/new", "准备新根对话，不停止原会话"),
     Command("/stop", "停止当前所选轮次，不停止后台任务"),
-    Command("/quit", "确认后释放本应用资源并退出"),
+    Command("/quit", "释放本应用资源并退出"),
 )
 _REGISTRY = {command.name: command for command in COMMANDS}
 

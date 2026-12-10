@@ -28,10 +28,10 @@ send, complete = helpers.send, helpers.complete
 _INVALID = "装配文件必须是有效的 JSON 覆盖配置，且不超过 1 MiB"
 _HISTORY = "只读历史不加载装配文件"
 _PLANNING = "规划回执独有正文"
-_PLANNING_MARKS = ("工具 todo_write：完成", "工具 create_goal：完成", "工具 get_goal：完成")
+_PLANNING_MARKS = ("⏺ todo_write", "⏺ create_goal", "⏺ get_goal")
 _TEAM_MARKS = (
-    "工具 team_task_create：完成", "工具 team_task_get：完成",
-    "工具 team_task_list：完成", "工具 team_task_update：完成",
+    "⏺ team_task_create", "⏺ team_task_get",
+    "⏺ team_task_list", "⏺ team_task_update",
 )
 _TEAM = {"team_task_create", "team_task_get", "team_task_list", "team_task_update"}
 _EMPTY_TASKS = "没有本进程的活任务；历史记录不代表仍在运行"
@@ -164,8 +164,6 @@ class Terminal:
 
     async def quit(self):
         self.send("/quit\r")
-        await self.until(lambda: "确认退出" in self.visible)
-        self.send(b"\x1b[B\r")
         await self.until(lambda: self.process.returncode is not None)
         assert await self.process.wait() == 0
 
@@ -206,11 +204,12 @@ async def terminal(tmp_path, reply, extra=()):
 
 async def enter_chat(view):
     view.send(b"\r")
-    await view.until(lambda: "输入提示词" in view.visible or "Enter发送" in view.visible)
+    await view.until(lambda: "] · " in view.visible)
 
 
 def idle(view):
-    return "运行" not in view.visible.split("| ")[-1]
+    text = view.visible
+    return "正在处理" not in text and "正在停止" not in text
 
 
 async def planning_reply(requests, writer):
@@ -231,7 +230,7 @@ async def planning_reply(requests, writer):
 
 def planning_ready(view):
     text = screen_text(view)
-    return all(mark in text for mark in _PLANNING_MARKS) and "助手：目标轮结束" in text and idle(view)
+    return all(mark in text for mark in _PLANNING_MARKS) and "⏺ 目标轮结束" in text and idle(view)
 
 
 async def team_reply(requests, writer):
@@ -262,7 +261,7 @@ async def team_reply(requests, writer):
 def team_ready(view):
     text = screen_text(view)
     flat = text.replace("\n", "")
-    return all(mark in text for mark in _TEAM_MARKS) and "task-" in flat and "助手：四个任务工具已返回" in text and idle(view)
+    return all(mark in text for mark in _TEAM_MARKS) and "task-" in flat and "⏺ 四个任务工具已返回" in text and idle(view)
 
 
 def materialize(tmp_path, kind):
@@ -330,7 +329,7 @@ async def test_ac_ui_137(tmp_path):
     async with terminal(tmp_path, reply, ("--config", str(outside))) as (view, requests):
         await enter_chat(view)
         view.send("看有哪些工具\r")
-        await view.until(lambda: "助手：常驻工具已看见" in screen_text(view) and idle(view))
+        await view.until(lambda: "⏺ 常驻工具已看见" in screen_text(view) and idle(view))
         names = tool_names(requests[0])
         assert {"todo_write", "create_goal", "get_goal"} <= names
         assert not names & _TEAM
@@ -369,7 +368,7 @@ async def test_ac_ui_139(tmp_path):
         view.send(_PLANNING + "\r")
         await view.until(lambda: planning_ready(view))
         text = screen_text(view)
-        assert f"你：{_PLANNING}" in text
+        assert f"> {_PLANNING}" in text
         assert all(mark in text for mark in _PLANNING_MARKS)
         await view.quit()
 
@@ -385,7 +384,7 @@ async def test_ac_ui_140(tmp_path):
         await view.until(lambda: planning_ready(view))
         await view.quit()
         text = screen_text(view)
-        assert f"你：{_PLANNING}" in text
+        assert f"> {_PLANNING}" in text
         assert all(mark in text for mark in _PLANNING_MARKS)
 
 
@@ -457,7 +456,7 @@ async def test_ac_ui_143(tmp_path):
     async with terminal(tmp_path, reply) as (view, requests):
         await enter_chat(view)
         view.send(marker_text + "\r")
-        await view.until(lambda: f"你：{marker_text}" in screen_text(view) and "助手：会话已写下" in screen_text(view) and idle(view))
+        await view.until(lambda: f"> {marker_text}" in screen_text(view) and "⏺ 会话已写下" in screen_text(view) and idle(view))
         await view.quit()
     home = tmp_path / "home"
     project, session = locate_root(home)
@@ -509,7 +508,7 @@ async def test_ac_ui_145(tmp_path):
     async with terminal(tmp_path, reply, ("--config", str(configuration))) as (view, requests):
         await enter_chat(view)
         view.send("看更新参数\r")
-        await view.until(lambda: "助手：团队工具已露出" in screen_text(view))
+        await view.until(lambda: "⏺ 团队工具已露出" in screen_text(view))
         tool = next(item for item in requests[0]["tools"] if item["name"] == "team_task_update")
         assert not schema_keys(tool["parameters"]) & _SCHEMA_BANNED
         await view.quit()

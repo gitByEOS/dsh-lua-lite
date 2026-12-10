@@ -42,8 +42,10 @@ jq 'select(.kind == "result") | .trace' run.jsonl
 
 ```sh
 dsh-lua-workbench --workspace "$PWD"
-dsh-lua-tui --workspace "$PWD"
+tools/launch_tui.sh
 ```
+
+`tools/launch_tui.sh` 用本仓库的 `uv run --extra tui` 启动。工作区默认是仓库根，数据目录仍是 `DSH_LUA_HOME`，未设置时为 `~/.dsh-lua`。已设置 `DSH_BASE_URL` 且没有自带 `--models-file` 时，只在 `tui-models.json` 还没有或端点变了时请求一次 `/api/tags`。选择页最后一行是 `refresh`，Enter 才再请求。额外参数会原样传给 `dsh-lua-tui`。
 
 开发安装会读取当前源码，修改代码不用反复装包；已启动进程需重启。依赖变化再执行`uv sync --extra tui`；需要浏览器E2E依赖时加`--group e2e`，仅用CLI可把extra换成`cli`。正式验收才走[独立安装包流程](#独立安装包验收)。
 
@@ -61,7 +63,7 @@ DSH_LUA_HOME=/private/path/dsh-lua dsh-lua-tui --project <project_id> --session 
 
 需要POSIX交互终端；执行模式先筛选并确认模型，确认前不装配业务；也可用`--models-file /private/path/models.json`选择不同连接，同名模型按稳定候选区分，凭据只引用环境变量。只读`--project`不要求模型或令牌。最底部statusline显示实际模型、声明窗口、权限、真实状态与耗时；标准Responses用量经过公开事实校验后才显示比例，无usage时显示不可用，不估token或费用。
 
-聊天内以`/`发现命令：`/help`帮助、`/tasks`后台任务与独立输出、`/agents`当前树、`/ask`工具确认及问题回答、`/history`会话预览、`/resume`选择根会话续聊或`/resume <session_id>`直接选择，`/new`新根、`/stop`只停选定轮次、`/quit`确认后收尾退出。Tab补全，模糊候选先补全再明确执行，未知命令不发模型；`//`转义为普通文本。Enter发送，Ctrl+J换行，终端粘贴不执行；Esc仅隐藏Pop／候选，Ctrl+C只取消当前轮。已提交正文像日志一样追加到终端主屏幕回滚，预览／Pop／输入／statusline只在固定上界16行底带重画；不进入备用屏幕、不启用鼠标上报，滚轮、拖选和右键留给终端，应用不读取屏幕选区或写剪贴板。Pop返回保留草稿和光标；PageUp／PageDown只翻底带详情，正文历史由终端滚动。历史仅正向页，子会话只能看，明确继续根并提交文本才开新turn。
+聊天内以`/`发现命令：`/help`帮助、`/tasks`后台任务与独立输出、`/agents`当前树、`/ask`工具确认及问题回答、`/history`会话预览、`/resume`选择根会话续聊或`/resume <session_id>`直接选择，`/new`新根、`/stop`只停选定轮次、`/quit`直接收尾退出。Tab补全，模糊候选先补全再明确执行，未知命令不发模型；`//`转义为普通文本。Enter发送，Ctrl+J换行，终端粘贴不执行；Esc仅隐藏Pop／候选，Ctrl+C只取消当前轮。已提交正文像日志一样追加到终端主屏幕回滚，预览／Pop／输入／statusline只在固定上界16行底带重画；不进入备用屏幕、不启用鼠标上报，滚轮、拖选和右键留给终端，应用不读取屏幕选区或写剪贴板。Pop返回保留草稿和光标；PageUp／PageDown只翻底带详情，正文历史由终端滚动。历史仅正向页，子会话只能看，明确继续根并提交文本才开新turn。
 
 工具过程显示实际命令／文件目标，结果区分标准输出、标准错误、退出码和错误原因；长结果有界截断，敏感值与控制序列不进入可见详情。工具确认默认拒绝，显式允许不扩大文件硬权限；通用`ask_user`由Lua服务提供单选、多选、文本答案，问题与授权独立，取消后旧答复失效。多选用空格勾选、Enter提交；模型子代理目前不能直接等待用户问题。后台Job随普通轮次结束继续，仅在底部statusline显示任务摘要，不触发“正在处理”；详情通过`/tasks`查看，释放／退出会收尾，重启不复活旧Job。极小终端显示尺寸提示且禁止不可见确认。
 

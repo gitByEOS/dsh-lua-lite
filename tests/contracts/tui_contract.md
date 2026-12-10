@@ -94,10 +94,10 @@
 | AC-UI-062 | F-UI-022 | 不可用原因 | 只读／无活会话等上下文打开帮助与候选，核对不可执行项及原因一致 | `tests/integration/test_tui_business.py` | `test_ac_ui_062` |
 | AC-UI-063 | F-UI-023 | 新根命令 | 原根保持屏障，经命令准备新根，核对原根未停止及草稿保存 | `tests/integration/test_tui_business.py` | `test_ac_ui_063` |
 | AC-UI-064 | F-UI-023 | 停止对象绑定 | 两根活跃，停止命令发起与切换焦点交错，核对只取消原目标轮 | `tests/integration/test_tui_business.py` | `test_ac_ui_064` |
-| AC-UI-065 | F-UI-023 | 退出确认边界 | 真实PTY打开退出确认，取消确认保持执行，明确确认后等待资源释放与终端恢复 | `tests/integration/test_tui_band.py` | `test_ac_ui_065` |
+| AC-UI-065 | F-UI-023 | 退出不打断确认 | 活轮中 `/quit` 不弹确认，直接释放资源。取消路径不再存在 | `tests/integration/test_tui_band.py` | `test_ac_ui_065` |
 | AC-UI-066 | F-UI-024 | 空闲视觉 | 固定终端尺寸渲染空闲界面，检查元素边界／样式并保存与esclak同条件对照截图供人工确认 | `tests/integration/test_tui_band.py` | `test_ac_ui_066` |
 | AC-UI-067 | F-UI-024 | 运行与Pop视觉 | 参数化运行、候选、任务、Agents、确认和历史屏幕，核对F中统一视觉并保存对照截图 | `tests/integration/test_tui_band.py` | `test_ac_ui_067` |
-| AC-UI-068 | F-UI-024 | 窄屏视觉 | 参数化窄屏与极小尺寸，核对可见关键选择与裁切，不以不可见按钮完成确认 | `tests/integration/test_tui_band.py` | `test_ac_ui_068` |
+| AC-UI-068 | F-UI-024 | 窄屏视觉 | 参数化窄屏与极小尺寸。不可见的帮助确认不执行；`/quit` 在任何尺寸都直接退出 | `tests/integration/test_tui_band.py` | `test_ac_ui_068` |
 | AC-UI-069 | F-UI-024 | 动画节拍 | 界面时钟可控，逐状态核对显示帧、颜色及静止行为，不改变业务事件 | `tests/integration/test_tui_band.py` | `test_ac_ui_069` |
 | AC-UI-075 | F-UI-021 | 子历史不续聊 | 子记录预览后检查继续动作不可用，强行提交对应意图仍被拒绝且零新轮次 | `tests/integration/test_tui_business.py` | `test_ac_ui_075` |
 
@@ -129,16 +129,16 @@
 | AC-UI-082 | F-UI-026 | 显式确认保留 | 单项候选、精确意向、多匹配及不匹配意向参数化，核对都未在明确确认前进入业务 | `tests/integration/test_tui_model_entry.py` | `test_ac_ui_082` |
 | AC-UI-083 | F-UI-026 | 历史绕过选择 | 清空模型／令牌配置直接打开只读项目，检查不显示执行模型选择、不启动模型 | `tests/integration/test_tui_model_entry.py` | `test_ac_ui_083` |
 | AC-UI-084 | F-UI-026 | 窗口配置绑定 | 选择带窗口后缀项，对照实际网关model、Application最大窗口与statusline声明 | `tests/integration/test_tui_model_entry.py` | `test_ac_ui_084` |
-| AC-UI-085 | F-UI-027 | 有效配置展示 | 选择非首项模型后，逐段比对底栏与实际模型传输及权限配置 | `tests/integration/test_tui_band.py` | `test_ac_ui_085` |
+| AC-UI-085 | F-UI-027 | 有效配置展示 | 输入被两条横线夹住；`[模型] · 窗口` 在底部横线下面，不写提供方。工作区可写在底部横线下面、模型行之下显示 `⏵⏵ accept edits on (shift+tab to cycle)`，默认只读不占这一行 | `tests/integration/test_tui_band.py` | `test_ac_ui_085` |
 | AC-UI-086 | F-UI-027 | 底栏与Pop分层 | 打开并操作各类Pop及错误提示，核对statusline位置和主会话模型身份不被覆盖 | `tests/integration/test_tui_business.py` | `test_ac_ui_086` |
 | AC-UI-087 | F-UI-027 | 底栏列宽 | 参数化中文长标签、宽字符与小尺寸，核对F规定的省略优先级和屏幕列边界 | `tests/integration/test_tui_business.py` | `test_ac_ui_087` |
 | AC-UI-088 | F-UI-027 | 底栏隐私 | 测试凭据与私有字段带唯一标记，操作选择／Pop／底栏并捕获屏幕及诊断，检查标记不外泄 | `tests/integration/test_tui_business.py` | `test_ac_ui_088` |
 | AC-UI-089 | F-UI-027 | 刷新无业务副作用 | 推进界面时钟及重复公开快照，检查模型／网络／外部命令捕获器没有因底栏刷新新增调用 | `tests/integration/test_tui_business.py` | `test_ac_ui_089` |
-| AC-UI-090 | F-UI-028 | 用量缺失 | 模型无公开usage时查看底栏，核对不可用标记且没有假零比例条 | `tests/integration/test_tui_business.py` | `test_ac_ui_090` |
+| AC-UI-090 | F-UI-028 | 用量缺失 | 模型无公开usage时底栏只留模型名和窗口，不写用量、不画假零比例条 | `tests/integration/test_tui_business.py` | `test_ac_ui_090` |
 | AC-UI-091 | F-UI-028 | 窗口未声明 | 模型不带窗口声明，核对底栏不补默认容量或反推网关容量 | `tests/integration/test_tui_business.py` | `test_ac_ui_091` |
 | AC-UI-092 | F-UI-028 | 计量口径 | 从真实标准Responses成功终态参数化缓存子集，核对Lua公开计量与底栏原值，没有重复相加cache | `tests/integration/test_tui_business.py` | `test_ac_ui_092` |
 | AC-UI-093 | F-UI-028 | 过期计量隔离 | 挂住旧会话／轮次usage更新，切换当前视图后释放，核对当前底栏不被旧值覆盖 | `tests/integration/test_tui_business.py` | `test_ac_ui_093` |
-| AC-UI-094 | F-UI-027 | 时间口径 | 可控单调时钟与公开轮次轨迹分别推进，核对底栏两类时间独立且未发生项不造值 | `tests/integration/test_tui_business.py` | `test_ac_ui_094` |
+| AC-UI-094 | F-UI-027 | 时间口径 | 底栏不写应用时长和轮次时钟。推进时钟或轮次结束后，这一行保持不变，不造时长 | `tests/integration/test_tui_business.py` | `test_ac_ui_094` |
 | AC-UI-095 | F-UI-028 | 比例与警告 | 从真实标准Responses成功终态对照阈值、超限与缺失数据，核对比例条、颜色及真实原值 | `tests/integration/test_tui_business.py` | `test_ac_ui_095` |
 | AC-UI-096 | F-UI-026 | 凭据引用失败 | 确认引用不存在凭据的候选，核对配置错误、零模型请求且没有回退无认证或其他账户 | `tests/integration/test_tui_model_entry.py` | `test_ac_ui_096` |
 
@@ -212,6 +212,38 @@
 | AC-UI-134 | F-UI-010 | 仅后台时处理区为空 | 注入真实形状Job快照，核对处理区不显示标题或Job明细，底栏任务计数仍存在 | `tests/integration/test_tui_business.py` | `test_ac_ui_134` |
 | AC-UI-135 | F-UI-010、F-UI-017 | 前后台摘要隔离 | 同时有前台工具／Agent与后台Job时，处理区仅显示前台对象，底栏仍有后台计数 | `tests/integration/test_tui_business.py` | `test_ac_ui_135` |
 
+## 样式格
+
+设计见 [D-UI-008](../../docs/designs/D-UI-008-style-grid.md)。功能见 F-UI-046。真实 PTY 使用已安装的 `dsh-lua-tui`，终端模型为 100×30。
+
+| AC 编号 | 关联功能编号 | 验收项目 | 验收手段 | 验收脚本 | 测试名 |
+|---|---|---|---|---|---|
+| AC-UI-146 | F-UI-046 | 颜色维与对齐 | 合成格子自比无差异。只改提示符前景时，差异只有该前景。横线下移后，横线不进入颜色差异，新增 `⏺` 的前景被报出 | `tests/unit/test_tui_style.py` | `test_ac_ui_146` |
+| AC-UI-147 | F-UI-046 | 空闲与一条回复的颜色 | 已安装入口的真实 PTY。空闲横线前景 `#585858`，提示符 `>` 前景 `#dddddd`。提交后用户句的 `>` 背景 `#373737`、前景 `#858585`，回复 `⏺` 前景 `#dddddd`。画面没有「你」或「助手」。稳定画面自比无差异，追加正文不把横线报成前景变化 | `tests/integration/test_tui_scrollback.py` | `test_ac_ui_147` |
+| AC-UI-148 | F-UI-047 | 成功后的用时行 | 已安装入口的真实 PTY。一轮成功结束后，主屏幕出现灰色 `✻ Worked for`，前景 `#858585`。该行不带方括号会话标识 | `tests/integration/test_tui_scrollback.py` | `test_ac_ui_148` |
+| AC-UI-149 | F-UI-048 | 工具行与文件补丁上色 | 合成工具结果。标题是 `⏺ bash(git diff)`，名字加粗。结果首行是 `Exit code 0` 并带 `⎿`。`git diff` 的增减行不上底色。标准错误为 `#e06c75` 且无中文标题。`edit_file` 补丁的增加行背景 `#225c2b`，删除行背景 `#5f0000`。编辑补丁里的密钥被去掉 | `tests/unit/test_tui_content.py` | `test_ac_ui_149` |
+| AC-UI-151 | F-UI-048 | 真实文件编辑补丁 | 已安装入口。`edit_file` 成功后主屏幕有 `⏺ edit_file(read.txt)`、`-真实`、`+改过`。补丁在事件的 `patch` 上，不在模型结果里。文件内容已改 | `tests/integration/test_tui_business.py` | `test_ac_ui_151` |
+| AC-UI-152 | F-UI-048 | 工具 SGR | 合成 Bash 输出含红色 SGR、清屏和 OSC。投影保留 `\x1b[31m`，丢掉清屏和 OSC。C1 的 OSC 8 只留链接文字，不留 `8;id` 和 `8;;`。绘制后的纯文本没有 ESC，`red` 的样式含红色 | `tests/unit/test_tui_content.py` | `test_ac_ui_152` |
+| AC-UI-153 | F-UI-027 | shift+tab 改权限 | 已安装入口从只读按 shift+tab。底栏出现 `⏵⏵ accept edits on`。应用、文件工具和 Shell 天花板都是 `workspace-write`。再按 tab 不改档 | `tests/integration/test_tui_band.py` | `test_ac_ui_153` |
+| AC-UI-154 | F-UI-027 | 已配置底栏命令 | 已安装入口传入 `--statusline` 等价命令。底栏同时留下 `accept edits` 和命令打印的权限档 | `tests/integration/test_tui_business.py` | `test_ac_ui_154` |
+| AC-UI-155 | F-UI-049 | 非初始技能附件 | 已安装入口注入非初始 `skill_listing` 后主屏幕出现 `2 skills available`。初始附件的计数不出现 | `tests/integration/test_tui_business.py` | `test_ac_ui_155` |
+| AC-UI-156 | F-UI-031 | 续会话显示原模型 | 续上后状态行显示该根记下的模型，启动传输保持原模型。没有记录则状态行仍是启动模型。只读查看不改。新对话清掉会话选择。内部回归，不代替已安装入口 | `tests/unit/test_tui_commands.py` | `test_ac_ui_156` |
+| AC-UI-157 | F-UI-031 | 续会话落到最新记录 | 超过一页时 `/resume` 继续读到最后一轮，状态是该轮终态。只读查看停在第一页，中间轮次仍显示运行。内部回归，不代替已安装入口 | `tests/unit/test_tui_commands.py` | `test_ac_ui_157` |
+| AC-UI-158 | F-UI-050 | 记下下一次模型 | `/model` 把 provider 和模型交给 `select_model`，状态行立即显示，启动传输不变。缺少模型名拒绝。新对话清掉会话选择。内部回归，不代替已安装入口 | `tests/unit/test_tui_commands.py` | `test_ac_ui_158` |
+| AC-UI-159 | F-UI-050 | 换路由才通知一次 | 旧私有 options 折成上次使用的模型。选择不同模型后追加一条换模型通知，重复调用不再追加。只改推理强度不增加用户消息。子会话拒绝选择。内部回归，不代替已安装入口 | `tests/unit/test_model_selection.lua` | `test_ac_ui_159` |
+| AC-UI-150 | F-UI-048 | 查看 git diff 不上色 | 已安装入口的真实 PTY。假模型调用 Bash 打印一段 unified diff。画面里 `⎿` 前景 `#858585`，增减行没有文件补丁的行底，`Exit code` 仍在 | `tests/integration/test_tui_scrollback.py` | `test_ac_ui_150` |
+
+### 执行记录
+
+| 日期 | AC 编号 | 结果 | 证据 |
+|---|---|---|---|
+| 2026-12-10 | AC-UI-147 | 作废 | 当时锁的是「你：」。对照 Claude 后这条可观测结果已改，那次通过不再覆盖现行 AC |
+| 2026-12-10 | AC-UI-146 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_tui_style.py::test_ac_ui_146 tests/unit/test_tui_printer.py tests/unit/test_tui_statusline.py --import-mode=importlib -q` 为 9 passed |
+| 2026-12-10 | AC-UI-147、AC-UI-148 | 通过 | 非可编辑 wheel SHA256 `d86567cf7e9ccea796518388718ff6d114fed84cd171653fc97f9e4a1355c952`。`/tmp/dsh-lua-verify-ui008` 上两项通过。用户底 `#373737`，回复 `⏺` 为 `#dddddd`，成功后灰色 `✻ 用时`。不复制技能附件行和 shift+tab |
+| 2026-12-10 | AC-UI-149、AC-UI-150 | 通过 | 可编辑环境 `test_ac_ui_149` 通过。wheel SHA256 `5d0d4125ff86b785dd55d46c1e1832d6446069f96c82fa2eb954babd004ec2ee` 上 AC-UI-097 至 AC-UI-104、AC-UI-150、AC-UI-139、AC-UI-141 通过。`⎿` 为 `#858585`，增加行 `#225c2b`，删除行 `#7a2936` |
+| 2026-12-10 | AC-UI-149、AC-UI-151 | 通过 | wheel SHA256 `9bb6c767486ae9dfc4b11021772f12dbd16181d74b10d572489b0be18cc2b57c`。`edit_file` 主屏幕有 `-真实`、`+改过`，补丁不在模型结果里，文件已改成「文件改过正文」。标准错误色和补丁上色由 `test_ac_ui_149` 覆盖 |
+| 2026-12-10 | AC-UI-147 | 作废 | SHA256 `b13d2624f056e3458caf65d03fb149da5c8de03affc474e0fe415ca008ae3832` 锁的是用户底 `#3a3a3a`。现行底色改为 `#373737`，那次通过不再覆盖现行 AC |
+
 ## 装配文件与规划回执（未完成）
 
 功能见 [终端界面](../../docs/features/tui.md) 的 F-UI-035 至 F-UI-045。设计见 [D-UI-007](../../docs/designs/D-UI-007-shared-overlay-file.md)。
@@ -231,9 +263,9 @@ PTY 写法沿用 `tests/integration/test_tui_scrollback.py`：`pty.openpty`、�
 | AC-UI-136 | F-UI-035 | 非法装配拒绝 | 安装版 `dsh-lua-tui --workspace` 加非法 `--config`，标准输入不是终端。参数化缺文件、非普通文件、超过 1 MiB、坏 JSON、重复键、未知顶层字段。退出码 2，标准错误为「装配文件必须是有效的 JSON 覆盖配置，且不超过 1 MiB」，`DSH_LUA_HOME` 无新会话，模型端口零请求 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_136` |
 | AC-UI-137 | F-UI-036 | 只认显式文件 | 工作区外的合法文件显式设置defaultEnabled=false；工作区内另放一份会把 `defaultEnabled` 设为 true 的诱饵且不被 `--config` 指向。真实 PTY、假模型。首个模型请求含 `todo_write`、`create_goal`、`get_goal`，不含四个 `team_task_*` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_137` |
 | AC-UI-138 | F-UI-037 | 历史不加载装配 | 安装版 `dsh-lua-tui --project` 同时带合法 `--config`，管道即可。退出码 2，标准错误为「只读历史不加载装配文件」，输出不出现模型选择或历史列表，`DSH_LUA_HOME` 无新会话 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_138` |
-| AC-UI-139 | F-UI-038 | 三次规划回执上屏 | 真实 PTY。人提交一句。假模型调用 `todo_write`（一条合法待办）、`create_goal`（带 `objective`）、`get_goal`（空参数）。pyte 回滚含 `工具 todo_write：完成`、`工具 create_goal：完成`、`工具 get_goal：完成` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_139` |
-| AC-UI-140 | F-UI-039 | 退出后正文仍在 | 接上一次提交，`/quit` 确认退出且进程码为 0。退出后的 pyte 回滚仍含那句用户正文和上述三条回执。不发送滚轮、拖选或右键 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_140` |
-| AC-UI-141 | F-UI-045 | 四个任务回执上屏 | `--config` 的 `caller_overlay` 替换 `agent-team` 且 `defaultEnabled` 为 true。人提交一句。假模型再调用 `team_task_create`、`team_task_get`、`team_task_list`，以及对返回标识的合法 `claim` 形式 `team_task_update`。回滚含这四个 `工具 <名>：完成`，回执正文含 `task-` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_141` |
+| AC-UI-139 | F-UI-038 | 三次规划回执上屏 | 真实 PTY。人提交一句。假模型调用 `todo_write`（一条合法待办）、`create_goal`（带 `objective`）、`get_goal`（空参数）。pyte 回滚含 `⏺ todo_write`、`⏺ create_goal`、`⏺ get_goal` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_139` |
+| AC-UI-140 | F-UI-039 | 退出后正文仍在 | 接上一次提交，`/quit` 直接退出且进程码为 0。退出后的 pyte 回滚仍含那句用户正文和上述三条回执。不发送滚轮、拖选或右键 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_140` |
+| AC-UI-141 | F-UI-045 | 四个任务回执上屏 | `--config` 的 `caller_overlay` 替换 `agent-team` 且 `defaultEnabled` 为 true。人提交一句。假模型再调用 `team_task_create`、`team_task_get`、`team_task_list`，以及对返回标识的合法 `claim` 形式 `team_task_update`。回滚含这四个 `⏺ <名>`，回执正文含 `task-` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_141` |
 | AC-UI-142 | F-UI-041 | `/tasks` 没有任务编号 | 主屏幕已有含 `task-` 的任务回执后提交 `/tasks`。任务 Pop 不出现 `task-`；没有 Job 时仍是现有的没有活任务说明 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_142` |
 | AC-UI-143 | F-UI-042 | 同一数据目录只读 | TUI 写下会话并退出。从该 `DSH_LUA_HOME/projects` 取出项目与根会话，运行安装版 `dsh-lua history show`。输出含刚才的用户正文，且 CLI 不新增会话目录。TUI 进程的导入钩子拒绝 `dsh_lua.channels.cli`，CLI 进程拒绝 `dsh_lua.channels.tui`，读取仍然成功 | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_143` |
 | AC-UI-144 | F-UI-043 | 没有 `/team` | 真实 PTY 打开 `/help`，再输入斜杠前缀。帮助与候选文本都不含 `/team` | `tests/e2e/test_tui_planning_e2e.py` | `test_ac_ui_144` |
@@ -270,6 +302,11 @@ PTY 写法沿用 `tests/integration/test_tui_scrollback.py`：`pty.openpty`、�
 | 2026-12-02 | AC-UI-001–096 | 团队总装后主会话独立通过 | UI官方门禁96/96、0失联、0幽灵后，9个产品文件154项参数化用例全部通过、0skip、93.02秒；包含真实安装命令PTY模型入场／取消、斜杠命令、流式首帧、退出确认／取消、SIGTERM及termios恢复，原29项要求迁移到新交互仍保留 |
 | 2026-12-02 | AC-UI-066–069 | 程序约束通过，最终视觉待用户确认 | 主会话逐图检查空闲／候选／审批／运行／窄屏，已返工默认大框、参数主次、小屏盲确认；截图路径见本轮交付证据，F-UI-024仍×，不冒称用户审美已通过 |
 | 2026-12-03 | 现行AC-UI-001–133，退役编号未执行 | 集成197项通过，单测91项通过 | 项目`.venv`重装当前非全屏wheel后，`DSH_LUA_TUI_EXECUTABLE`指向该环境的`dsh-lua-tui`。集成117.19秒、单测11.52秒、0失败。官方UI门禁133/133。F-UI-034的滚轮、拖选、右键未做人工核验，不记通过 |
+| 2026-12-10 | AC-UI-085、AC-UI-087 | 通过 | wheel SHA256 `0adc5ebccabcb21e4e60a42d435cef30fdd377a887d3b011e1754c632e02280a`。`/tmp/dsh-lua-verify-ui008` 上 AC-UI-085、086、087、088、089、094 通过。默认只读不占底栏，工作区可写为 `⏵⏵ accept edits on`，窄屏危险模式保留 `⏵⏵` |
+| 2026-12-10 | AC-UI-097–099、102–104、148–150 | 通过 | wheel SHA256 `17dc874b9d144df59029490d0016216913c50abc9015a869c6f676f03b5411d5`。成功行是 `✻ Worked for`。工具块是 `Exit code`，标准输出无标题，标准错误无标题。PTY 上 diff 颜色仍在 |
+| 2026-12-10 | AC-UI-019、104、149、152 | 通过 | wheel SHA256 `82eb45da77841c157c3f423a7aa1c272aaa950ee90a89e97ac2458c693b0d9cd`。工具 SGR 画成红色和真彩色。清屏与 OSC 仍丢掉。助手正文里的控制序列仍不出现 |
+| 2026-12-10 | AC-UI-153 | 通过 | wheel SHA256 `d82a555a4ad6f3aaa9a4e76dba842721adba75bd79b66d5c87f253f9bf165566`。只读下 shift+tab 后底栏为 `⏵⏵ accept edits on`，应用、文件工具和 Shell 天花板都是 `workspace-write`。tab 不改档 |
+| 2026-12-10 | AC-UI-089、154、155 | 通过 | wheel SHA256 `86ef914b7e210f03d778752bc6aa1ce09cd83520e04d331e883fa5c05651cde6`。未传命令时刷新不启动外部进程。传入命令后底栏同时有 `accept edits` 和命令打印的 `workspace-write`。非初始技能附件打印 `2 skills available`，初始计数不出现 |
 
 ## 新设计追溯结果
 

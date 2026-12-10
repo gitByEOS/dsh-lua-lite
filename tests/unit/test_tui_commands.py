@@ -1,10 +1,15 @@
 """命令和Pop内部路由验证，不代替产品入口验收。"""
 
 import asyncio
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
 from dsh_lua import ApplicationError, ApplicationSpec
+from dsh_lua.channels.tui.app import TuiApp
 from dsh_lua.channels.tui.controller import TuiController
 
 
@@ -41,6 +46,8 @@ class FakeApplication:
             return {"events": self.events, "next_" + key: max([item.get("seq", 0) for item in self.events] or [payload.get(key, 0)])}
         if operation == "list_questions":
             raise ApplicationError("unknown_application_operation")
+        if operation == "model_selection":
+            return None
         raise AssertionError(operation)
 
     async def get_approval(self, request_id):
@@ -88,6 +95,20 @@ def test_text_classification_and_escape_preserve_original():
     for text in ("普通\n文本", "  //help\n正文"):
         assert run(value.execute_command(text)).kind == "submitted"
     assert submitted == ["普通\n文本", "  /help\n正文"]
+
+
+def test_command_row_keeps_the_description_on_one_line():
+    from rich.cells import cell_len
+
+    from dsh_lua.channels.tui.commands import CommandCandidate
+    from dsh_lua.channels.tui.screen import command_text
+
+    item = CommandCandidate("/switch-chat", "当用户需要切换会话并交接" * 8, "可用")
+    text = command_text([item], 0, 24, "/")
+    lines = text.plain.split("\n")
+    assert len(lines) == 2 and lines[1].startswith("› /switch-chat")
+    assert all(cell_len(line) <= 24 for line in lines)
+    assert "#bce4ff" in [str(span.style) for span in text.spans]
 
 
 def test_candidates_are_fuzzy_read_only_and_registry_matches_help():
@@ -220,23 +241,15 @@ def test_ask_groups_approvals_and_unavailable_questions_and_rechecks_expiry():
     assert not any(operation == "respond_approval" for operation, _ in value.app.calls)
 
 
-def test_quit_is_only_intent_until_confirmed_and_cannot_be_reused():
+def test_quit_releases_without_a_confirmation_popup():
     value = controller()
     closed = []
     async def close():
         closed.append(True)
     value.close = close
-    popup = run(value.execute_command("/quit")).payload
-    assert popup.kind == "quit_confirm" and closed == []
-    assert [item.id for item in popup.details["actions"]] == ["cancel", "confirm"]
-    cancelled = run(value.perform_popup("cancel", popup.target))
-    assert cancelled.kind == "popup" and cancelled.payload.kind == "closed" and closed == []
-    assert run(value.perform_popup("confirm", popup.target)).kind == "error"
-    popup = run(value.execute_command("/quit")).payload
-    assert run(value.perform_popup("confirm", {"token": "forged"})).kind == "error"
-    assert run(value.perform_popup("confirm", popup.target)).kind == "quit"
+    result = run(value.execute_command("/quit"))
+    assert result.kind == "quit" and result.payload is None and result.message == "资源已释放"
     assert closed == [True]
-    assert run(value.perform_popup("confirm", popup.target)).kind == "error"
 
 
 def test_ask_still_finds_questions_after_new_context():
@@ -283,4 +296,141 @@ def test_question_answers_only_call_question_service_and_invalid_answers_can_ret
         assert len(attempts) == 2
         assert all(set(item) == {"request_id", "answers"} for item in attempts)
         assert value.app.calls == []
+    run(case())
+
+
+class _SessionPages:
+    def __init__(self):
+        self.asked = []
+
+    async def invoke(self, operation, payload):
+        if operation == "list_sessions":
+            return {"sessions": [
+                {"session_id": "root", "root_session_id": "root", "depth": 0},
+                {"session_id": "plain", "root_session_id": "plain", "depth": 0},
+                {"session_id": "child", "root_session_id": "root", "depth": 1},
+            ]}
+        if operation == "read_tree_events":
+            return {"events": [], "next_after_event_id": payload.get("after_event_id", 0)}
+        if operation == "model_selection":
+            self.asked.append(payload["session_id"])
+            if payload["session_id"] == "plain":
+                return None
+            return {"provider": "网关", "model": "session-model", "reasoning_effort": "high"}
+        if operation == "read_events":
+            after = payload["after_seq"]
+            if payload["session_id"] == "plain":
+                return {"events": [{"kind": "user", "seq": 1}], "next_after_seq": 1}
+            if after == 0:
+                return {"events": [{"kind": "model_input", "event_id": 1, "seq": index} for index in range(1, 101)],
+                        "next_after_seq": 100}
+            return {"events": [
+                {"kind": "model_input", "event_id": 9, "seq": 101, "purpose": "reply"},
+                {"kind": "model_input", "event_id": 10, "seq": 102, "purpose": "compaction"},
+            ], "next_after_seq": 102}
+        raise AssertionError(operation)
+
+
+def test_ac_ui_156():
+    transport = SimpleNamespace(request_options={"model": "startup", "provider": "local", "effort": "low", "max_context": 8000})
+    pages = _SessionPages()
+    value = TuiController(ApplicationSpec(profile="backend", project_home=Path("/tmp"), model_transport=transport), project_id="project")
+    value.app = pages
+    value.state.select("root")
+
+    async def case():
+        refused = await value.resume_session("child")
+        assert refused.kind == "error"
+        assert value.session_route is None
+        assert (await value.resume_session("root")).kind == "resumed"
+        assert value.session_route == {"model": "session-model", "provider": "网关", "reasoning_effort": "high"}
+        assert transport.request_options["model"] == "startup"
+        value.new_session()
+        assert value.session_route is None
+        assert (await value.resume_session("plain")).kind == "resumed"
+        assert value.session_route is None
+        assert (await value.resume_session("root")).kind == "resumed"
+        with create_pipe_input() as pipe:
+            screen = TuiApp(value, input=pipe, output=DummyOutput())
+            shown = screen.status_text(80).plain
+        assert "session-model" in shown
+        assert "secret" not in shown
+        assert pages.asked == ["root", "plain", "root"]
+        history = TuiController(ApplicationSpec(profile="history", project_home=Path("/tmp"), model_transport=transport), project_id="project")
+        history.app = _SessionPages()
+        await history.select("root")
+        assert (await history.resume_session("root")).kind == "error"
+        assert transport.request_options["model"] == "startup"
+
+    run(case())
+
+
+def test_ac_ui_157():
+    class Pages:
+        async def invoke(self, operation, payload):
+            if operation == "list_sessions":
+                return {"sessions": [{"session_id": "root", "root_session_id": "root", "depth": 0}]}
+            if operation == "read_tree_events":
+                after = payload["after_event_id"]
+                if after == 0:
+                    events = [{"kind": "step_end", "event_id": index, "seq": index, "session_id": "root", "turn_id": "old"}
+                              for index in range(1, 101)]
+                    events[0] = {"kind": "accepted", "event_id": 1, "seq": 1, "session_id": "root", "turn_id": "old"}
+                    return {"events": events, "next_after_event_id": 100}
+                if after == 100:
+                    return {"events": [
+                        {"kind": "terminal", "event_id": 101, "seq": 101, "session_id": "root", "turn_id": "old", "state": "failed"},
+                        {"kind": "accepted", "event_id": 102, "seq": 102, "session_id": "root", "turn_id": "new"},
+                        {"kind": "terminal", "event_id": 103, "seq": 103, "session_id": "root", "turn_id": "new", "state": "succeeded"},
+                    ], "next_after_event_id": 103}
+                return {"events": [], "next_after_event_id": after}
+            if operation == "read_events":
+                return {"events": [], "next_after_seq": payload.get("after_seq", 0)}
+            if operation == "model_selection":
+                return None
+            raise AssertionError(operation)
+
+    async def case():
+        value = TuiController(ApplicationSpec(profile="backend", project_home=Path("/tmp")), project_id="project")
+        value.app = Pages()
+        assert (await value.resume_session("root")).kind == "resumed"
+        assert value.state.turn_state == "succeeded"
+        assert value.state.history_cursor == 103
+        assert value.state.current_turns.get("root") is None
+        viewed = TuiController(ApplicationSpec(profile="history"), project_id="project")
+        viewed.app = Pages()
+        await viewed.select("root")
+        assert viewed.state.turn_state == "running"
+        assert viewed.state.history_cursor == 100
+
+    run(case())
+
+
+def test_ac_ui_158():
+    class App:
+        def __init__(self):
+            self.calls = []
+
+        async def invoke(self, operation, payload):
+            self.calls.append((operation, dict(payload)))
+            if operation == "select_model" and payload["model"] == "gpt-6.2-astra":
+                return {"provider": payload["provider"], "model": payload["model"]}
+            if operation == "list_sessions":
+                return {"sessions": [{"session_id": "root", "root_session_id": "root", "depth": 0}]}
+            raise AssertionError(operation)
+
+    async def case():
+        transport = SimpleNamespace(request_options={"model": "startup", "provider": "Responses", "effort": "low"})
+        value = TuiController(ApplicationSpec(profile="backend", model_transport=transport), project_id="project")
+        value.app = App()
+        value.state.select("root")
+        assert (await value.execute_command("/model")).kind == "error"
+        selected = await value.execute_command("/model gpt-6.2-astra")
+        assert selected.kind == "model"
+        assert value.session_route == {"model": "gpt-6.2-astra", "provider": "Responses"}
+        assert value.app.calls == [("select_model", {"session_id": "root", "provider": "Responses", "model": "gpt-6.2-astra"})]
+        assert transport.request_options["model"] == "startup"
+        value.new_session()
+        assert value.session_route is None
+
     run(case())

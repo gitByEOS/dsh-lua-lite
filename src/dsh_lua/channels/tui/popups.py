@@ -70,9 +70,6 @@ class PopupManager:
                  "is_child": state.is_child, "is_history": state.is_history}
         if kind == "help":
             return self._help()
-        if kind in {"quit", "quit_confirm"}:
-            return self._popup("quit_confirm", "确认退出", lines=("退出将关闭本应用拥有的执行、后台任务与资源", "返回不会停止任何执行"),
-                               actions=(PopItem("cancel", "继续对话"), PopItem("confirm", "确认退出")), data=scope)
         if kind == "tasks":
             return await self._tasks(scope, target)
         if kind == "agents":
@@ -293,13 +290,6 @@ class PopupManager:
             return CommandResult("popup", await self._select(binding, payload))
         if action == "back":
             return CommandResult("popup", await self._back(binding))
-        if kind == "quit_confirm" and action == "cancel":
-            self._bindings.pop(token)
-            return CommandResult("popup", PopData("closed", "继续对话"), "已取消退出")
-        if kind == "quit_confirm" and action == "confirm":
-            self._bindings.pop(token)
-            await self.controller.close()
-            return CommandResult("quit", message="资源已释放")
         if kind in {"task_detail", "task_stop_confirm"}:
             return await self._task_action(token, binding, action)
         if kind == "history_detail":

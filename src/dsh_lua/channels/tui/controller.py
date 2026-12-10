@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import AsyncExitStack
+from dataclasses import replace
 
 from dsh_lua import ApplicationError, ApplicationSpec, RunInput, open_application
 from dsh_lua.channels.tui.state import TuiState
@@ -33,9 +34,22 @@ class TuiController:
         self.on_change = lambda: None
         self.status_code = 0
         self.permission_options = {}
+        self.session_route = None
 
     def changed(self):
         self.on_change()
+
+    def cycle_permission(self):
+        """在已有三档间循环。历史和子会话不改授权。"""
+        if self.app is None or self.is_read_only:
+            return None
+        modes = ("read-only", "workspace-write", "danger-full-access")
+        current = self.app._permission_mode
+        mode = modes[(modes.index(current) + 1) % len(modes)] if current in modes else modes[0]
+        self.app.set_permission_mode(mode)
+        self.spec = replace(self.spec, permission_mode=mode)
+        self.permission_options = {**self.permission_options, "permission_mode": mode}
+        return mode
 
     @property
     def is_read_only(self):
@@ -48,6 +62,8 @@ class TuiController:
             return "只读历史模式不可执行"
         if name == "/stop" and (self.state.is_child or not self.state.current_turns.get(self.state.session_id)):
             return "当前没有可停止的根轮次"
+        if name == "/model" and (self.state.is_history or self.state.is_child or not self.state.session_id):
+            return "当前没有可切换模型的根会话"
         if name in {"/new", "/resume"} and self._is_submitting:
             return "正在提交，请稍后重试"
         return "可用"
@@ -78,8 +94,16 @@ class TuiController:
             return CommandResult("new", message="已准备新对话，原会话继续执行")
         if intent.name == "/stop":
             return await self._stop_bound(session, turn)
+        if intent.name == "/model":
+            return await self.select_model(intent.argument)
         if intent.name == "/resume" and intent.argument:
             return await self.resume_session(intent.argument)
+        if intent.name == "/quit":
+            try:
+                await self.close()
+            except ApplicationError:
+                return CommandResult("error", message=self.state.notice)
+            return CommandResult("quit", message="资源已释放")
         popup = await self.open_popup(intent.name[1:], intent.argument)
         return CommandResult("popup", popup)
 
@@ -113,7 +137,9 @@ class TuiController:
         if self.project_id is None:
             self.project_id = (await self.app.invoke("project_info", {}))["project_id"]
         if self.initial_session:
-            await self.select(self.initial_session)
+            await self.select(self.initial_session, until_latest=True)
+            if self.state.session_id == self.initial_session and not self.state.is_history and not self.state.is_child:
+                await self._restore_model(self.initial_session)
         self.changed()
 
     async def sessions(self):
@@ -129,12 +155,52 @@ class TuiController:
             return self._command_error("无法找到本项目的会话，请从 /resume 列表选择")
         if header.get("depth", 0) > 0:
             return self._command_error("无法继续子会话，请选择所属根对话")
-        await self.select(session_id)
+        await self.select(session_id, until_latest=True)
         if self.state.session_id != session_id:
             raise ApplicationError("view_superseded")
+        await self._restore_model(session_id)
         return CommandResult("resumed", message="已准备继续；输入消息后发送")
 
-    async def select(self, session_id):
+    async def _restore_model(self, session_id):
+        """只读查看和子会话不改显示。没有记下模型时继续显示启动时确认的模型。"""
+        if self.state.is_history or self.state.is_child or self.state.session_id != session_id:
+            return
+        try:
+            route = await self.app.invoke("model_selection", {"session_id": session_id})
+        except ApplicationError:
+            route = None
+        self.session_route = self._public_route(route)
+
+    async def select_model(self, model):
+        """记下当前根的下一次模型。相同选择不重复写。不发送这一轮。"""
+        if self.state.is_history or self.state.is_child or not self.state.session_id:
+            return self._command_error("当前没有可切换模型的根会话")
+        if not isinstance(model, str) or not model.strip():
+            return self._command_error("请写明模型名")
+        options = getattr(self.spec.model_transport, "request_options", None)
+        provider = options.get("provider") if isinstance(options, dict) else None
+        if not isinstance(provider, str) or not provider.strip():
+            provider = "Responses"
+        route = await self.app.invoke("select_model", {"session_id": self.state.session_id, "provider": provider, "model": model})
+        self.session_route = self._public_route(route)
+        self.state.notice = "已记下模型，下一条消息开始使用"
+        self.changed()
+        return CommandResult("model", self.session_route, self.state.notice)
+
+    def _public_route(self, route):
+        if not isinstance(route, dict):
+            return None
+        model = route.get("model")
+        if not isinstance(model, str) or not model.strip():
+            return None
+        kept = {"model": model}
+        for key in ("provider", "reasoning_effort"):
+            value = route.get(key)
+            if isinstance(value, str) and value.strip():
+                kept[key] = value
+        return kept
+
+    async def select(self, session_id, *, until_latest=False):
         if self._is_submitting or self._closing:
             return
         self._view_generation += 1
@@ -150,6 +216,8 @@ class TuiController:
         self.state.select(session_id, root_session_id=header["root_session_id"], is_child=header.get("depth", 0) > 0)
         self.state.draft = self._drafts.get(session_id, "")
         await self.next_page()
+        if until_latest:
+            await self._follow_to_latest(generation)
         if generation != self._view_generation:
             return
         for frame in self._latest_frames.get(header["root_session_id"], {}).values():
@@ -166,6 +234,7 @@ class TuiController:
         self._is_viewing_history = False
         self.state.select(None)
         self.state.draft = self._drafts.get(None, "")
+        self.session_route = None
         self.state.notice = "新对话"
         self.changed()
 
@@ -190,6 +259,14 @@ class TuiController:
         self.state.history_cursor = max(self.state.history_cursor, page["next_" + cursor_key])
         self.state.notice = f"已读取 {len(page['events'])} 条记录；下一页继续"
         self.changed()
+
+    async def _follow_to_latest(self, generation):
+        """续会话要落到结尾。历史查看仍停在第一页，由下一条命令继续翻。"""
+        while generation == self._view_generation:
+            before = self.state.history_cursor
+            await self.next_page()
+            if self.state.history_cursor == before:
+                return
 
     async def submit(self, text):
         if self._is_submitting or self._closing:

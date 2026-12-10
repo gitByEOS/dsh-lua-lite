@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+import json
 import time
 
 from prompt_toolkit.document import Document
@@ -18,7 +19,7 @@ from dsh_lua.channels.tui.terminal import TerminalBand
 
 
 class TuiApp:
-    def __init__(self, controller, *, input=None, output=None):
+    def __init__(self, controller, *, input=None, output=None, statusline_command=None):
         self.controller = controller
         self.ready = asyncio.Event()
         self.exit_status = 0
@@ -42,6 +43,10 @@ class TuiApp:
         self._rendered_session = controller.state.session_id
         self._has_rendered_context = False
         self._started_at = time.monotonic()
+        self._statusline_command = statusline_command.strip() if isinstance(statusline_command, str) and statusline_command.strip() else None
+        self._statusline_output = None
+        self._statusline_task = None
+        self._statusline_at = 0.0
         options = getattr(controller.spec.model_transport, "request_options", {})
         self._model_info = {key: options[key] for key in ("model", "provider", "effort", "max_context") if key in options}
         self._model_info.update(permission_mode=controller.spec.permission_mode, approval_policy=controller.spec.approval_policy,
@@ -50,7 +55,7 @@ class TuiApp:
             self._model_info["max_context"] = controller.spec.max_context
         self.band = TerminalBand(self.panel_text, self.status_text, self.hint_text, self._on_key, self._input_changed,
                                  input=input, output=output)
-        self.printer = FactPrinter(self.band.print_above)
+        self.printer = FactPrinter(self.band.print_above, lambda: self.band.width)
         controller.on_change = self._changed
         controller.state.on_fact = self._fact
 
@@ -108,6 +113,10 @@ class TuiApp:
                 await self.printer.drain()
             except Exception:
                 self.exit_status = 1
+            if self._statusline_task is not None:
+                self._statusline_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await self._statusline_task
             for task in tuple(self._tasks):
                 task.cancel()
             if self._tasks:
@@ -124,20 +133,44 @@ class TuiApp:
             if self.band.application.is_running:
                 self.ready.set()
             await asyncio.sleep(theme.ANIMATION_INTERVAL)
+            self._schedule_statusline()
             if self.printer.issue is not None:
                 self.controller.state.notice = "正文打印失败，正在安全退出"
                 self.exit_status = 1
                 self.request_close()
                 return
-            self.band.invalidate()
+            if self._needs_pulse():
+                self.band.invalidate()
             if int((time.monotonic() - self._started_at) / theme.ANIMATION_INTERVAL) % 5 == 0:
+                before = self._work_stamp()
                 try:
                     await self.controller.refresh_work()
                 except ApplicationError:
                     if self._view_state == "ready":
                         raise
                     return
-                self._changed()
+                if self._work_stamp() != before:
+                    self._changed()
+
+    def _needs_pulse(self):
+        """只有运行、停止或待答复时才重画，空闲底带停在原地。"""
+        state = self.controller.state
+        if state.turn_state in {"running", "stopping"} or state.approvals or state.questions:
+            return True
+        active = {"queued", "running", "stopping", "scheduled", "pending"}
+        return any(item.get("depth") and item.get("state") in active for item in state.agents.values())
+
+    def _work_stamp(self):
+        state = self.controller.state
+        agents = tuple(sorted(
+            (sid, item.get("state"), item.get("name"), item.get("depth"))
+            for sid, item in state.agents.items()
+        ))
+        jobs = []
+        for key, job in state.jobs.items():
+            mark = job.get("state") if isinstance(job, dict) else job
+            jobs.append((key, mark))
+        return agents, tuple(sorted(jobs, key=repr))
 
     def _changed(self):
         if self._view_state != "ready":
@@ -162,12 +195,82 @@ class TuiApp:
                                 visible_rows=max(1, height - 1))
         rows = work_summary(self.controller.state, time.monotonic() - self._started_at)
         for frame in self.controller.state.previews.values():
-            label = "助手预览" if frame["session_id"] == self.controller.state.session_id else "子代理预览 " + frame["session_id"][:8]
-            rows.append(Text(label + "：" + safe_text(frame["text"]), style=theme.TEXT))
+            mark = theme.REPLY_MARK
+            prefix = mark + " " if frame["session_id"] == self.controller.state.session_id else mark + " " + frame["session_id"][:8] + " "
+            rows.append(Text(prefix + safe_text(frame["text"]), style=theme.MUTED))
         return Text("\n").join(rows)
 
+    def _shown_model(self):
+        """没有会话选择时显示启动模型。续上或 /model 之后显示该会话记下的模型。"""
+        info = dict(self._model_info)
+        options = getattr(self.controller.spec.model_transport, "request_options", None)
+        if isinstance(options, dict):
+            for key in ("model", "provider", "effort", "max_context"):
+                if key in options:
+                    info[key] = options[key]
+        route = getattr(self.controller, "session_route", None)
+        if isinstance(route, dict) and isinstance(route.get("model"), str) and route["model"].strip():
+            info["model"] = route["model"]
+            if isinstance(route.get("provider"), str):
+                info["provider"] = route["provider"]
+            if isinstance(route.get("reasoning_effort"), str):
+                info["effort"] = route["reasoning_effort"]
+        return info
+
     def status_text(self, width):
-        return build_statusline(self.controller.state, self._model_info, width, uptime_s=time.monotonic() - self._started_at)
+        built = build_statusline(self.controller.state, self._shown_model(), width, uptime_s=time.monotonic() - self._started_at)
+        output = self._statusline_output
+        if not self._statusline_command or not output:
+            return built
+        if not built.plain:
+            result = Text(output, style=theme.TEXT)
+        else:
+            result = built.copy()
+            result.append(" · " + output, style=theme.TEXT)
+        result.truncate(width)
+        return result
+
+    def _schedule_statusline(self):
+        """未配置不启动进程。已配置按 300ms 防抖执行。"""
+        command = self._statusline_command
+        if not command:
+            return
+        task = self._statusline_task
+        if task is not None and not task.done():
+            return
+        now = time.monotonic()
+        if now - self._statusline_at < 0.3:
+            return
+        self._statusline_at = now
+        self._statusline_task = asyncio.create_task(self._run_statusline(command))
+
+    async def _run_statusline(self, command):
+        payload = json.dumps({
+            "model": self._shown_model().get("model"),
+            "permission_mode": self._model_info.get("permission_mode"),
+            "workspace": str(self.controller.spec.workspace or ""),
+        }, ensure_ascii=False).encode()
+        process = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "sh", "-c", command,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            stdout, _ = await asyncio.wait_for(process.communicate(payload), 1)
+        except asyncio.CancelledError:
+            await _stop_process(process)
+            raise
+        except (OSError, asyncio.TimeoutError):
+            await _stop_process(process)
+            return
+        line = next((item.strip() for item in stdout.decode(errors="replace").splitlines() if item.strip()), "")
+        text = safe_text(line).strip()
+        if text and text != self._statusline_output:
+            self._statusline_output = text
+            if self._view_state == "ready":
+                self.band.invalidate()
 
     def hint_text(self):
         notice = safe_text(self.controller.state.notice)
@@ -186,7 +289,7 @@ class TuiApp:
             return "有待答复请求 · /ask查看 · Ctrl+C只停止当前轮"
         if self.controller.is_read_only:
             return "只读查看 · /history浏览 · /resume继续根对话"
-        return "Enter发送 · Ctrl+J换行 · /查看命令 · 鼠标操作由终端处理"
+        return ""
 
     def _input_changed(self):
         if self._is_loading or self._view_state != "ready":
@@ -228,6 +331,10 @@ class TuiApp:
             return self._choose(-1 if key == "up" else 1)
         elif key == "tab":
             self._complete()
+        elif key == "s-tab":
+            mode = self.controller.cycle_permission()
+            if mode is not None:
+                self._model_info["permission_mode"] = mode
         elif key == "space":
             return self._toggle_option()
         elif key in {"pageup", "pagedown"}:
@@ -475,3 +582,11 @@ class TuiApp:
             self.exit_status = 1
         if self.band.application.is_running and not self.band.application.is_done:
             self.band.application.exit(result=self.exit_status)
+
+
+async def _stop_process(process):
+    if process is None or process.returncode is not None:
+        return
+    process.kill()
+    with suppress(ProcessLookupError):
+        await process.wait()

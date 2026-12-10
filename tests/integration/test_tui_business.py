@@ -279,8 +279,7 @@ async def test_ac_ui_016(tmp_path):
         await entered.wait()
         backend = controller.app
         await send(app, "/quit")
-        assert app.pop.data.kind == "quit_confirm"
-        await press(pipe, "\x1b[B\r")
+        assert app.pop is None
         await reached(lambda: controller.state.mode == "closed")
     with pytest.raises(ApplicationError, match="application_closed"):
         await backend.start_turn(RunInput("禁止新执行"))
@@ -296,7 +295,6 @@ async def test_ac_ui_017(tmp_path, monkeypatch):
     async with interface(tmp_path) as (app, pipe, controller):
         monkeypatch.setattr(ShellProcesses, "aclose", fail)
         await send(app, "/quit")
-        await press(pipe, "\x1b[B\r")
         await reached(lambda: controller.state.mode == "closed")
         assert controller.status_code == 1
         assert "释放" in controller.state.notice
@@ -520,8 +518,8 @@ async def test_ac_ui_035(tmp_path):
             rows = [line for line in panel.splitlines() if line.startswith(("› /", "  /"))]
             assert len(rows) <= 8
             if prefix == "/":
-                assert len(candidates) == 9 and len(rows) == 8
-        assert len(COMMANDS) == 9
+                assert len(candidates) == 10 and len(rows) == 8
+        assert len(COMMANDS) == 10
 
 
 @bounded
@@ -1163,9 +1161,9 @@ async def test_ac_ui_087(tmp_path, width):
     async with usage_case(tmp_path, model="中文模型界面宽字符" * 8, provider="中文连接标签" * 8,
                           permission_mode="danger-full-access") as (app, pipe, controller, requests):
         rendered = plain(app.status_text(width))
-        assert cell_len(rendered) <= width and "\n" not in rendered
+        assert all(cell_len(row) <= width for row in rendered.split("\n"))
         if width >= 40:
-            assert "危险" in rendered
+            assert "⏵⏵" in rendered
         if width == 300:
             assert "应用" not in rendered and "中文连接标签" not in rendered
         assert requests == []
@@ -1214,7 +1212,7 @@ async def test_ac_ui_090(tmp_path):
         await finish_usage(app, controller)
         line = plain(app.status_text(180))
         assert controller.state.model_usage is None
-        assert "用量 —" in line and "0%" not in line and "░" not in line
+        assert "用量" not in line and "0%" not in line and "░" not in line
         assert "真实计量正文" in printed(app)
 
 
@@ -1239,7 +1237,7 @@ async def test_ac_ui_092(tmp_path, cached):
         output = next(event for event in controller.state.events if event["kind"] == "model_output")
         assert output["usage"]["input_tokens"] == 64 and output["usage"]["input_includes_cache"] is True
         assert output["usage"].get("cache_read_input_tokens") == cached
-        assert "50% · 64/128" in plain(app.status_text(180))
+        assert "50% · 128" in plain(app.status_text(180)) and "64 tokens" in plain(app.status_text(180))
         assert "真实计量正文" in printed(app)
 
 
@@ -1262,7 +1260,7 @@ async def test_ac_ui_093(tmp_path):
             await reached(lambda: any(event["kind"] == "model_output" for event in controller._latest_frames.get(old_session, {}).values()))
             assert controller.state.session_id is None and controller.state.model_usage is None
             line = plain(app.status_text(180))
-            assert "99%" not in line and "用量 —" in line
+            assert "99%" not in line and "用量" not in line and "%" not in line
         finally:
             release.set()
 
@@ -1272,14 +1270,12 @@ async def test_ac_ui_094(tmp_path):
     async with usage_case(tmp_path) as (app, pipe, controller, requests):
         info = controller.spec.model_transport.request_options
         empty = build_statusline(controller.state, info, 200, uptime_s=120).plain
-        assert "应用 2m0s" in empty and "轮次" not in empty
+        assert "应用" not in empty and "轮次" not in empty
         await finish_usage(app, controller)
-        terminal = next(event for event in controller.state.events if event["kind"] == "terminal")
         first = build_statusline(controller.state, info, 200, uptime_s=120).plain
         second = build_statusline(controller.state, info, 200, uptime_s=180).plain
-        elapsed = int(terminal["elapsed_ms"] / 1000)
-        assert f"轮次 {elapsed}s" in first and f"轮次 {elapsed}s" in second
-        assert "应用 2m0s" in first and "应用 3m0s" in second
+        assert first == second
+        assert "应用" not in first and "轮次" not in first
 
 
 @pytest.mark.parametrize("used,color", [(0, "green"), (49, "green"), (50, "magenta"), (69, "magenta"),
@@ -1290,7 +1286,7 @@ async def test_ac_ui_095(tmp_path, used, color):
     async with usage_case(tmp_path, usage, maximum=100) as (app, pipe, controller, requests):
         await finish_usage(app, controller)
         result = build_statusline(controller.state, controller.spec.model_transport.request_options, 200)
-        assert f"{min(100, used)}% · {used}/100" in result.plain
+        assert f"{min(100, used)}% · 100" in result.plain and f"{used} tokens" in result.plain
         assert any(str(span.style) == color and "%" in result.plain[span.start:span.end] for span in result.spans)
         assert ("超限" in result.plain) == (used > 100)
         output = next(event for event in controller.state.events if event["kind"] == "model_output")
@@ -1300,20 +1296,20 @@ async def test_ac_ui_095(tmp_path, used, color):
 @bounded
 async def test_ac_ui_097(tmp_path):
     async with tool_case(tmp_path, arguments={"command": "printf '标准输出证据\\n'"}) as (app, pipe, controller):
-        assert "标准输出：\n标准输出证据" in printed(app)
+        assert "标准输出证据" in printed(app) and "标准输出：" not in printed(app)
 
 
 @bounded
 async def test_ac_ui_098(tmp_path):
     async with tool_case(tmp_path, arguments={"command": "printf '标准错误证据\\n' >&2"}) as (app, pipe, controller):
-        assert "标准错误：\n标准错误证据" in printed(app)
+        assert "\u200d标准错误证据" in printed(app)
 
 
 @bounded
 async def test_ac_ui_099(tmp_path):
     async with tool_case(tmp_path, arguments={"command": "printf '失败证据\\n' >&2; false"}) as (app, pipe, controller):
         result = next(event["result"] for event in controller.state.events if event["kind"] == "tool_result")
-        assert result["value"]["exit_code"] == 1 and "退出码：1" in printed(app)
+        assert result["value"]["exit_code"] == 1 and "Exit code 1" in printed(app)
 
 
 @bounded
@@ -1341,7 +1337,7 @@ async def test_ac_ui_102(tmp_path):
         root, project = controller.state.session_id, controller.project_id
     async with interface(tmp_path, profile="history", project_id=project, session_id=root) as (app, pipe, controller):
         await reached(lambda: "重开历史工具输出" in printed(app))
-        assert "标准输出：\n重开历史工具输出" in printed(app) and "printf" in printed(app)
+        assert "重开历史工具输出" in printed(app) and "printf" in printed(app) and "标准输出：" not in printed(app)
         assert controller.state.is_history
 
 
@@ -1349,7 +1345,7 @@ async def test_ac_ui_102(tmp_path):
 async def test_ac_ui_103(tmp_path):
     async with tool_case(tmp_path, arguments={"command": "printf '%05000d' 0"}) as (app, pipe, controller):
         text = printed(app)
-        assert "[结果过长，最多显示4096字符]" in text
+        assert "[output truncated to 4096 characters]" in text
         assert "0" * 4500 not in text and "0" * 100 in text
 
 
@@ -1358,10 +1354,24 @@ async def test_ac_ui_104(tmp_path):
     command = "printf '正常输出\\napi_key=secret-unique-value\\n\\033[2J'"
     async with tool_case(tmp_path, arguments={"command": command}) as (app, pipe, controller):
         text = printed(app)
-        assert "标准输出：\n正常输出" in text
+        assert "正常输出" in text and "标准输出：" not in text
         assert "secret-unique-value" not in text and "\x1b" not in text
         result = next(event["result"] for event in controller.state.events if event["kind"] == "tool_result")
         assert "secret-unique-value" in result["value"]["stdout"]
+
+
+@bounded
+async def test_ac_ui_151(tmp_path):
+    import hashlib
+    digest = hashlib.sha256("文件真实正文".encode()).hexdigest()
+    arguments = {"name": "read.txt", "old_text": "真实", "new_text": "改过", "expected_sha256": digest}
+    async with tool_case(tmp_path, "edit_file", arguments) as (app, pipe, controller):
+        event = next(item for item in controller.state.events if item["kind"] == "tool_result")
+        printed_text = printed(app)
+        assert event["result"]["state"] == "succeeded" and "@@" not in str(event["result"])
+        assert "@@" in event["patch"] and "-真实" in event["patch"] and "+改过" in event["patch"]
+        assert "⏺ edit_file(read.txt)" in printed_text and "-真实" in printed_text and "+改过" in printed_text
+        assert (tmp_path / "workspace" / "read.txt").read_text(encoding="utf-8") == "文件改过正文"
 
 
 @bounded
@@ -1547,3 +1557,25 @@ async def test_ac_ui_122(tmp_path, text):
         await send(app, text)
         assert app.band.buffer.text == text and controller.state.session_id is None and requests == []
         assert "参数" in controller.state.notice
+
+
+@bounded
+async def test_ac_ui_154(tmp_path):
+    import shlex
+    script = tmp_path / "statusline.py"
+    script.write_text("import json,sys\nprint(json.load(sys.stdin)['permission_mode'])\n", encoding="utf-8")
+    command = shlex.join([sys.executable, str(script)])
+    async with interface(tmp_path, permission_mode="workspace-write", statusline_command=command) as (app, pipe, controller):
+        await reached(lambda: "workspace-write" in plain(app.status_text(180)) and "accept edits" in plain(app.status_text(180)))
+        assert "Clash" not in plain(app.status_text(180))
+
+
+@bounded
+async def test_ac_ui_155(tmp_path):
+    async with interface(tmp_path) as (app, pipe, controller):
+        controller.state.select("skill-root")
+        controller.state.apply({"kind": "skill_listing", "session_id": "skill-root", "seq": 9100, "is_initial": True, "skill_count": 9})
+        controller.state.apply({"kind": "skill_listing", "session_id": "skill-root", "seq": 9101, "is_initial": False, "skill_count": 2})
+        await app.printer.drain()
+        assert "2 skills available" in printed(app)
+        assert "9 skills" not in printed(app)

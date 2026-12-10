@@ -61,7 +61,7 @@ class RecordingOutput(DummyOutput):
 
 @asynccontextmanager
 async def interface(tmp_path, model=None, *, profile="backend", project_id=None,
-                    session_id=None, size=(100, 30), controller=None, **options):
+                    session_id=None, size=(100, 30), controller=None, statusline_command=None, **options):
     workspace = tmp_path / "workspace"
     workspace.mkdir(exist_ok=True)
     controller = controller or TuiController(
@@ -69,7 +69,7 @@ async def interface(tmp_path, model=None, *, profile="backend", project_id=None,
                         project_home=tmp_path / "home", model_transport=model, **options),
         project_id=project_id, session_id=session_id)
     with create_pipe_input() as pipe:
-        app = TuiApp(controller, input=pipe, output=RecordingOutput(*size))
+        app = TuiApp(controller, input=pipe, output=RecordingOutput(*size), statusline_command=statusline_command)
         running = asyncio.create_task(app.run_async())
         ready = asyncio.create_task(app.ready.wait())
         try:
