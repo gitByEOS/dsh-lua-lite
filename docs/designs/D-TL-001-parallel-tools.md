@@ -18,12 +18,12 @@
 
 ```lua
 local revoke = ctx.tools:register(ctx, {
-    name = "preview_text",
-    description = "读取文本预览",
-    input_schema = { type = "object", properties = { path = { type = "string" } } },
-    executor = { module = "tools.preview", export = "run" },
+    name = "read_file",
+    description = "完整读取文本",
+    input_schema = { type = "object", properties = { name = { type = "string" } } },
+    executor = { module = "tools.workspace", export = "read" },
 })
-local descriptor = ctx.tools:get(ctx, "preview_text")
+local descriptor = ctx.tools:get(ctx, "read_file")
 local descriptors = ctx.tools:list(ctx)
 ```
 
@@ -41,13 +41,13 @@ local descriptors = ctx.tools:list(ctx)
 
 模型传输将服务端增量转换为正文或完整调用批次；Lua 才决定是否执行、进入下一模型步骤和提交结果。调用按原始 ID 串接；模型步骤默认可连续直到纯文本终态，`max_steps` 为正整数时在该步仍要调工具则失败。每批独立预算为 64 个调用，整批先校验 ID；第 65 个或重复 ID 在派发前拒绝。应用默认最多并行 10 个工具调用，可配置 1 至有符号 64 位最大值的整数；Lua 批次调度与宿主 worker 池读取同一容量，空出一个槽即推进下一项，不等待整组。同批写入前排空读取，写入结算后才推进后续读取；完成顺序不改变模型回传顺序。取消只回收所属调用占用的 worker，未派发项不再启动，不终止其他轮次的工作进程。
 
-worker 池在应用内常驻并复用 PID，每次调用独立创建 Lua state、模块环境与 `require` 缓存；成功结算保留进程，取消或异常回收该进程，不自动重试。工具源码由安装包与可信调用方 `ApplicationSpec.tool_modules` 合并后快照保存，每个应用持有独立代际，不读取工作区源码。逻辑模块名必须为 `tools.<Lua标识符>[.<标识符>...]`，源码为非空 UTF-8；描述符仍为 `{module, export}`，不增加授权声明。注册且获自定义策略显式许可的非文件工具可纯计算，宿主拒绝其任何文件能力；已知文件工具不能因缺授权降为 compute。Lua worker 通过带调用结算边界的受限 IPC 请求宿主原语；Python 独立核验模块、执行入口、调用绑定与文件能力。`preview_text` 读取工作区根的普通文本文件；`create_file` 仅在 `workspace-write` 权限下可用，在已存在的父目录下按工作区相对路径新建 UTF-8 文本文件，不跟随符号链接、不覆盖，也不访问隐藏段。HTML 只是验收样例。已发布文件不因轮次取消而撤回。两者不是持久 Shell 或图片附件能力。批次事实经 `session.commit` 落入项目 SQLite。
+worker 池在应用内常驻并复用 PID，每次调用独立创建 Lua state、模块环境与 `require` 缓存；成功结算保留进程，取消或异常回收该进程，不自动重试。工具源码由安装包与可信调用方 `ApplicationSpec.tool_modules` 合并后快照保存，每个应用持有独立代际，不读取工作区源码。逻辑模块名必须为 `tools.<Lua标识符>[.<标识符>...]`，源码为非空 UTF-8；描述符仍为 `{module, export}`，不增加授权声明。注册且获自定义策略显式许可的非文件工具可纯计算，宿主拒绝其任何文件能力；已知文件工具不能因缺授权降为 compute。Lua worker 通过带调用结算边界的受限 IPC 请求宿主原语；Python 独立核验模块、执行入口、调用绑定与文件能力。`read_file` 读取工作区内的普通文本文件；`create_file` 仅在 `workspace-write` 权限下可用，在已存在的父目录下按工作区相对路径新建 UTF-8 文本文件，不跟随符号链接、不覆盖，也不访问隐藏段。HTML 只是验收样例。已发布文件不因轮次取消而撤回。两者不是持久 Shell 或图片附件能力。批次事实经 `session.commit` 落入项目 SQLite。
 
 worker 就绪与每次执行分别设 10 秒期限，排队和同文件锁等待不计入执行期限；超时、协议错误或取消不重试调用。已发布写入发生后续异常时，交付已确认的发布结果并先回收未完成结算的进程，不把它归还空闲池。IPC 单帧上限为 1280 KiB，模块快照在打开时按同一上限校验。
 
 ### 完整读取与前置条件编辑
 
-`read_file(name)` 与 `preview_text(name)` 的 `name` 是工作区内相对路径，返回不截断的 UTF-8 正文；`read_file` 同时返回 `sha256`，大小上限沿用 256 KiB。路径按 `/` 分段，每段非空、不是 `.` 或 `..`、不以 `.` 开头，总长不超过 1024，最多 32 段。不接受绝对路径、反斜杠和控制字符。打开时逐段 `O_NOFOLLOW`，符号链接在任一段失败。仍拒绝非常规文件、多硬链接和读到一半发生变化的文件。
+`read_file(name)` 的 `name` 是工作区内相对路径，返回不截断的 UTF-8 正文和 `sha256`，大小上限沿用 256 KiB。路径按 `/` 分段，每段非空、不是 `.` 或 `..`、不以 `.` 开头，总长不超过 1024，最多 32 段。不接受绝对路径、反斜杠和控制字符。打开时逐段 `O_NOFOLLOW`，符号链接在任一段失败。仍拒绝非常规文件、多硬链接和读到一半发生变化的文件。
 
 `edit_file(name, old_text, new_text, expected_sha256)` 在独立 Lua worker 中先读当前正文、核对摘要，再执行一次唯一字面匹配替换；空旧文本、零匹配、重复匹配或无变化均拒绝，不自动替换全部项。模型从本轮读取结果取得摘要，宿主提交仍独立验证前置条件。新建、编辑和读图使用与 `read_file` 相同的相对路径。父目录必须已经存在，每一段都以 `O_NOFOLLOW` 打开。
 
@@ -103,6 +103,7 @@ local results = ctx.tools:run_batch(turn, model_calls)
 | 在共享 Lua state 里并发运行多个调用 | 隔离取消困难，回收一个失控调用可能牵连其他调用 |
 | 用一个许可池覆盖 Lua、模型和委派等待 | 并发饱和时父调用可能长期占住后代所需的许可 |
 | 无通用 Shell 时提供 `danger-full-access` | 本地没有原样 spawn 与绕过 `dir_fd` 的可观测差异。三态与审批的拆分见 [D-PM-001](D-PM-001-sandbox-presets.md) |
+| 单独提供截断到 200 字的 `preview_text` | 上游只有一个 `read`。本地这个工具从第一版就和 `read_file` 并存，模型几乎不调用 |
 
 ## 不变量与约束
 
@@ -119,3 +120,4 @@ local results = ctx.tools:run_batch(turn, model_calls)
 |---|---|---|
 | 2026-11-24 | 规划自审 | 用双调用屏障验收重叠，不靠休眠差值推断并行 |
 | 2026-11-27 | TASK-009 契约 | 默认并发 10、批预算 64、滚动派发、常驻 PID 与调用级 Lua 隔离；旧安装红测已复现，新安装 117 项及 41 子测试通过，55 个 AC 匹配；AC-TL-004 持久终态仍归 TASK-011 |
+| 2026-12-10 | 去掉 `preview_text` | 文本读取只留 `read_file` |

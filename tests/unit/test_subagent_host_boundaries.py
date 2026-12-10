@@ -216,8 +216,8 @@ async def test_task010_cancel_capability_wait_preserves_other_worker_and_lease(t
     applied = []
 
     def request(name):
-        return {"id": name, "name": "preview_text", "arguments": {"name": name},
-                "executor": {"module": "tools.workspace", "export": "preview"}}
+        return {"id": name, "name": "read_file", "arguments": {"name": name},
+                "executor": {"module": "tools.workspace", "export": "read"}}
 
     async def gate(self, transaction, call):
         if call["arguments"].get("name") == "queued":

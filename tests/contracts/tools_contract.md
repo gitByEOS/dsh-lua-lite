@@ -1,6 +1,6 @@
 # 验收契约：并行工具
 
-> 功能来源：[并行工具](../../docs/features/tools.md)；设计：[D-TL-001](../../docs/designs/D-TL-001-parallel-tools.md)、[D-TL-002](../../docs/designs/D-TL-002-error-code.md)
+> 功能来源：[并行工具](../../docs/features/tools.md)；设计：[D-TL-001](../../docs/designs/D-TL-001-parallel-tools.md)、[D-TL-002](../../docs/designs/D-TL-002-error-code.md)、[D-TL-003](../../docs/designs/D-TL-003-workspace-search.md)
 > 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`
 
 ## 验收清单
@@ -14,7 +14,7 @@
 | AC-TL-005 | F-TL-005 | 安装版后端可按名发现注册声明，拒绝同域重名并返回有序独立副本 | 用安装版 wheel 装配 Lua 探针；写入原声明及查询结果后再次查询，核对副本和重名错误 | `tests/integration/test_tools.py` | `test_ac_tl_005` |
 | AC-TL-006 | F-TL-005 | 隔离域不回落到根域，同名工具可各自注册 | 真实 Lua 5.4：为隔离域装配独立注册服务，与根域注册同名工具并核对可见范围 | `tests/integration/test_tools.py` | `test_ac_tl_006` |
 | AC-TL-007 | F-TL-006 | 撤销、激活失败和退场的注册不再可发现 | 真实 Lua 5.4：在启动、失败回收和挂起的清理过程中查询注册表，验证幂等撤销及重注册 | `tests/integration/test_tools.py` | `test_ac_tl_007` |
-| AC-TL-008 | F-TL-007 | 模型收到完整 UTF-8 正文与精确 SHA-256 | 安装版嵌入与真实 worker：读取超过预览长度的 Unicode 文件，核对模型收到的原文、摘要、零字节文件及只读范围 | `tests/integration/test_tools.py` | `test_ac_tl_008` |
+| AC-TL-008 | F-TL-007 | 模型收到完整 UTF-8 正文与精确 SHA-256，工具列表不含 `preview_text` | 安装版嵌入与真实 worker：读取较长 Unicode 文件，核对模型收到的原文、摘要、零字节文件、只读范围，以及工具列表没有 `preview_text` | `tests/integration/test_tools.py` | `test_ac_tl_008` |
 | AC-TL-009 | F-TL-008 | 先读后编辑仅替换唯一原文并原子保存 | 安装版嵌入与真实 worker：按读取摘要编辑已有文件，核对新内容、摘要、权限保留和无暂存残留 | `tests/integration/test_tools.py` | `test_ac_tl_009` |
 | AC-TL-010 | F-TL-008 | 无匹配、重复匹配、旧摘要和只读编辑不改原文件 | 安装版 worker：逐项注入失败条件及路径／链接对象，比较编辑前后字节 | `tests/integration/test_tools.py` | `test_ac_tl_010` |
 | AC-TL-011 | F-TL-008 | 同应用并发编辑及可检测外部变化不覆盖新内容 | 安装版 worker：两个相同摘要编辑并发、读取后外部改写或替换 inode，核对仅一次提交或冲突拒绝 | `tests/integration/test_tools.py` | `test_ac_tl_011` |
@@ -41,6 +41,10 @@
 | AC-TL-027 | F-TL-016 | 子目录相对路径读到原文与摘要；越界、隐藏、链接被拒绝 | 安装版 worker：写入子目录文本后读取，再逐项注入越界与链接路径 | `tests/integration/test_tools.py` | `test_ac_tl_027` |
 | AC-TL-028 | F-TL-017 | 同一相对路径可新建、编辑和读图；父目录不存在、绝对路径、`..`、隐藏段和符号链接被拒绝 | 工作区 worker：在已有子目录写入、改写和读取图片，再注入拒绝路径 | `tests/integration/test_tools.py` | `test_ac_tl_028` |
 | AC-TL-029 | F-TL-018 | 工具宿主失败时结果码等于 `ApplicationError.code`；未知异常为 `host_operation_failed` 加类名且不含异常文本 | 嵌入应用：一次已知错误和一次带密钥文本的未知异常，核对返回码、类名和文本缺失 | `tests/unit/test_application.py` | `test_ac_tl_029` |
+| AC-TL-030 | F-TL-019 | `glob` 列出工作区内匹配的普通文件；隐藏段、符号链接和 `..` 不出现 | 工作区 worker：写入子目录文件、隐藏文件和指向区外的符号链接后按模式列出 | `tests/integration/test_tools.py` | `test_ac_tl_030` |
+| AC-TL-031 | F-TL-019 | `grep` 返回匹配行的路径、行号和文本；符号链接另一侧的文本不出现 | 工作区 worker：在已有文本上查找一行，并确认区外符号链接内容不在结果里 | `tests/integration/test_tools.py` | `test_ac_tl_031` |
+| AC-TL-032 | F-TL-019 | 只读会话里模型调用 `glob` 和 `grep` 都得到成功结果 | 应用：默认只读回合由回环模型同批调用两者，核对路径和匹配行 | `tests/integration/test_tools.py` | `test_ac_tl_032` |
+| AC-TL-033 | F-TL-020 | `read_skill` 读到 `.dsh/skills` 的正文，同名时不读 `.agents/skills`，也不读 `.claude/skills`。符号链接和其他隐藏路径被拒绝 | 工作区 worker：写入两处技能、旧目录、符号链接和隐藏文件后调用 `read_skill` | `tests/integration/test_tools.py` | `test_ac_tl_033` |
 
 ## 本次控制工具验收
 
@@ -67,3 +71,8 @@ AC-TL-026：2026-12-04，独立非编辑uv wheel的真实worker／发信前后�
 | 2026-12-02 | AC-TL-012、014–025 | 公开展示变更后工具池回归通过 | 工具池与图片CLI节点30通过、15.14秒，`/tmp/dsh-lua-tui-feedback-tool-pool-final.log`；首次图片节点未设安装CLI入口而失败，显式DSH_LUA_EXECUTABLE绑定独立安装命令后复验，原断言不变 |
 | 2026-12-09 | AC-TL-027、AC-TL-028 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/integration/test_tools.py::test_ac_tl_027 tests/integration/test_tools.py::test_ac_tl_028` 通过。子目录读取仍拒绝越界和链接。新建、编辑、读图写入已有子目录。缺父目录、绝对路径、`..`、隐藏段和符号链接失败。未重跑安装包 |
 | 2026-12-09 | AC-TL-029 | 通过 | 可编辑环境 `tests/unit/test_application.py::ApplicationTests::test_ac_tl_029` 通过。`file_not_available` 原样返回。`RuntimeError` 为 `host_operation_failed` 加类名，结果不含异常文本。`test_ac_sa_020` 的工具结果带上同类名且不含密钥。未重跑安装包 |
+| 2026-12-09 | AC-TL-030、AC-TL-031 | 通过 | 可编辑环境 `pytest tests/integration/test_tools.py::test_ac_tl_030 tests/integration/test_tools.py::test_ac_tl_031` 通过。`**/*.lua` 只列出普通文件。`grep` 返回行号和文本，符号链接另一侧不出现。未重跑安装包 |
+| 2026-12-09 | AC-TL-032 | 通过 | 可编辑环境 `pytest tests/integration/test_tools.py::test_ac_tl_032` 通过。默认只读回合同批调用 `glob` 与 `grep`，路径和匹配行成功。4117 只读会话 `099f7944efee473bba98f81dab18cc92` 复验：`glob` 返回设计文件，`grep` 返回第 25 行。未重跑安装包 |
+| 2026-12-09 | AC-TL-033 | 通过 | `pytest tests/integration/test_tools.py::test_ac_tl_033 -q` 通过。`.claude/skills` 优先于同名 `.agents/skills`，符号链接和其他隐藏路径失败，应用回合把正文交回模型。未重跑安装包 |
+| 2026-12-10 | AC-TL-033 | 通过 | 可编辑环境 `pytest tests/integration/test_tools.py::test_ac_tl_033 -q` 通过。`.dsh/skills` 优先于同名 `.agents/skills`，`.claude/skills` 读不到。4117 运行 `bf7cced194a04983be3e069fd3b97fab` 在 `/tmp/rsi-skill-align` 读到 `.dsh/skills/demo/SKILL.md`，正文是对齐后的正文，退出码 0。未重跑安装包 |
+| 2026-12-10 | AC-TL-008 | 通过 | 可编辑环境 `pytest tests/integration/test_tools.py::test_ac_tl_008 -q` 通过。工具列表有 `read_file`，没有 `preview_text`。4117 运行 `adb1f504c8984f13ad14e4e845d8b494` 交给模型 20 个工具，含 `read_file`，不含 `preview_text`，退出码 0。未重跑安装包 |

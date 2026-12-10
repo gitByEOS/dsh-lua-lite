@@ -188,7 +188,8 @@ return {
             local registry = ctx.tools
             local limits = host.await("turn.tool_limits")
             local capabilities, seen = host.await("turn.tool_capabilities"), {}
-            local file_tools = { preview_text = true, read_file = true, read_image = true, create_file = true, edit_file = true }
+            local file_tools = { read_file = true, read_image = true, glob = true, grep = true,
+                create_file = true, edit_file = true, read_skill = true }
             local function access(name)
                 if file_tools[name] then return capabilities[name] end
                 if name == "bash" then return "execute" end

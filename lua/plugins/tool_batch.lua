@@ -32,7 +32,8 @@ local function failed(code)
     return { state = "failed", code = code }
 end
 
-local file_tools = { preview_text = "name", read_file = "name", create_file = "name", edit_file = "name", read_image = "file_path" }
+local file_tools = { read_file = "name", create_file = "name", edit_file = "name",
+    read_image = "file_path", read_skill = "name" }
 
 local function target(call)
     local field = file_tools[call.name]

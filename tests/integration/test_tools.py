@@ -92,7 +92,7 @@ def test_ac_tl_007():
 
 def preview_calls(*names):
     return {"kind": "tool_calls", "calls": [
-        {"id": name, "name": "preview_text", "arguments": {"name": name}}
+        {"id": name, "name": "read_file", "arguments": {"name": name}}
         for name in names
     ]}
 
@@ -156,7 +156,7 @@ def test_ac_tl_002(tmp_path, monkeypatch):
     _, seen, results, _ = asyncio.run(parallel_round(tmp_path, monkeypatch))
     assert seen == ["second", "first"]
     assert [message["tool_call_id"] for message in results] == ["first", "second"]
-    assert [message["result"]["value"]["text"] for message in results] == ["甲" * 200, "乙"]
+    assert [message["result"]["value"]["text"] for message in results] == ["甲" * 210, "乙"]
 
 
 def test_ac_cl_017(tmp_path, monkeypatch):
@@ -167,7 +167,7 @@ def test_ac_cl_017(tmp_path, monkeypatch):
     assert [item["call_id"] for item in (first, second)] == ["first", "second"]
     for item in (first, second):
         assert {"call_id", "name", "queued_ms", "start_ms", "queue_duration_ms", "duration_ms", "step", "call_seq", "result_seq"} <= set(item)
-        assert item["name"] == "preview_text"
+        assert item["name"] == "read_file"
         assert 0 <= item["queued_ms"] <= item["start_ms"]
         assert abs(item["queue_duration_ms"] - (item["start_ms"] - item["queued_ms"])) <= 1
         assert item["duration_ms"] > 0
@@ -298,7 +298,8 @@ def test_ac_tl_008(tmp_path):
         async def model(request):
             requests.append(request)
             if len(requests) == 1:
-                assert any(tool["name"] == "read_file" for tool in request["tools"])
+                names = {tool["name"] for tool in request["tools"]}
+                assert "read_file" in names and "preview_text" not in names
                 yield {"kind": "tool_calls", "calls": [{"id": "read_full", "name": "read_file", "arguments": {"name": "long.txt"}}]}
             else:
                 result = next(item for item in reversed(request["messages"]) if item["role"] == "tool")["result"]
@@ -316,6 +317,7 @@ def test_ac_tl_008(tmp_path):
             empty = await executor.run(file_request("read_file", {"name": "empty.txt"}), nullcontext())
             assert empty["value"] == {"text": "", "sha256": hashlib.sha256(b"").hexdigest()}
             assert executor.capabilities()["read_file"] == "read" and "edit_file" not in executor.capabilities()
+            assert "preview_text" not in executor.capabilities()
         finally:
             await executor.aclose()
 
@@ -568,9 +570,6 @@ def test_ac_tl_027(tmp_path):
             assert outcome == {"state": "succeeded", "value": {
                 "text": text, "sha256": hashlib.sha256(text.encode()).hexdigest(),
             }}
-            preview = {"id": "preview", "name": "preview_text", "arguments": {"name": "pkg/src/manager.ts"},
-                       "executor": {"module": "tools.workspace", "export": "preview"}}
-            assert (await reader.run(preview, nullcontext()))["state"] == "succeeded"
             for name in ("../" + outside.name, "pkg/../" + outside.name, "pkg/src/../../" + outside.name,
                          "escape", "pkg/src/linked.ts", "pkg/src/hard.ts", "pkg/src/.hidden.ts",
                          ".hidden/manager.ts", "/etc/passwd", "pkg\\src\\manager.ts", "pkg//src/manager.ts"):
@@ -646,6 +645,146 @@ def test_ac_tl_028(tmp_path):
     asyncio.run(asyncio.wait_for(run(), 15))
 
 
+def test_ac_tl_030(tmp_path):
+    async def run():
+        nested = tmp_path / "pkg" / "src"
+        nested.mkdir(parents=True)
+        (nested / "manager.lua").write_text("notifySettlement\n", encoding="utf-8")
+        hidden = tmp_path / ".secret"
+        hidden.mkdir()
+        (hidden / "hidden.lua").write_text("notifySettlement\n", encoding="utf-8")
+        outside = tmp_path.parent / (tmp_path.name + "-out.lua")
+        outside.write_text("secret-outside\n", encoding="utf-8")
+        (nested / "linked.lua").symlink_to(outside)
+        reader = ToolProcesses(tmp_path, "read-only")
+        try:
+            listed = await reader.run({
+                "id": "glob", "name": "glob", "arguments": {"pattern": "**/*.lua"},
+                "executor": {"module": "tools.workspace", "export": "glob"},
+            }, nullcontext())
+            assert listed["state"] == "succeeded"
+            assert listed["value"]["paths"] == ["pkg/src/manager.lua"]
+            rejected = await reader.run({
+                "id": "bad", "name": "glob", "arguments": {"pattern": "../out.lua"},
+                "executor": {"module": "tools.workspace", "export": "glob"},
+            }, nullcontext())
+            assert rejected["state"] == "failed"
+            assert outside.read_text(encoding="utf-8") == "secret-outside\n"
+        finally:
+            await reader.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
+def test_ac_tl_031(tmp_path):
+    async def run():
+        nested = tmp_path / "pkg" / "src"
+        nested.mkdir(parents=True)
+        (nested / "manager.lua").write_text("head\nnotifySettlement\n", encoding="utf-8")
+        outside = tmp_path.parent / (tmp_path.name + "-out.lua")
+        outside.write_text("secret-outside\n", encoding="utf-8")
+        (nested / "linked.lua").symlink_to(outside)
+        reader = ToolProcesses(tmp_path, "read-only")
+        try:
+            found = await reader.run({
+                "id": "grep", "name": "grep", "arguments": {"pattern": "notifySettlement", "path": "pkg"},
+                "executor": {"module": "tools.workspace", "export": "grep"},
+            }, nullcontext())
+            assert found["state"] == "succeeded"
+            assert found["value"]["matches"] == [{
+                "path": "pkg/src/manager.lua", "line": 2, "text": "notifySettlement",
+            }]
+            assert "secret-outside" not in str(found)
+        finally:
+            await reader.aclose()
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
+def test_ac_tl_032(tmp_path):
+    async def run():
+        directory = tmp_path / "pkg"
+        directory.mkdir()
+        (directory / "note.txt").write_text("anchor-line\n", encoding="utf-8")
+        seen = []
+
+        async def model(request):
+            seen.append(request)
+            if len(seen) == 1:
+                yield {"kind": "tool_calls", "calls": [
+                    {"id": "list", "name": "glob", "arguments": {"pattern": "pkg/*.txt"}},
+                    {"id": "find", "name": "grep", "arguments": {"pattern": "anchor-line", "path": "pkg"}},
+                ]}
+                return
+            results = {item["tool_call_id"]: item["result"]
+                       for item in request["messages"] if item["role"] == "tool"}
+            assert results["list"] == {"state": "succeeded", "value": {"paths": ["pkg/note.txt"], "truncated": False}}
+            assert results["find"] == {"state": "succeeded", "value": {"matches": [
+                {"path": "pkg/note.txt", "line": 1, "text": "anchor-line"},
+            ], "truncated": False}}
+            yield "找到了"
+
+        async with open_application(ApplicationSpec(model_transport=model, workspace=tmp_path)) as app:
+            handle = await app.start_turn(RunInput("查找"))
+            assert (await handle.result())["state"] == "succeeded"
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
+def test_ac_tl_033(tmp_path):
+    workspace = tmp_path / "workspace"
+    project = workspace / ".dsh" / "skills" / "demo"
+    agents = workspace / ".agents" / "skills" / "demo"
+    other = workspace / ".agents" / "skills" / "other"
+    legacy = workspace / ".claude" / "skills" / "legacy"
+    project.mkdir(parents=True)
+    agents.mkdir(parents=True)
+    other.mkdir(parents=True)
+    legacy.mkdir(parents=True)
+    project.joinpath("SKILL.md").write_text("工作区技能正文", encoding="utf-8")
+    agents.joinpath("SKILL.md").write_text("不应读到的同名正文", encoding="utf-8")
+    other.joinpath("SKILL.md").write_text("另一技能", encoding="utf-8")
+    legacy.joinpath("SKILL.md").write_text("旧目录正文", encoding="utf-8")
+    outside = tmp_path / "outside.md"
+    outside.write_text("区外", encoding="utf-8")
+    linked = workspace / ".dsh" / "skills" / "linked"
+    linked.symlink_to(outside.parent)
+    (workspace / ".env").write_text("秘密", encoding="utf-8")
+
+    async def run():
+        reader = ToolProcesses(workspace, "read-only")
+        try:
+            chosen = reader.capability("read_skill", {"name": "demo"})
+            assert chosen == {"state": "succeeded", "value": {
+                "name": "demo", "path": ".dsh/skills/demo/SKILL.md", "text": "工作区技能正文",
+            }}
+            assert reader.capability("read_skill", {"name": "other"})["value"]["text"] == "另一技能"
+            for name in ("linked", "legacy", "../outside", ".env", "demo/SKILL.md", ""):
+                assert reader.capability("read_skill", {"name": name})["state"] == "failed"
+        finally:
+            await reader.aclose()
+        seen = []
+
+        async def model(request):
+            seen.append(request)
+            if len(seen) == 1:
+                yield {"kind": "tool_calls", "calls": [
+                    {"id": "skill", "name": "read_skill", "arguments": {"name": "demo"}},
+                ]}
+                return
+            result = next(item["result"] for item in request["messages"] if item["role"] == "tool")
+            assert result["value"] == {
+                "name": "demo", "path": ".dsh/skills/demo/SKILL.md", "text": "工作区技能正文",
+            }
+            yield "读过了"
+
+        async with open_application(ApplicationSpec(model_transport=model, workspace=workspace)) as app:
+            handle = await app.start_turn(RunInput("读技能"))
+            assert (await handle.result())["state"] == "succeeded"
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
 def test_workspace_policy_rejects_escape_and_overwrite(tmp_path):
     asyncio.run(workspace_policy_rejects_escape_and_overwrite(tmp_path))
 
@@ -663,7 +802,7 @@ async def workspace_policy_rejects_escape_and_overwrite(tmp_path):
     try:
         assert reader.capability("create_file", {"name": "new.txt", "text": "禁止"})["code"] == "permission_denied"
         for name in ("../outside.txt", "link.txt", ".env"):
-            assert writer.capability("preview_text", {"name": name})["state"] == "failed"
+            assert writer.capability("read_file", {"name": name})["state"] == "failed"
         for name in ("../outside.txt", "link.txt", "existing.txt"):
             assert writer.capability("create_file", {"name": name, "text": "禁止"})["state"] == "failed"
         assert writer.capability("create_file", {"name": "new.txt", "text": "通用文本"})["state"] == "succeeded"

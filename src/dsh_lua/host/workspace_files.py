@@ -2,11 +2,18 @@
 
 import hashlib
 import os
+import re
 import stat
+from pathlib import PurePosixPath
 from uuid import uuid4
 
 
 LIMIT = 256 * 1024
+SKILL_LIMIT = 64 * 1024
+SEARCH_CAP = 100
+SCAN_CAP = 10_000
+_SKILL_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SKILL_ROOTS = ((".dsh", "skills"), (".agents", "skills"))
 
 
 def failure(code):
@@ -16,6 +23,21 @@ def failure(code):
 def path_parts(value):
     """工作区内相对路径。拒绝绝对路径、反斜杠、隐藏段和父目录。"""
     if type(value) is not str or not 1 <= len(value) <= 1024 or "\\" in value or value.startswith("/"):
+        return None
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
+    parts = value.split("/")
+    if not 1 <= len(parts) <= 32:
+        return None
+    for part in parts:
+        if part in ("", ".", "..") or part.startswith(".") or len(os.fsencode(part)) > 255:
+            return None
+    return parts
+
+
+def pattern_parts(value):
+    """查找模式。允许 * 和 **，仍拒绝绝对路径、隐藏段和父目录。"""
+    if type(value) is not str or not 1 <= len(value) <= 256 or "\\" in value or value.startswith("/"):
         return None
     if any(ord(char) < 32 or ord(char) == 127 for char in value):
         return None
@@ -135,10 +157,164 @@ class WorkspaceFiles:
             value["sha256"] = hashlib.sha256(content).hexdigest()
         return value
 
+    def _files(self, directory, prefix, found):
+        if len(found) >= SCAN_CAP:
+            return True
+        try:
+            names = sorted(name for name in os.listdir(directory) if not name.startswith("."))
+        except OSError:
+            return False
+        truncated = False
+        for name in names:
+            if len(prefix) >= 32 or len(found) >= SCAN_CAP:
+                return True
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
+            except OSError:
+                continue
+            try:
+                info = os.fstat(fd)
+                rel = prefix + [name]
+                if stat.S_ISREG(info.st_mode):
+                    found.append("/".join(rel))
+                elif stat.S_ISDIR(info.st_mode):
+                    truncated = self._files(fd, rel, found) or truncated
+            finally:
+                os.close(fd)
+        return truncated or len(found) >= SCAN_CAP
+
+    def _list(self, parts):
+        parents = []
+        directory = self.root
+        try:
+            for part in parts:
+                opened = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=directory)
+                parents.append(opened)
+                directory = opened
+            found = []
+            truncated = self._files(directory, list(parts), found)
+            return found, truncated
+        finally:
+            for opened in parents:
+                os.close(opened)
+
+    def _search_root(self, arguments):
+        if set(arguments) - {"pattern", "path"} or type(arguments.get("pattern")) is not str:
+            raise FileError("invalid_tool_arguments")
+        raw = arguments.get("path", "")
+        if raw == "":
+            return []
+        parts = path_parts(raw)
+        if parts is None:
+            raise FileError("invalid_tool_arguments")
+        return parts
+
+    def glob(self, arguments):
+        parts = self._search_root(arguments)
+        if pattern_parts(arguments["pattern"]) is None:
+            raise FileError("invalid_tool_arguments")
+        found, scanned = self._list(parts)
+        prefix = "/".join(parts) + "/" if parts else ""
+        matched = []
+        for path in found:
+            relative = path[len(prefix):] if prefix else path
+            if PurePosixPath(relative).match(arguments["pattern"]):
+                matched.append(path)
+        matched.sort()
+        return {"paths": matched[:SEARCH_CAP], "truncated": scanned or len(matched) > SEARCH_CAP}
+
+    def grep(self, arguments):
+        parts = self._search_root(arguments)
+        pattern = arguments["pattern"]
+        if not 1 <= len(pattern) <= 128 or "\n" in pattern:
+            raise FileError("invalid_tool_arguments")
+        try:
+            compiled = re.compile(pattern)
+        except re.error as error:
+            raise FileError("invalid_tool_arguments") from error
+        found, scanned = self._list(parts)
+        matches = []
+        overflow = scanned
+        for path in found:
+            if len(matches) >= SEARCH_CAP:
+                overflow = True
+                break
+            try:
+                fd, parents = self._open(path)
+            except (OSError, FileError):
+                continue
+            try:
+                with os.fdopen(fd, "rb") as stream:
+                    data = stream.read(LIMIT + 1)
+            finally:
+                for parent in parents:
+                    os.close(parent)
+            if len(data) > LIMIT or b"\0" in data:
+                continue
+            try:
+                text = data.decode("utf-8")
+            except UnicodeError:
+                continue
+            for number, line in enumerate(text.splitlines(), 1):
+                if compiled.search(line) is None:
+                    continue
+                matches.append({"path": path, "line": number, "text": line[:500]})
+                if len(matches) >= SEARCH_CAP:
+                    overflow = True
+                    break
+        return {"matches": matches, "truncated": overflow}
+
+    def _open_exact(self, parts):
+        directory, parents = self.root, []
+        try:
+            for part in parts[:-1]:
+                fd = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=directory)
+                parents.append(fd)
+                directory = fd
+            return os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory), parents
+        except OSError:
+            for fd in parents:
+                os.close(fd)
+            raise
+
+    def read_skill(self, arguments):
+        name = arguments.get("name") if type(arguments) is dict and set(arguments) == {"name"} else None
+        if _SKILL_NAME.fullmatch(name or "") is None:
+            raise FileError("invalid_tool_arguments")
+        for base in _SKILL_ROOTS:
+            parts = (*base, name, "SKILL.md")
+            try:
+                fd, parents = self._open_exact(parts)
+            except OSError:
+                continue
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                data = os.read(fd, SKILL_LIMIT + 1)
+            finally:
+                os.close(fd)
+                for parent in parents:
+                    os.close(parent)
+            if len(data) > SKILL_LIMIT or b"\0" in data:
+                raise FileError("file_not_available")
+            try:
+                text = data.decode("utf-8")
+            except UnicodeError:
+                raise FileError("file_not_available") from None
+            return {"name": name, "path": "/".join(parts), "text": text}
+        raise FileError("file_not_available")
+
     def execute(self, operation, arguments, *, identity=None):
         try:
-            if operation == "read_file":
+            if operation == "read_skill":
+                value = self.read_skill(arguments)
+            elif operation == "read_file":
                 value = self.read(arguments)
+            elif operation == "glob":
+                value = self.glob(arguments)
+            elif operation == "grep":
+                value = self.grep(arguments)
             else:
                 value = self.publish(arguments, identity=identity)
             return {"state": "succeeded", "value": value}

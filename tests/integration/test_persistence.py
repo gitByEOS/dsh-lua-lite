@@ -1094,7 +1094,7 @@ def test_ac_ps_024(tmp_path, project):
     assert {item["session_id"] for item in listing["sessions"]} == {first["session_id"], second["session_id"]}
     tools = first["requests"][0]["tools"]
     names = {item["name"] for item in tools}
-    assert not names.intersection({"read_file", "read_image", "create_file", "edit_file", "preview_text"})
+    assert not names.intersection({"read_file", "read_image", "create_file", "edit_file", "read_skill"})
 
 
 def test_ac_ps_025(tmp_path, project):

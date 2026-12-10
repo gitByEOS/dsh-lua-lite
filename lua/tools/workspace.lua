@@ -1,13 +1,3 @@
-local function preview(args, api)
-    local result = api.await("preview_text", args)
-    if result.state == "succeeded" then
-        local text = result.value.text
-        local boundary = utf8.offset(text, 201)
-        if boundary then result.value.text = text:sub(1, boundary - 1) end
-    end
-    return result
-end
-
 local function create(args, api)
     return api.await("create_file", args)
 end
@@ -40,4 +30,16 @@ local function image(args, api)
     return api.await("read_image", args)
 end
 
-return { preview = preview, create = create, read = read, edit = edit, image = image }
+local function glob(args, api)
+    return api.await("glob", args)
+end
+
+local function grep(args, api)
+    return api.await("grep", args)
+end
+
+local function skill(args, api)
+    return api.await("read_skill", args)
+end
+
+return { create = create, read = read, edit = edit, image = image, glob = glob, grep = grep, skill = skill }

@@ -20,13 +20,13 @@ def bounded(test):
 
 def calls(*names):
     return {"kind": "tool_calls", "calls": [
-        {"id": name, "name": "preview_text", "arguments": {"name": name}}
+        {"id": name, "name": "read_file", "arguments": {"name": name}}
         for name in names
     ]}
 
 
-def request(name="probe.txt", *, operation="preview_text", arguments=None):
-    exports = {"preview_text": "preview", "edit_file": "edit", "read_file": "read"}
+def request(name="probe.txt", *, operation="read_file", arguments=None):
+    exports = {"edit_file": "edit", "read_file": "read"}
     return {"id": name, "name": operation, "arguments": arguments or {"name": name},
             "executor": {"module": "tools.workspace", "export": exports[operation]}}
 
@@ -328,7 +328,7 @@ async def test_ac_tl_020(tmp_path, monkeypatch):
         await asyncio.wait_for(entered.wait(), 3)
         jobs.append(asyncio.create_task(pool.run(request("second"), nullcontext())))
         await asyncio.wait_for(gate.waiting.wait(), 3)
-        assert len(pids) == 2 and observed == ["preview_text"]
+        assert len(pids) == 2 and observed == ["read_file"]
         assert not any(job.done() for job in jobs)
         release.set()
         assert all(result["state"] == "succeeded" for result in await asyncio.gather(*jobs))

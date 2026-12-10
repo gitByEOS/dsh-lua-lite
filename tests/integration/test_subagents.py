@@ -98,8 +98,8 @@ def delegation(name, *, call_id=None):
     }}
 
 
-def preview(name):
-    return {"id": name, "name": "preview_text", "arguments": {"name": name}}
+def read_call(name):
+    return {"id": name, "name": "read_file", "arguments": {"name": name}}
 
 
 def tool_results(request):
@@ -279,11 +279,11 @@ async def test_ac_sa_007(tmp_path, monkeypatch):
 
     async def root(request, count):
         if count == 1:
-            return tool_calls(preview("visible"), delegation("worker"))
+            return tool_calls(read_call("visible"), delegation("worker"))
         return "父已完成"
 
     async def child(request, count):
-        return tool_calls(preview("visible")) if count == 1 else "权限拒绝已接纳"
+        return tool_calls(read_call("visible")) if count == 1 else "权限拒绝已接纳"
 
     source = """
 local catalog = require('profiles.backend')
@@ -291,7 +291,7 @@ local host = require('bridge.host')
 catalog.plugins.child_policy = { setup = function(ctx)
     ctx:provide('permission_policy', function(request)
         local identity = host.await('turn.identity')
-        if identity.depth == 1 and request.operation == 'preview_text' then return 'deny' end
+        if identity.depth == 1 and request.operation == 'read_file' then return 'deny' end
         return 'allow'
     end)
 end }
@@ -304,7 +304,7 @@ return catalog
     async with open_application(spec) as app:
         handle = await app.start_turn(RunInput("父读取文件后委派"))
         await tree_wait(app, handle)
-        assert executed == [("preview_text", "visible")]
+        assert executed == [("read_file", "visible")]
         child_relation = await relation(app, handle, "worker")
         history = await app.invoke("agent_history", {"session_id": child_relation["child_session_id"]})
         assert any(event.get("decision") == "deny" for event in history["events"])
@@ -323,7 +323,7 @@ async def test_ac_sa_010(tmp_path):
             return "父接纳子完成"
         assert not script.release["worker"].is_set()
         if count == 2:
-            return tool_calls(preview("after_receipt"))
+            return tool_calls(read_call("after_receipt"))
         parent_tool_done.set()
         return "父工具已执行"
 
@@ -582,12 +582,12 @@ async def test_ac_sa_016(tmp_path, monkeypatch):
             active_capabilities -= 1
 
     async def root(request, count):
-        return tool_calls(preview("root_tool"), delegation("worker")) if count == 1 else "根已完成"
+        return tool_calls(read_call("root_tool"), delegation("worker")) if count == 1 else "根已完成"
 
     async def child(request, count):
         if count == 1:
             await root_capability.wait()
-            return tool_calls(preview("child_tool"))
+            return tool_calls(read_call("child_tool"))
         assert tool_results(request)[-1]["result"]["state"] == "succeeded"
         child_done.set()
         return "子真实工具完成"
@@ -1059,7 +1059,7 @@ async def test_ac_sa_025(tmp_path, monkeypatch):
 
     async def root(request, count):
         if count == 1:
-            return tool_calls(preview("slow_batch"), delegation("worker"))
+            return tool_calls(read_call("slow_batch"), delegation("worker"))
         results = tool_results(request)
         assert [message["tool_call_id"] for message in results] == ["slow_batch", "worker"]
         receipt(results[1], "worker")

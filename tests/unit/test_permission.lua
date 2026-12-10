@@ -107,7 +107,7 @@ local function default_policy()
     end })
     local expected = {
         model = "any", subagent = "compute", send_message = "compute",
-        preview_text = "read", read_file = "read", read_image = "read",
+        read_file = "read", read_image = "read",
         create_file = "write", edit_file = "write", bash = "execute",
         job_output = "compute", job_list = "compute", job_kill = "compute",
     }
@@ -134,7 +134,7 @@ local function configured_policy()
     assert(policy({ operation = "read_file", access = "write" }) == "deny", "配置不能绕过访问类别")
     assert(policy({ operation = "bash", access = "execute" }) == "deny")
     assert(policy({ operation = "model" }) == "allow")
-    assert(policy({ operation = "preview_text", access = "read" }) == "allow")
+    assert(policy({ operation = "read_image", access = "read" }) == "allow")
     local invalid = { false, Values.null, Values.array(), { unknown = true }, { tools = false },
         { tools = Values.null }, { tools = Values.array() }, { tools = { model = "deny" } },
         { tools = { unknown = "allow" } }, { tools = { read_file = "ask" } } }

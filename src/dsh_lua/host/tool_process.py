@@ -15,7 +15,8 @@ from dsh_lua.host.tool_pool import ToolPool
 from dsh_lua.host.workspace_files import WorkspaceFiles, failure, path_parts
 
 
-FILE_TOOLS = {"preview_text", "create_file", "read_file", "edit_file", "read_image"}
+FILE_TOOLS = {"create_file", "read_file", "edit_file", "read_image", "glob", "grep", "read_skill"}
+SEARCH_TOOLS = {"glob", "grep"}
 _identity = ContextVar("dsh_lua_file_identity", default=None)
 _access = ContextVar("dsh_lua_tool_access", default=None)
 
@@ -71,7 +72,8 @@ class ToolProcesses:
     def capabilities(self):
         if self.root is None:
             return {}
-        capabilities = {"preview_text": "read", "read_file": "read", "read_image": "read"}
+        capabilities = {"read_file": "read", "read_image": "read",
+                        "glob": "read", "grep": "read", "read_skill": "read"}
         if self.permission_mode in ("workspace-write", "danger-full-access"):
             capabilities.update(create_file="write", edit_file="write")
         return capabilities
@@ -81,6 +83,8 @@ class ToolProcesses:
             return failure("permission_denied")
         if type(arguments) is not dict:
             return failure("invalid_tool_arguments")
+        if operation in SEARCH_TOOLS:
+            return self.files.execute(operation, arguments)
         if operation == "read_image":
             path = arguments.get("file_path")
             if set(arguments) != {"file_path"} or path_parts(path) is None:
@@ -90,11 +94,7 @@ class ToolProcesses:
             except ApplicationError:
                 return failure("invalid_image")
             return {"state": "succeeded", "value": {"images": [image.payload()]}}
-        target = "read_file" if operation == "preview_text" else operation
-        outcome = self.files.execute(target, arguments)
-        if operation == "preview_text" and outcome["state"] == "succeeded":
-            outcome["value"].pop("sha256")
-        return outcome
+        return self.files.execute(operation, arguments)
 
     async def apply(self, operation, arguments):
         if operation == "replace_file":
@@ -118,8 +118,13 @@ class ToolProcesses:
         if request["name"] not in FILE_TOOLS:
             return failure("permission_denied")
         is_edit = request["name"] == "edit_file"
-        field = "file_path" if request["name"] == "read_image" else "name"
-        if type(arguments) is not dict or arguments.get(field) != request["arguments"][field]:
+        if request["name"] in SEARCH_TOOLS:
+            field = "pattern"
+        elif request["name"] == "read_image":
+            field = "file_path"
+        else:
+            field = "name"
+        if type(arguments) is not dict or arguments.get(field) != request["arguments"].get(field):
             return failure("invalid_worker_request")
         if is_edit and operation == "read_file" and transaction["phase"] == "start":
             transaction["phase"] = "read"
@@ -199,7 +204,7 @@ class ToolProcesses:
     async def _run(self, request, timing):
         operation = self._check_request(request)
         lock = nullcontext()
-        if operation in FILE_TOOLS:
+        if operation in FILE_TOOLS and operation not in SEARCH_TOOLS:
             arguments = request["arguments"]
             field = "file_path" if operation == "read_image" else "name"
             value = arguments.get(field)
