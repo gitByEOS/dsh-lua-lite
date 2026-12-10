@@ -253,7 +253,6 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_sse_incomplete_details_and_wrong_error_path_do_not_trigger_context_error(self):
         packets = (
-            {"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}},
             {"type": "response.incomplete", "response": {"incomplete_details": {"reason": "context_length_exceeded"}}},
             {"type": "response.failed", "error": {"code": "context_length_exceeded"}},
             {"type": "response.failed", "response": {"code": "context_length_exceeded"}},
@@ -266,16 +265,38 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
                     await self.run_response(event_response(packet))
                 self.assertEqual(raised.exception.code, "model_response_incomplete")
 
+    async def test_sse_max_output_tokens_finishes_with_partial_text(self):
+        events = await self.run_response(event_response(
+            {"type": "response.output_text.delta", "delta": "截断前"},
+            {"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}},
+        ))
+        self.assertEqual([event for event in events if isinstance(event, str)], ["截断前"])
+        self.assertEqual(events[-1], {"kind": "max_tokens"})
+
+    async def test_sse_incomplete_without_max_output_tokens_reason_still_fails(self):
+        with self.assertRaises(ModelGatewayError) as raised:
+            await self.run_response(event_response(
+                {"type": "response.incomplete", "response": {"incomplete_details": {"reason": "content_filter"}}},
+            ))
+        self.assertEqual(raised.exception.code, "model_response_incomplete")
+
     async def test_incomplete_completion_and_missing_terminal_event_are_preserved(self):
-        packets = (
-            {"type": "response.completed", "response": {"status": "incomplete", "output": []}},
+        with self.assertRaises(ModelGatewayError) as raised:
+            await self.run_response(event_response(
+                {"type": "response.completed", "response": {"status": "incomplete", "output": []}}))
+        self.assertEqual(raised.exception.code, "model_response_incomplete")
+
+    async def test_sse_stream_truncated_mid_text_signals_interrupted(self):
+        events = await self.run_response(event_response(
             {"type": "response.output_text.delta", "delta": "未完成"},
-        )
-        for packet in packets:
-            with self.subTest(packet=packet):
-                with self.assertRaises(ModelGatewayError) as raised:
-                    await self.run_response(event_response(packet))
-                self.assertEqual(raised.exception.code, "model_response_incomplete")
+        ))
+        self.assertEqual([event for event in events if isinstance(event, str)], ["未完成"])
+        self.assertEqual(events[-1], {"kind": "interrupted"})
+
+    async def test_sse_empty_truncated_stream_still_fails(self):
+        with self.assertRaises(ModelGatewayError) as raised:
+            await self.run_response(event_response())
+        self.assertEqual(raised.exception.code, "model_response_incomplete")
 
     async def test_output_tokens_are_omitted_unless_explicitly_requested(self):
         self.assertEqual((await self.run_response(event_response(completed_packet())))[1:], ["完成"])

@@ -319,10 +319,25 @@ async def _stream_responses(response):
             if batch is not None:
                 yield batch
             return
-        elif kind in ("response.failed", "response.incomplete", "error"):
+        elif kind == "response.incomplete":
+            # 撞 max_output_tokens 是截断式完成：保留已流式文本，丢弃不完整工具调用；
+            # 其它原因（content_filter 等）仍按异常处理。
+            body = packet.get("response")
+            details = body.get("incomplete_details") if isinstance(body, dict) else None
+            if isinstance(details, dict) and details.get("reason") == "max_output_tokens":
+                yield {"kind": "max_tokens"}
+                return
             if _is_context_window_error(_event_error(packet)):
                 raise ModelGatewayError("context_window_exceeded")
             raise ModelGatewayError("model_response_incomplete")
+        elif kind in ("response.failed", "error"):
+            if _is_context_window_error(_event_error(packet)):
+                raise ModelGatewayError("context_window_exceeded")
+            raise ModelGatewayError("model_response_incomplete")
+    # 流未到终止事件就结束：传输中断。对齐上游 TRANSPORT，保留有内容的文本。
+    if "".join(deltas).strip():
+        yield {"kind": "interrupted"}
+        return
     raise ModelGatewayError("model_response_incomplete")
 
 
