@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 from contextlib import asynccontextmanager
 from functools import wraps
 from pathlib import Path
@@ -82,7 +83,7 @@ async def endpoint(respond, *, path="/v1/responses", host="127.0.0.1", authoriza
 
 
 @asynccontextmanager
-async def launch(workspace, url=None, *, format="jsonl", extra=(), output=None, prompt="你好", gateway=None):
+async def launch(workspace, url=None, *, format="jsonl", extra=(), output=None, prompt="你好", gateway=None, pass_fds=()):
     executable = os.environ.get("DSH_LUA_EXECUTABLE") or shutil.which("dsh-lua")
     assert executable and Path(executable).is_file(), "请先安装 dsh-lua 发布命令"
     env = {key: value for key, value in os.environ.items()
@@ -97,7 +98,7 @@ async def launch(workspace, url=None, *, format="jsonl", extra=(), output=None, 
         executable, "run", "--workspace", str(workspace), "--format", format,
         *extra, "--", prompt,
         stdin=asyncio.subprocess.PIPE, stdout=output if output is not None else asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE, cwd=workspace, env=env | extra_env,
+        stderr=asyncio.subprocess.PIPE, cwd=workspace, env=env | extra_env, pass_fds=pass_fds,
     )
     try:
         yield process
@@ -341,7 +342,7 @@ def test_ac_cl_019(tmp_path):
             received = [base64.b64decode(block['image_url'].split(',', 1)[1], validate=True) for block in content[1:]]
             assert received == images
             if len(requests) == 1:
-                call = {"type": "function_call", "call_id": "image_probe", "name": "preview_text",
+                call = {"type": "function_call", "call_id": "image_probe", "name": "read_file",
                         "arguments": '{"name":"missing.txt"}'}
                 await send(writer, complete(output=[call]))
             else:
@@ -497,7 +498,7 @@ def test_ac_cl_014(tmp_path):
 @bounded
 async def test_ac_cl_023(tmp_path):
     async def model(writer):
-        call = {"type": "function_call", "call_id": "call_limit", "name": "preview_text",
+        call = {"type": "function_call", "call_id": "call_limit", "name": "read_file",
                 "arguments": '{"name":"x.txt"}'}
         await send(writer, complete(output=[call]))
 
@@ -897,7 +898,7 @@ def test_ac_cl_024(tmp_path):
 
         async def reply(writer):
             if len(requests) % 2:
-                batch = [{"type": "function_call", "call_id": name, "name": "preview_text",
+                batch = [{"type": "function_call", "call_id": name, "name": "read_file",
                           "arguments": json.dumps({"name": name})} for name in ("first", "second")]
                 await send(writer, complete(output=batch))
             else:
@@ -959,7 +960,7 @@ def test_ac_cl_026(tmp_path):
 
         async def model(writer):
             if len(requests) == 1:
-                batch = [{"type": "function_call", "call_id": name, "name": "preview_text",
+                batch = [{"type": "function_call", "call_id": name, "name": "read_file",
                           "arguments": json.dumps({"name": name})} for name in names]
                 await send(writer, complete(output=batch))
             else:
@@ -980,3 +981,130 @@ def test_ac_cl_026(tmp_path):
                 assert len(results) == 11 and {item["call_id"] for item in results} == set(names)
             assert len(requests) == 2
     asyncio.run(asyncio.wait_for(run(), 25))
+
+
+@task010_bounded
+async def test_ac_cl_041(tmp_path):
+    configuration = tmp_path / "assembly.json"
+    configuration.write_text(json.dumps({"caller_overlay": [{
+        "op": "replace", "id": "permission-policy", "plugin": "permission-policy",
+        "config": {"tools": {"read_file": "requires_approval"}},
+    }]}), encoding="utf-8")
+    secret = "批准后才能读到的正文041"
+    (tmp_path / "private.txt").write_text(secret, encoding="utf-8")
+    read_fd, write_fd = os.pipe()
+    os.set_inheritable(read_fd, True)
+
+    async def reply(writer):
+        outputs = [item for item in requests[-1]["input"] if item.get("type") == "function_call_output"]
+        if outputs:
+            await send(writer, complete("已读到文件041"))
+        else:
+            await send(writer, complete(output=[{
+                "type": "function_call", "name": "read_file", "call_id": "approval_read041",
+                "arguments": json.dumps({"name": "private.txt"}),
+            }]))
+
+    requests = []
+    try:
+        async with endpoint(reply) as (url, recorded):
+            requests = recorded
+            async with launch(tmp_path, url, extra=(
+                "--config", str(configuration), "--approval-policy", "ask", "--reply-fd", str(read_fd),
+            ), pass_fds=(read_fd,)) as process:
+                os.close(read_fd)
+                read_fd = -1
+                seen = []
+                async for line in process.stdout:
+                    frame = json.loads(line)
+                    seen.append(frame)
+                    event = frame.get("event") or {}
+                    if event.get("kind") == "approval_requested":
+                        os.write(write_fd, json.dumps({
+                            "request_id": event["request_id"], "decision": "allow",
+                        }).encode() + b"\n")
+                        break
+                else:
+                    raise AssertionError("没有先刷出待审请求")
+                stdout, stderr = await process.communicate()
+                assert process.returncode == 0, stderr.decode()
+                frames = seen + frames_from(stdout)
+        events = [frame["event"] for frame in frames if frame.get("kind") == "event"]
+        requested = [event for event in events if event["kind"] == "approval_requested"]
+        resolved = [event for event in events if event["kind"] == "approval_resolved"]
+        assert requested and resolved[0]["request_id"] == requested[0]["request_id"]
+        assert resolved[0]["decision"] == "allow"
+        assert frames.index(next(frame for frame in frames if frame.get("event", {}).get("kind") == "approval_requested")) < frames.index(
+            next(frame for frame in frames if frame.get("event", {}).get("kind") == "approval_resolved"))
+        result = next(event for event in events if event["kind"] == "tool_result" and event["call_id"] == "approval_read041")
+        assert result["result"]["state"] == "succeeded" and secret in json.dumps(result["result"], ensure_ascii=False)
+    finally:
+        if read_fd >= 0:
+            os.close(read_fd)
+        os.close(write_fd)
+
+
+@task010_bounded
+async def test_ac_cl_042(tmp_path):
+    async def reply(writer):
+        outputs = [item for item in requests[-1]["input"] if item.get("type") == "function_call_output"]
+        if outputs:
+            await send(writer, complete("提问已作废042"))
+        else:
+            await send(writer, complete(output=[{
+                "type": "function_call", "name": "ask_user", "call_id": "ask042",
+                "arguments": json.dumps({"questions": [{"id": "note", "prompt": "写一句"}]}),
+            }]))
+
+    requests = []
+    async with endpoint(reply) as (url, recorded):
+        requests = recorded
+        async with launch(tmp_path, url) as process:
+            assert not process.stdin.is_closing()
+            stdout, stderr = await process.communicate()
+            assert process.returncode == 0, stderr.decode()
+            frames = frames_from(stdout)
+    events = [frame["event"] for frame in frames if frame.get("kind") == "event"]
+    resolved = [event for event in events if event["kind"] == "question_resolved"]
+    assert len(resolved) == 1 and resolved[0]["state"] == "expired"
+    assert frames[-1]["kind"] == "result" and frames[-1]["state"] == "succeeded"
+
+
+def test_ac_cl_043(tmp_path):
+    from dsh_lua.host.project_store import ProjectStore, workspace_project_id
+
+    executable = os.environ.get("DSH_LUA_EXECUTABLE") or shutil.which("dsh-lua")
+    assert executable and Path(executable).is_file(), "请先安装 dsh-lua 发布命令"
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    async def seed():
+        store = ProjectStore(home, workspace)
+        try:
+            info = await store.acquire()
+            await store.append([
+                {"session_id": "root", "root_session_id": "root", "depth": 0,
+                 "parent_session_id": None, "parent_turn_id": None,
+                 "parent_call_id": None, "run_id": None, "permission_mode": "read-only"},
+            ], [{
+                "kind": "input", "session_id": "root", "root_session_id": "root",
+                "turn_id": "turn-root", "time": "2026-12-09T00:00:00Z", "elapsed_ms": 0,
+                "text": "历史标题043",
+            }])
+            return info["project_id"]
+        finally:
+            await store.close()
+
+    project_id = asyncio.run(seed())
+    completed = subprocess.run(
+        [executable, "history", "list", "--project", project_id, "--format", "jsonl"],
+        cwd=workspace, capture_output=True, text=True,
+        env={"PATH": os.environ["PATH"], "DSH_LUA_HOME": str(home)},
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(completed.stdout)
+    assert result["project_id"] == project_id == workspace_project_id(str(workspace.resolve()))
+    assert (home / "projects" / project_id).is_dir()
+    assert result["sessions"][0]["session_id"] == "root"
+    assert result["sessions"][0]["title"] == "历史标题043"

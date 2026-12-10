@@ -138,6 +138,12 @@ return { inject = { session = true, agent = true }, setup = function(ctx)
         return entry and Values.copy(entry.request, 24) or host.null
     end
 
+    function service:dismiss(request_id)
+        local entry = pending[request_id]
+        if not entry or entry.request.state ~= "pending" then return false end
+        return resolve(entry, "expired")
+    end
+
     function service:respond(request_id, answers)
         local entry = pending[request_id]
         if not entry then return false end

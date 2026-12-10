@@ -51,6 +51,9 @@
 | AC-CL-038 | F-CL-017 | 对话请求的缓存键等于会话标识，压缩键分开，非法或缺省标识不出现 | 直接构造 Responses 请求体与请求头 | `tests/unit/test_model_http.py` | `test_ac_cl_038` |
 | AC-CL-039 | F-CL-018 | 同轮回传首次路由状态，新轮、子会话、压缩隔离；非法状态拒绝且不进入正文、事件 | 模拟HTTP响应头并交错执行多轮请求，核对实际出站头与公开结果 | `tests/unit/test_model_http.py` | `test_ac_cl_039` |
 | AC-CL-040 | F-CL-019 | 成功步骤的公开身份等于这次请求的键哈希和前缀哈希，路由状态与出站头一致；用量缓存读数不变，身份里没有原文 | 回环 Responses 跑一轮，并交错同轮传输核对布尔值 | `tests/unit/test_model_usage.py` | `test_ac_cl_040` |
+| AC-CL-041 | F-CL-020 | 带 `--reply-fd` 时，待审请求先出现在 stdout，允许一行写入后工具才读到文件 | 真实 CLI 与回环模型：审批帧刷出后写入 allow，核对决议与文件正文 | `tests/integration/test_cli.py` | `test_ac_cl_041` |
+| AC-CL-042 | F-CL-020 | 没有答复管道时，提问被作废且进程结束，不读 stdin | 真实 CLI 与回环模型：模型调用 ask_user，stdin 不写字节，核对作废与退出 | `tests/integration/test_cli.py` | `test_ac_cl_042` |
+| AC-CL-043 | F-CL-021 | `history list` 返回该会话的输入标题，项目标识与目录名不变 | 可编辑 CLI：先写入一条输入，再 `history list` 核对标题和项目标识 | `tests/integration/test_cli.py` | `test_ac_cl_043` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
@@ -112,3 +115,6 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-12-03 | AC-CL-037 | 安装版通过 | `tests/integration/test_cli_configuration.py::test_ac_cl_037`：2项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-08 | AC-CL-038 | 源码单测通过 | `PYTHONPATH=src .venv/bin/python -c 'import tests.unit.test_model_http as t; t.test_ac_cl_038()'` 输出 `ac_cl_038 ok`。未重跑安装包 CLI |
 | 2026-12-09 | AC-CL-040 | 源码单测通过 | 可编辑安装后 `pytest tests/unit/test_model_usage.py::test_ac_cl_040 tests/unit/test_model_http.py -q` 通过。公开步骤的键哈希、前缀哈希与这次请求一致，首轮路由为无，缓存读数仍是 20。未重跑安装包 CLI |
+| 2026-12-09 | AC-CL-041 | 可编辑安装通过 | `DSH_LUA_EXECUTABLE=.venv/bin/dsh-lua pytest tests/integration/test_cli.py::test_ac_cl_041 -q` 通过。待审帧先于 allow 出现，决议为 allow，文件正文进入工具结果。未重跑独立安装包 |
+| 2026-12-09 | AC-CL-042 | 可编辑安装通过 | 同命令 `test_ac_cl_042` 通过。无 `--reply-fd` 时提问状态为 expired，进程退出码 0，stdin 未写字节。未重跑独立安装包 |
+| 2026-12-09 | AC-CL-043 | 可编辑安装通过 | `DSH_LUA_EXECUTABLE=.venv/bin/dsh-lua pytest tests/integration/test_cli.py::test_ac_cl_043 -q` 通过。`history list` 带出输入标题，项目标识与目录名不变。未重跑独立安装包 |

@@ -102,6 +102,10 @@ return {
                 question_arguments(input, { request_id = true, answers = true })
                 return question_service():respond(input.request_id, input.answers)
             end,
+            dismiss_question = function(input)
+                question_arguments(input, { request_id = true })
+                return question_service():dismiss(input.request_id)
+            end,
             permission_options = function() return host.await("turn.host_permission_options") end,
             job_list = function(input)
                 ctx.agent:require_agent(input.session_id)
@@ -185,6 +189,7 @@ return {
             end
             if operation ~= "close_turns" and operation ~= "get_delegation" and operation ~= "follow_tree_events"
                 and operation ~= "permission_options" and operation ~= "get_question" and operation ~= "respond_question"
+                and operation ~= "dismiss_question"
                 and (type(input.session_id) ~= "string" or input.session_id == "") then
                 fail("invalid_application_input")
             end

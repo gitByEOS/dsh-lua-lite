@@ -110,7 +110,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--permission-mode", choices=("read-only", "workspace-write", "danger-full-access"),
                      help="文件权限：只读、工作区可写或不限制文件访问；默认只读")
     run.add_argument("--approval-policy", choices=("ask", "never"),
-                     help="待审操作：请求批准或直接拒绝；默认请求批准，本命令不接受交互答复")
+                     help="待审操作：请求批准或直接拒绝；默认请求批准。没有答复管道时立即拒绝")
+    run.add_argument("--reply-fd", type=int, default=None, help="从该文件描述符读一行 JSON 答复，不读终端")
     run.add_argument("--permission-preset", choices=("workspace-write", "danger-full-access"),
                      help="权限预设，不能与文件权限或审批策略同时指定")
     run.add_argument("--format", choices=("text", "jsonl"), default="text", help="输出格式")
@@ -190,7 +191,109 @@ async def _cancel_on_interrupt(interrupted, app, handle) -> None:
     await app.invoke("stop_tree", {"session_id": handle.session_id})
 
 
-async def _observe(app, handle, output, interrupted):
+class ReplyInbox:
+    """按请求标识收集答复行。管道关闭时未等到的请求得到空答复。"""
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._ready = {}
+        self._waiting = {}
+        self._closed = False
+        self._task = asyncio.create_task(self._read())
+
+    @classmethod
+    async def open(cls, fd):
+        if type(fd) is not int or fd < 0:
+            raise ApplicationError("invalid_request")
+        try:
+            pipe = os.fdopen(fd, "rb", buffering=0)
+        except OSError:
+            raise ApplicationError("invalid_request") from None
+        reader = asyncio.StreamReader()
+        protocol = asyncio.StreamReaderProtocol(reader)
+        await asyncio.get_running_loop().connect_read_pipe(lambda: protocol, pipe)
+        return cls(reader)
+
+    async def _read(self):
+        try:
+            while line := await self._stream.readline():
+                try:
+                    payload = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(payload, dict) or not isinstance(payload.get("request_id"), str):
+                    continue
+                request_id = payload["request_id"]
+                waiter = self._waiting.pop(request_id, None)
+                if waiter is not None and not waiter.done():
+                    waiter.set_result(payload)
+                else:
+                    self._ready[request_id] = payload
+        finally:
+            self._closed = True
+            for waiter in self._waiting.values():
+                if not waiter.done():
+                    waiter.set_result(None)
+
+    async def take(self, request_id):
+        if request_id in self._ready:
+            return self._ready.pop(request_id)
+        if self._closed:
+            return None
+        waiter = asyncio.get_running_loop().create_future()
+        self._waiting[request_id] = waiter
+        return await waiter
+
+    async def close(self):
+        self._task.cancel()
+        await asyncio.gather(self._task, return_exceptions=True)
+
+
+async def _emit(output, handle, frame):
+    is_initial = frame.get("turn_id") == handle.turn_id
+    if frame["kind"] == "accepted" and not is_initial:
+        frame = {**frame, "kind": "turn_accepted"}
+    if output.format == "text" and frame.get("session_id") != handle.session_id:
+        return
+    await output.frame(frame)
+
+
+async def _expire_question(app, request_id):
+    try:
+        await app.invoke("dismiss_question", {"request_id": request_id})
+    except ApplicationError:
+        return
+
+
+async def _answer(app, frame, inbox):
+    request_id = frame.get("request_id")
+    if not isinstance(request_id, str) or not request_id:
+        return
+    if frame["kind"] == "approval_requested":
+        decision = "deny"
+        if inbox is not None:
+            payload = await inbox.take(request_id)
+            if isinstance(payload, dict) and payload.get("decision") in {"allow", "deny"}:
+                decision = payload["decision"]
+        await app.respond_approval(request_id, decision)
+        return
+    if frame["kind"] != "question_requested":
+        return
+    answers = None
+    if inbox is not None:
+        payload = await inbox.take(request_id)
+        if isinstance(payload, dict) and isinstance(payload.get("answers"), dict):
+            answers = payload["answers"]
+    if answers is not None:
+        try:
+            if await app.invoke("respond_question", {"request_id": request_id, "answers": answers}) is True:
+                return
+        except ApplicationError:
+            pass
+    await _expire_question(app, request_id)
+
+
+async def _observe(app, handle, output, interrupted, inbox):
     cancel = asyncio.create_task(_cancel_on_interrupt(interrupted, app, handle))
     try:
         cursor = 0
@@ -198,14 +301,13 @@ async def _observe(app, handle, output, interrupted):
             page = await app.invoke("observe", {"session_id": handle.session_id, "after_event_id": cursor})
             cursor = page["cursor"]
             for frame in page["events"]:
-                if frame["kind"] == "approval_requested":
-                    await app.respond_approval(frame["request_id"], "deny")
-                is_initial = frame.get("turn_id") == handle.turn_id
-                if frame["kind"] == "accepted" and not is_initial:
-                    frame = {**frame, "kind": "turn_accepted"}
-                if output.format == "text" and frame.get("session_id") != handle.session_id:
+                if frame["kind"] in {"approval_requested", "question_requested"} and inbox is not None:
+                    await _emit(output, handle, frame)
+                    await _answer(app, frame, inbox)
                     continue
-                await output.frame(frame)
+                if frame["kind"] in {"approval_requested", "question_requested"}:
+                    await _answer(app, frame, None)
+                await _emit(output, handle, frame)
             if page["is_settled"]:
                 break
         result = await app.invoke("wait", {"session_id": handle.session_id})
@@ -219,7 +321,10 @@ async def _observe(app, handle, output, interrupted):
 
 async def _turn(args, client, output, interrupted):
     result = None
+    inbox = None
     try:
+        if args.reply_fd is not None:
+            inbox = await ReplyInbox.open(args.reply_fd)
         transport = make_transport(client, args.endpoint, args.model, args.api_key, effort=args.effort)
         spec = ApplicationSpec(model_transport=transport, workspace=args.workspace.resolve(),
                                project_home=_project_home(),
@@ -229,12 +334,15 @@ async def _turn(args, client, output, interrupted):
                                **args.assembly)
         async with open_application(spec) as app:
             handle = await app.start_turn(RunInput(prompt=args.prompt, session_id=args.session, images=args.image_inputs))
-            result = await _observe(app, handle, output, interrupted)
+            result = await _observe(app, handle, output, interrupted, inbox)
     except (ApplicationError, ExceptionGroup) as error:
         code = error.code if isinstance(error, ApplicationError) else "application_failed"
         if result is not None:
             return {**result, "cleanup_code": code}, 1
         return {"state": "failed", "code": code}, 2 if code in _INPUT_ERRORS else 1
+    finally:
+        if inbox is not None:
+            await inbox.close()
     return result, {"succeeded": 0, "failed": 1, "cancelled": 130}[result["state"]]
 
 

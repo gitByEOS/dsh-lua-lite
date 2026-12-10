@@ -138,8 +138,11 @@ CLI 不是审批终端。待审请求由 Lua 策略裁决；渠道只做默认�
 
 ```text
 requires_approval → 子或 approval_policy=never：策略层直接拒绝
-                 → 否则发出待审请求 → CLI 立即拒绝 → 该调用以拒绝结算 → 继续收尾
+                 → 否则发出待审请求 → 无 --reply-fd：CLI 立即拒绝
+                                 → 有 --reply-fd：刷出请求后读一行 JSON，再按 allow／deny 结算
 ```
+
+没有 `--reply-fd` 时，提问同样立即作废，不等待。该参数不是终端输入；stdin 打开且没有字节时，拒绝和作废仍然发生。细则见 [D-AW-006](D-AW-006-reply-pipe.md)。
 
 | 行为 | 规划契约 |
 |---|---|
