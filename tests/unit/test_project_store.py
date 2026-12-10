@@ -6,6 +6,7 @@ from copy import deepcopy
 import hashlib
 import sqlite3
 import threading
+import time
 from functools import wraps
 
 import pytest
@@ -128,6 +129,59 @@ async def test_ac_ps_030(storage):
         assert (project / "root" / "subagents" / "child").is_dir()
         assert not (project / "child").exists()
         assert not (project / "root" / "state.sqlite3").exists()
+    finally:
+        await store.close()
+
+
+@bounded
+async def test_ac_ps_031(storage, tmp_path):
+    Store, home, workspace = storage
+    first = Store(home, workspace)
+    info = await first.info()
+    await first.close()
+    db_path = home / "projects" / info["project_id"] / "state.sqlite3"
+    held = sqlite3.connect(db_path, isolation_level=None, timeout=0, check_same_thread=False)
+    held.execute("BEGIN EXCLUSIVE")
+
+    def release():
+        time.sleep(0.3)
+        held.execute("ROLLBACK")
+        held.close()
+
+    threading.Thread(target=release, daemon=True).start()
+    other_workspace = tmp_path / "other"
+    other_workspace.mkdir()
+    second = Store(home, other_workspace)
+    try:
+        other = await second.info()
+        assert other["project_id"] != info["project_id"]
+        assert other["workspace_path"] == str(other_workspace.resolve())
+    finally:
+        await second.close()
+
+
+@bounded
+async def test_ac_ps_032(storage):
+    from dsh_lua.host.project_store import workspace_project_id
+    Store, home, workspace = storage
+    store = Store(home, workspace)
+    try:
+        info = await store.acquire()
+        await store.append([root_header(), child_header()], [
+            event(kind="accepted", text="不是标题"),
+            event(kind="input", text=" \n "),
+            event(kind="input", text="  第一句\n标题  " + "甲" * 100),
+            event(kind="input", text="后一句"),
+            event("child", kind="input", text="子任务标题"),
+        ])
+        listed = await store.query("list_sessions", {"project_id": info["project_id"]})
+        by_id = {item["session_id"]: item for item in listed["sessions"]}
+        assert listed["project_id"] == workspace_project_id(str(workspace.resolve()))
+        assert (home / "projects" / listed["project_id"]).is_dir()
+        assert by_id["root"]["session_id"] == "root"
+        assert by_id["root"]["title"] == ("第一句 标题 " + "甲" * 100)[:80]
+        assert "后一句" not in by_id["root"]["title"]
+        assert by_id["child"]["title"] == "子任务标题"
     finally:
         await store.close()
 

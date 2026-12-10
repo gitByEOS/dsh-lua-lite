@@ -37,6 +37,8 @@ def workspace_project_id(workspace):
 
 
 _VERSION = 1
+# 新项目发布后仍是回滚日志，切到 WAL 前会短暂独占。扫描时零等待会把兄弟项目的这扇窗口报成存储失败。
+_BUSY_TIMEOUT_SECONDS = 1
 _HEADER_FIELDS = {
     "session_id", "root_session_id", "depth", "parent_session_id", "parent_turn_id",
     "parent_call_id", "run_id", "child_turn_id", "name", "description", "prompt",
@@ -236,7 +238,7 @@ def _open_database(project, *, is_read_only):
         with checked_database_objects(project) as (verify, expected):
             _check_database_files(project)
             connection = sqlite3.connect((project / "state.sqlite3").as_uri() + f"?mode={mode}", uri=True,
-                                        isolation_level=None, timeout=0)
+                                        isolation_level=None, timeout=_BUSY_TIMEOUT_SECONDS)
             verify()
             if _opened_database_identity(connection) != expected:
                 raise ApplicationError("invalid_storage_path")
@@ -285,6 +287,23 @@ def _read_project(home, project_id):
     finally:
         if connection is not None:
             connection.close()
+
+
+def _display_title(text):
+    if not isinstance(text, str):
+        return ""
+    return " ".join(text.split())[:80]
+
+
+def _session_title(connection, session_id):
+    for row in connection.execute("SELECT body FROM events WHERE session_id=? ORDER BY seq", (session_id,)):
+        body = _decode(row["body"])
+        if not isinstance(body, dict) or body.get("kind") != "input":
+            continue
+        title = _display_title(body.get("text"))
+        if title:
+            return title
+    return ""
 
 
 def _stored_header(row):
@@ -909,8 +928,8 @@ class ProjectStore:
             if operation == "export_transcript":
                 return self._export(connection, project, project_id, payload)
             if operation == "list_sessions":
-                sessions = [_stored_header(row) for row in connection.execute(
-                    "SELECT * FROM sessions ORDER BY session_id")]
+                sessions = [{**_stored_header(row), "title": _session_title(connection, row["session_id"])}
+                            for row in connection.execute("SELECT * FROM sessions ORDER BY session_id")]
                 return {"project_id": project_id, "sessions": sessions}
             return self._query_events(connection, project, operation, payload)
 

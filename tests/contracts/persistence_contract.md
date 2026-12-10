@@ -34,6 +34,8 @@
 | AC-PS-027 | F-PS-006 | 导出目录已发布但最终同步结果无法确认时，调用方收到结果未知及可能位置，不被报告为未发生 | 宿主发布故障注入：在原子发布后令父目录同步失败，核对结果未知、目标原件可验证且无自动重试创建第二次导出 | `tests/integration/test_persistence.py` | `test_ac_ps_027` |
 | AC-PS-028 | F-PS-011 | flush失败前仅在内存接纳的事实，不会作为持久事件出现在公开输出 | 安装包：挂住公开观察，接纳事实后注入提交失败，核对独立只读连接与全部公开帧；preview单独分类，不作为持久事实断言 | `tests/integration/test_persistence.py` | `test_ac_ps_028` |
 | AC-PS-030 | F-PS-013 | 项目目录名等于工作区绝对路径换成的横线名；子会话目录在所属根的 `subagents` 下，事件库留在项目目录 | 单元：登记临时工作区并写入根、子 header，核对目录与 `state.sqlite3` 位置 | `tests/unit/test_project_store.py` | `test_ac_ps_030` |
+| AC-PS-031 | F-PS-001 | 兄弟项目持有短暂排他锁时，另一工作区仍登记成功且项目 ID 不同 | 单元：登记后用外部连接独占回滚日志库约 0.3 秒，同时打开另一工作区 | `tests/unit/test_project_store.py` | `test_ac_ps_031` |
+| AC-PS-032 | F-PS-014 | 会话列表的标题是该会话第一条非空输入，后续输入不覆盖。项目标识和目录名不变 | 单元：写入根与子的输入后查询 `list_sessions` | `tests/unit/test_project_store.py` | `test_ac_ps_032` |
 
 ## 执行要求
 
@@ -74,3 +76,5 @@
 | 2026-12-03 | AC-PS-020 | 安装版通过 | `tests/integration/test_persistence.py::test_ac_ps_020`：1项PASSED、0skip；合法门禁后执行，见`product.log`／`product.xml` |
 | 2026-12-08 | AC-PS-029 | 退役，非通过 | 平级目录不能表示子会话属于哪条根。见退役清单 |
 | 2026-12-08 | AC-PS-030 | 源码单测通过 | `tests/unit/test_project_store.py::test_ac_ps_030` 通过。子目录在所属根的 `subagents` 下，`state.sqlite3` 留在项目目录。未重跑安装包全量 |
+| 2026-12-09 | AC-PS-031 | 源码单测通过 | `tests/unit/test_project_store.py::test_ac_ps_031` 通过。兄弟项目排他 0.3 秒时另一工作区仍登记。4117 运行 `d22c7e87a9e64fac9635003256784f74` 在同样窗口内 accepted。未重跑安装包 |
+| 2026-12-09 | AC-PS-032 | 源码单测通过 | `pytest tests/unit/test_project_store.py::test_ac_ps_032 -q` 通过。标题是第一条非空 input，后续输入不覆盖，子会话用自己的输入。项目标识与目录名不变。未重跑安装包 |
