@@ -65,5 +65,9 @@ def test_model_usage_does_not_mix_child_compaction_or_previous_turn():
 
 def test_untrusted_control_sequences_and_markup_remain_text():
     assert safe_text("你好\x1b[2J\x1b]52;c;secret\x07[red]文本\x00") == "你好[red]文本"
+    link = "\x9d8;id=16286595;docs/rules/git_commit.md\x9c提交规则\x9d8;;\x9c"
+    assert safe_text("按仓库的" + link) == "按仓库的提交规则"
+    assert safe_text("按仓库的\x1b]8;id=16286595;docs/rules/git_commit.md提交规则\x1b]8;;") == "按仓库的提交规则"
+    assert safe_text("标题\x1b]0;窗口标题\x07后") == "标题后"
     assert safe_text("中\r\n文\t尾") == "中\n文\t尾"
     assert safe_text("👩‍💻") == "👩‍💻"

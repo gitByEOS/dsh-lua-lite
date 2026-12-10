@@ -10,8 +10,9 @@ def test_missing_usage_is_unavailable_not_zero():
     state = TuiState()
     info = {"model": "模型", "provider": "甲", "max_context": 128000, "permission_mode": "read-only", "approval_policy": "ask"}
     result = build_statusline(state, info, 140, 65)
-    assert "128k(声明)" in result.plain and "用量 —" in result.plain
-    assert "0%" not in result.plain and "只读+询问" in result.plain and "应用 1m5s" in result.plain
+    assert "[模型] · 128k" in result.plain
+    assert "用量" not in result.plain and "0%" not in result.plain and "窗口" not in result.plain
+    assert "只读" not in result.plain and "询问" not in result.plain and "应用" not in result.plain
 
 
 def test_unknown_capacity_does_not_gain_default():
@@ -25,9 +26,9 @@ def test_narrow_line_keeps_danger_and_pending_without_overflow():
     info = {"model": "超长模型名称" * 10, "provider": "超长连接名称" * 10, "permission_mode": "danger-full-access", "approval_policy": "never"}
     for width in (0, 5, 12, 20, 40, 80, 160):
         line = build_statusline(state, info, width, 999)
-        assert cell_len(line.plain) <= width and "\n" not in line.plain
+        assert all(cell_len(row) <= width for row in line.plain.split("\n"))
         if width >= 20:
-            assert "危险" in line.plain and "待答1" in line.plain
+            assert "⏵⏵" in line.plain and "待答1" in line.plain
 
 
 def test_history_has_no_executable_model_or_old_jobs():
@@ -35,8 +36,20 @@ def test_history_has_no_executable_model_or_old_jobs():
     state.is_history = True
     state.jobs[("old", "job")] = {"status": "running"}
     line = build_statusline(state, {"model": "历史模型", "max_context": 200000}, 140)
-    assert "未选择执行模型" in line.plain and "任务1" not in line.plain
+    assert "未选择执行模型" in line.plain and "任务1" not in line.plain and "只读" in line.plain
     assert "历史模型" not in line.plain
+
+
+def test_non_default_modes_use_claude_footer():
+    state = TuiState()
+    write = build_statusline(state, {"model": "模型", "permission_mode": "workspace-write", "approval_policy": "ask"}, 160)
+    danger = build_statusline(state, {"model": "模型", "permission_mode": "danger-full-access", "approval_policy": "never"}, 160)
+    assert "⏵⏵ accept edits on (shift+tab to cycle)" in write.plain
+    assert "⏵⏵ bypass permissions on (shift+tab to cycle)" in danger.plain
+    assert "询问" not in write.plain and "不询问" not in danger.plain
+    assert any(str(span.style) == "bright_magenta" for span in write.spans)
+    assert any(str(span.style) == "bright_red" for span in danger.spans)
+    assert any(str(span.style) == "bright_black" and "shift+tab" in write.plain[span.start:span.end] for span in write.spans)
 
 
 def test_real_usage_flows_through_http_lua_and_statusline(tmp_path):
@@ -63,7 +76,7 @@ def test_real_usage_flows_through_http_lua_and_statusline(tmp_path):
                 assert (await handle.result())["state"] == "succeeded"
                 assert state.model_usage["cache_read_input_tokens"] == 20
                 result = build_statusline(state, {"model": "模型", "max_context": 128}, 160, 100)
-                assert "50% · 64/128" in result.plain
+                assert "50% · 128" in result.plain and "64 tokens" in result.plain
                 assert any(str(span.style) == "magenta" for span in result.spans)
                 assert "真实成功正文" in state.transcript()
     asyncio.run(run())

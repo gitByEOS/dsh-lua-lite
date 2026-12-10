@@ -3,7 +3,8 @@
 from collections import OrderedDict
 from copy import deepcopy
 
-from dsh_lua.channels.tui.content import safe_text, tool_identity, tool_result_text
+from dsh_lua.channels.tui import theme
+from dsh_lua.channels.tui.content import public_text, safe_text, tool_label, tool_result_text
 
 _LABELS = {"queued": "排队", "running": "运行", "succeeded": "完成", "failed": "失败",
            "cancelled": "已取消", "stopping": "正在停止", "pending": "等待批准",
@@ -12,19 +13,66 @@ _LABELS = {"queued": "排队", "running": "运行", "succeeded": "完成", "fail
 
 def committed_text(event, selected_session):
     kind = event["kind"]
-    source = "你" if kind == "input" else "助手"
-    if event.get("session_id") != selected_session:
-        source = f"子代理 {event.get('session_id', '')[:8]}"
     if kind in {"input", "assistant", "inbox"} and isinstance(event.get("text"), str):
-        return ("消息 " if kind == "inbox" else "") + source + "：" + safe_text(event["text"])
+        body = ("消息 " if kind == "inbox" else "") + safe_text(event["text"])
+        if event.get("session_id") != selected_session:
+            body = f"{event.get('session_id', '')[:8]} {body}"
+        mark = "> " if kind == "input" and event.get("session_id") == selected_session else theme.REPLY_MARK + " "
+        return mark + body
     if kind == "tool_result":
-        result = event.get("result", {})
-        title = f"工具 {tool_identity(event)}：{_LABELS.get(result.get('state'), result.get('state', ''))}"
-        detail = tool_result_text(result)
-        return title + ("\n\n" + detail if detail else "")
+        return _tool_block(event)
+    if kind == "terminal" and event.get("state") == "succeeded":
+        duration = _clock(event.get("elapsed_ms"))
+        if duration is not None:
+            return f"{theme.WORKED_MARK} Worked for {duration}"
     if kind == "terminal":
         return f"[{event.get('session_id', '')[:8]} {_LABELS.get(event['state'], event['state'])}]"
+    if kind == "skill_listing":
+        return _skill_line(event)
+    if kind == "model/notice" and isinstance(event.get("text"), str):
+        return safe_text(event["text"])
     return ""
+
+
+def _skill_line(event):
+    """只有明确的非初始附件才显示计数。"""
+    if event.get("is_initial") is not False:
+        return ""
+    count = event.get("skill_count")
+    if type(count) is not int or count < 0:
+        return ""
+    return f"{count} skills available"
+
+
+def _tool_block(event):
+    """已结算工具挂在对话符号下，字段仍用公开投影。"""
+    heading = f"{theme.REPLY_MARK} {tool_label(event)}"
+    parts = []
+    detail = tool_result_text(event.get("result", {}))
+    if detail:
+        parts.append(detail)
+    patch = event.get("patch")
+    if isinstance(patch, str) and patch:
+        parts.append(public_text(patch))
+    if not parts:
+        return heading
+    rows = "\n".join(parts).split("\n")
+    hung = ["  ⎿ " + rows[0]]
+    hung.extend("    " + row for row in rows[1:])
+    return heading + "\n" + "\n".join(hung)
+
+
+def _clock(elapsed_ms):
+    if type(elapsed_ms) not in {int, float} or elapsed_ms < 0:
+        return None
+    seconds = int(elapsed_ms // 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h{minutes}m"
+    if minutes:
+        return f"{minutes}m{seconds}s"
+    return f"{seconds}s"
 
 
 class TuiState:
@@ -136,8 +184,9 @@ class TuiState:
             if text:
                 lines.append(text)
         for frame in self.previews.values():
-            source = "助手预览" if frame["session_id"] == self.session_id else f"子代理预览 {frame['session_id'][:8]}"
-            lines.append(f"{source}：{safe_text(frame['text'])}")
+            mark = theme.REPLY_MARK
+            prefix = f"{mark} " if frame["session_id"] == self.session_id else f"{mark} {frame['session_id'][:8]} "
+            lines.append(prefix + safe_text(frame["text"]))
         return "\n\n".join(lines)
 
     def work_status(self):

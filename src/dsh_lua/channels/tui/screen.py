@@ -3,11 +3,13 @@
 from dataclasses import dataclass, field
 
 from rich.console import Console
+from rich.markdown import Markdown
 from rich.text import Text
 
 from dsh_lua.channels.tui import theme
 from dsh_lua.channels.tui.state import safe_text
-from dsh_lua.channels.tui.content import tool_identity
+from dsh_lua.channels.tui.terminal import terminal_colors
+from dsh_lua.channels.tui.content import SgrStyle, _STDERR_MARK, combine_style, sgr_plain, tool_identity
 
 
 _LABELS = {"queued": "排队", "running": "运行", "succeeded": "完成", "failed": "失败",
@@ -71,14 +73,107 @@ def work_summary(state, elapsed):
     return rows
 
 
-def transcript_text(value):
-    text = Text(safe_text(value))
-    start = 0
-    for line in text.plain.splitlines(keepends=True):
-        if line.startswith("你："):
-            text.stylize(theme.ASK_ACCENT, start, start + 2)
-        start += len(line)
+def transcript_text(value, width=80):
+    if str(value).startswith(theme.REPLY_MARK + " ") and "\n  ⎿ " in str(value):
+        return _tool_text(str(value))
+    plain = safe_text(value)
+    if plain.startswith("> "):
+        line = Text()
+        line.append("> ", style=f"{theme.MUTED} on {theme.USER_BAR}")
+        line.append(plain[2:], style=f"{theme.TEXT} on {theme.USER_BAR}")
+        return line
+    if plain.startswith(theme.REPLY_MARK + " "):
+        return _reply_text(plain[len(theme.REPLY_MARK) + 1:], width)
+    if plain.startswith(theme.WORKED_MARK + " "):
+        return Text(plain, style=theme.MUTED)
+    return Text(plain)
+
+
+def _reply_text(body, width):
+    """助手正文按 Markdown 排在两格宽的槽里，续行也从第 2 列开始。"""
+    width = max(4, int(width))
+    inner = max(4, width - 3)
+    # 只给宽度时，dumb 终端会把 Rich 宽度退回 80，标题会被截在左边的空格里。
+    console = Console(width=inner, height=10000, force_terminal=True, color_system=terminal_colors()[1], highlight=False)
+    kept = []
+    for segments in console.render_lines(Markdown(body), pad=False):
+        line = Text()
+        for segment in segments:
+            if not segment.text:
+                continue
+            line.append(segment.text, style=_reply_style(segment.style))
+        line.rstrip()
+        kept.append(line)
+    while kept and not kept[-1].plain:
+        kept.pop()
+    if not kept:
+        return Text(theme.REPLY_MARK + " ", style=theme.TEXT)
+    text = Text()
+    room = width - 3
+    for index, line in enumerate(kept):
+        if index:
+            text.append("\n")
+        text.append(theme.REPLY_MARK + " " if index == 0 else "  ", style=theme.TEXT)
+        if line.cell_len > room:
+            line.truncate(room)
+        text.append(line)
     return text
+
+
+def _reply_style(style):
+    """行内代码和代码块不铺黑底。Rich 默认 markdown.code 是 cyan on black。"""
+    if style is None or str(style) in {"", "none", "None"}:
+        return theme.TEXT
+    bgcolor = getattr(style, "bgcolor", None)
+    if bgcolor is None or getattr(bgcolor, "is_default", False):
+        return style
+    bare = style.copy()
+    bare._bgcolor = None
+    bare._ansi = None
+    bare._hash = None
+    bare._style_definition = None
+    return bare
+
+
+def _tool_text(plain):
+    """unified diff 和标准错误由界面上色，工具自己的 SGR 叠加上去。"""
+    lines = plain.split("\n")
+    block = Text()
+    mark = theme.REPLY_MARK + " "
+    rest = lines[0][len(mark):]
+    name, separator, tail = rest.partition("(")
+    block.append(mark, style=theme.TEXT)
+    block.append(name, style=f"bold {theme.TEXT}")
+    if separator:
+        block.append(separator + tail, style=theme.TEXT)
+    # git diff 的标准输出保持原文。只有文件更新补丁才铺 Claude 的暗色行底。
+    paint_diff = name == "edit_file"
+    mode, seen_hunk, sgr = None, False, SgrStyle()
+    for line in lines[1:]:
+        block.append("\n")
+        gutter, content = ("  ⎿ ", line[4:]) if line.startswith("  ⎿ ") else ("    ", line[4:]) if line.startswith("    ") else ("", line)
+        if gutter:
+            block.append(gutter, style=theme.MUTED)
+        visible = content[len(_STDERR_MARK):] if content.startswith(_STDERR_MARK) else content
+        probe = _STDERR_MARK + sgr_plain(visible) if content.startswith(_STDERR_MARK) else sgr_plain(visible)
+        mode, seen_hunk, base = _line_style(probe, mode, seen_hunk, paint_diff)
+        for piece, overlay in sgr.feed(visible):
+            block.append(piece, style=combine_style(base, overlay))
+    return block
+
+
+def _line_style(content, mode, seen_hunk, paint_diff):
+    if content.startswith(_STDERR_MARK):
+        return "err", seen_hunk, theme.FAILED
+    if content.startswith(("Exit code ", "Error: ", "[output")):
+        return None, seen_hunk, theme.TEXT
+    if content.startswith(("@@", "diff --git ", "--- ", "+++ ")):
+        return mode, True, theme.MUTED
+    if paint_diff and seen_hunk and content.startswith("+") and not content.startswith("+++"):
+        return mode, seen_hunk, f"{theme.TEXT} on {theme.DIFF_ADD}"
+    if paint_diff and seen_hunk and content.startswith("-") and not content.startswith("---"):
+        return mode, seen_hunk, f"{theme.TEXT} on {theme.DIFF_DEL}"
+    return mode, seen_hunk, theme.TEXT
 
 
 def pop_detail_lines(view, width):
@@ -89,9 +184,9 @@ def pop_detail_lines(view, width):
 
 def _choice_row(label, detail, is_selected, width):
     row = Text("› " if is_selected else "  ", style=theme.HIGHLIGHT if is_selected else theme.MUTED)
-    row.append(safe_text(label), style=f"bold {theme.SELECTED}" if is_selected else theme.TEXT)
+    row.append(safe_text(label), style=theme.HIGHLIGHT if is_selected else theme.TEXT)
     if detail:
-        row.append("  " + safe_text(detail), style=theme.MUTED)
+        row.append("  " + safe_text(detail), style=theme.HIGHLIGHT if is_selected else theme.MUTED)
     row.truncate(max(1, width), overflow="ellipsis")
     return row
 
@@ -133,20 +228,30 @@ def pop_text(view, width, visible_rows=8):
     return Text("\n").join([text, *rows])
 
 
+def _fit_line(row, width):
+    row.truncate(max(1, width), overflow="ellipsis")
+    return row
+
+
 def command_text(candidates, selected, width, query, visible_rows=8):
-    text = Text("─ 命令 ", style=theme.INPUT_RULE)
-    text.append("─" * max(0, width - text.cell_len))
+    header = _fit_line(Text("─ 命令 ", style=theme.INPUT_RULE), width)
+    gap = width - header.cell_len
+    if gap > 0:
+        header.append("─" * gap, style=theme.INPUT_RULE)
+    lines = [header]
     if not candidates:
-        text.append("\n  没有匹配的命令", style="#d78700")
-        return text
+        lines.append(_fit_line(Text("  没有匹配的命令", style="#d78700"), width))
+        return Text("\n").join(lines)
     limit = max(1, min(8, visible_rows))
     start = max(0, min(selected - limit // 2, len(candidates) - limit))
     for index in range(start, min(len(candidates), start + limit)):
         candidate = candidates[index]
-        text.append("\n" + ("› " if index == selected else "  "), style=theme.HIGHLIGHT)
-        style = theme.SUCCESS if query.strip() == candidate.name else "yellow"
-        text.append(candidate.name, style=f"bold {style}" if index == selected else style)
-        text.append("  " + candidate.description, style=theme.TEXT)
+        picked = index == selected
+        row = Text("› " if picked else "  ", style=theme.HIGHLIGHT if picked else theme.MUTED)
+        row.append(candidate.name, style=theme.HIGHLIGHT if picked else theme.SUCCESS if query.strip() == candidate.name else "yellow")
+        tail = "  " + candidate.description
         if candidate.availability:
-            text.append(" · " + candidate.availability, style=theme.MUTED)
-    return text
+            tail += " · " + candidate.availability
+        row.append(tail, style=theme.HIGHLIGHT if picked else theme.MUTED)
+        lines.append(_fit_line(row, width))
+    return Text("\n").join(lines)

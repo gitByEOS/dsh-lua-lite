@@ -1,19 +1,13 @@
 """最底部状态单行：只投影公开快照，不估算计量或执行外部动作。"""
 
 from collections.abc import Mapping
-import math
 
 from rich.cells import cell_len
 from rich.text import Text
 
 from dsh_lua.api import MAX_CONTEXT
+from dsh_lua.channels.tui import theme
 from dsh_lua.channels.tui.state import safe_text
-
-
-_STATES = {"idle": "空闲", "running": "运行", "stopping": "正在停止", "succeeded": "完成", "failed": "失败", "cancelled": "已取消"}
-_COLORS = {"running": "#e6a15c", "stopping": "#e6a15c", "succeeded": "green", "failed": "red", "cancelled": "yellow"}
-_PERMISSIONS = {"read-only": "只读", "workspace-write": "工作区可写", "danger-full-access": "危险·不限制"}
-_POLICIES = {"ask": "询问", "never": "不询问"}
 
 
 def format_tokens(value):
@@ -42,85 +36,118 @@ def _usage(state):
     return usage
 
 
-def _duration(seconds):
-    seconds = int(seconds) if isinstance(seconds, (int, float)) and math.isfinite(seconds) and seconds >= 0 else 0
-    minutes, remainder = divmod(seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    if hours:
-        return f"{hours}h{minutes}m"
-    return f"{minutes}m{remainder}s" if minutes else f"{remainder}s"
-
-
-def _occupancy(state, maximum, is_bar):
-    usage = None if state.is_child else _usage(state)
-    if type(maximum) is not int or not 1 <= maximum <= MAX_CONTEXT:
-        used = format_tokens(usage["input_tokens"]) if usage is not None else "—"
-        return Text(f"窗口未声明 · 用量 {used}", style="dim")
-    result = Text(f"窗口 {format_tokens(maximum)}(声明) · ", style="dim")
-    if usage is None:
-        result.append("用量 —")
-        return result
-    used = usage["input_tokens"]
-    percent = used * 100 // maximum
-    color = "green" if percent < 50 else "magenta" if percent < 70 else "yellow" if percent < 90 else "red"
-    if is_bar:
-        filled = min(10, used * 10 // maximum)
-        result.append("█" * filled + "░" * (10 - filled) + " ", style=color)
-    result.append(f"{min(percent, 100)}% · {format_tokens(used)}/{format_tokens(maximum)}", style=color)
-    if used > maximum:
-        result.append(" 超限", style="bold red")
-    return result
-
-
-def _context(state):
-    identity = _single_line(state.session_id or "新对话")[:12]
-    return ("子·只读 " if state.is_child else "根 ") + identity
-
-
 def _pending(state):
     return len(state.approvals) + len(getattr(state, "questions", {}))
 
 
-def _turn_seconds(state):
-    frames = [event for event in state.events if event.get("session_id") == state.session_id]
-    if not frames:
-        return None
-    turn = frames[-1].get("turn_id")
-    elapsed = [event["elapsed_ms"] for event in frames if event.get("turn_id") == turn
-               and type(event.get("elapsed_ms")) in {int, float} and event["elapsed_ms"] >= 0]
-    return max(elapsed) / 1000 if elapsed else None
-
-
-def _counts(state):
+def _agents(state):
     if state.is_history:
-        return ""
-    jobs = sum(item.get("status") in {"queued", "running", "stopping"} for item in state.jobs.values())
-    agents = sum(bool(item.get("depth")) for item in state.agents.values())
-    return " · ".join(label for count, label in ((jobs, f"任务{jobs}"), (agents, f"Agents{agents}")) if count)
+        return 0
+    return sum(bool(item.get("depth")) for item in state.agents.values())
 
 
-def _line(state, info, uptime_s, stage):
-    model = "未选择执行模型" if state.is_history else _single_line(info.get("model") or "未选择执行模型")
-    provider = _single_line(info.get("provider") or "") if stage < 5 and not state.is_history else ""
-    effort = _single_line(info.get("effort") or "") if stage < 4 and not state.is_history else ""
-    result = Text("[" + (provider + " / " if provider else "") + model + (" · " + effort if effort else "") + "]", style="cyan")
-    if not state.is_history:
-        result.append(" ")
-        result.append_text(_occupancy(state, info.get("max_context"), stage == 0))
-    result.append(" | " + _context(state), style="dim")
-    permission = "只读" if state.is_history or state.is_child else _PERMISSIONS.get(info.get("permission_mode"), "权限未提供")
-    policy = _POLICIES.get(info.get("approval_policy"))
-    result.append(" · " + permission + ("+" + policy if policy else ""), style="red" if "危险" in permission else "dim")
-    state_name = "只读历史" if state.is_history else _STATES.get(state.turn_state, "状态未知")
-    result.append(" | " + state_name, style=_COLORS.get(state.turn_state, "dim"))
-    if _pending(state):
-        result.append(f" · 待答{_pending(state)}", style="bold cyan")
-    if stage < 3 and (counts := _counts(state)):
-        result.append(" · " + counts, style="dim")
-    if stage < 2:
-        result.append(" · 应用 " + _duration(uptime_s), style="dim")
-        if (turn_seconds := _turn_seconds(state)) is not None:
-            result.append(" · 轮次 " + _duration(turn_seconds), style="dim")
+def _mode_label(state, info):
+    """默认只读对齐 Claude default，不占底栏。历史和子会话仍标只读。"""
+    if state.is_history or state.is_child:
+        return "只读", "dim"
+    mode = info.get("permission_mode")
+    if mode in (None, "read-only"):
+        return None, None
+    if mode == "workspace-write":
+        return "⏵⏵ accept edits on", theme.MODE_ACCEPT
+    if mode == "danger-full-access":
+        return "⏵⏵ bypass permissions on", theme.MODE_BYPASS
+    return "权限未提供", "dim"
+
+
+def _percent_color(percent):
+    if percent < 50:
+        return "green"
+    if percent < 70:
+        return "magenta"
+    if percent < 90:
+        return "yellow"
+    return "red"
+
+
+def _model_line(state, info, width, *, bar, tokens):
+    name = "未选择执行模型" if state.is_history else _single_line(info.get("model") or "未选择执行模型")
+    result = Text("[" + name + "]", style="cyan")
+    if state.is_history:
+        return result
+    maximum = info.get("max_context")
+    declared = maximum if type(maximum) is int and 1 <= maximum <= MAX_CONTEXT else None
+    usage = None if state.is_child else _usage(state)
+    if declared is None:
+        result.append(" · 未声明", style="dim")
+        return result
+    context = format_tokens(declared)
+    if usage is None:
+        result.append(" · " + context, style="dim")
+        return result
+    used = usage["input_tokens"]
+    percent = used * 100 // declared
+    color = _percent_color(percent)
+    result.append(" ")
+    if bar:
+        filled = min(10, used * 10 // declared)
+        result.append("█" * filled + "░" * (10 - filled) + " ", style=color)
+    result.append(f"{min(percent, 100)}% · {context}", style=color)
+    if used > declared:
+        result.append(" 超限", style="bold red")
+    if tokens:
+        mark = f"{used} tokens"
+        gap = width - cell_len(result.plain) - cell_len(mark)
+        if gap >= 2:
+            result.append(" " * gap + mark, style="dim")
+    return result
+
+
+def _footer_line(state, info, *, cycle):
+    label, style = _mode_label(state, info)
+    line = Text()
+    if label:
+        line.append(label, style=style)
+        if cycle and style != "dim":
+            line.append(" (shift+tab to cycle)", style="bright_black")
+    extras = []
+    agents = _agents(state)
+    if agents:
+        noun = "agent" if agents == 1 else "agents"
+        extras.append((f"< {agents} {noun}", "dim"))
+    pending = _pending(state)
+    if pending:
+        extras.append((f"待答{pending}", "bold cyan"))
+    for text, piece_style in extras:
+        if line.plain:
+            line.append(" · ", style="dim")
+        line.append(text, style=piece_style)
+    return line if line.plain else None
+
+
+def _fits(text, width):
+    return all(cell_len(line) <= width for line in text.plain.split("\n"))
+
+
+def _compose(state, info, width, *, bar, tokens, cycle):
+    result = _model_line(state, info, width, bar=bar, tokens=tokens)
+    footer = _footer_line(state, info, cycle=cycle)
+    if footer is None:
+        return result
+    if cell_len(footer.plain) > width:
+        short = Text()
+        label, style = _mode_label(state, info)
+        if label and style != "dim":
+            short.append("⏵⏵", style=style)
+        pending = _pending(state)
+        if pending:
+            if short.plain:
+                short.append(" ")
+            short.append(f"待答{pending}", style="bold cyan")
+        footer = short if short.plain and cell_len(short.plain) <= width else None
+    if footer is not None:
+        result.append("\n")
+        result.append_text(footer)
     return result
 
 
@@ -129,18 +156,30 @@ def build_statusline(state, model_info, width, uptime_s=0) -> Text:
     if width == 0:
         return Text()
     info = model_info if isinstance(model_info, Mapping) else {}
-    for stage in range(6):
-        line = _line(state, info, uptime_s, stage)
-        if cell_len(line.plain) <= width:
+    for bar, tokens, cycle in ((True, True, True), (False, True, True), (False, False, True), (False, False, False)):
+        line = _compose(state, info, width, bar=bar, tokens=tokens, cycle=cycle)
+        if _fits(line, width):
             return line
-    if width < 20:
-        result = Text("尺寸不足", style="yellow")
-        result.truncate(width, overflow="ellipsis")
-        return result
-    markers = (" 危险" if info.get("permission_mode") == "danger-full-access" and not state.is_history and not state.is_child else "")
-    markers += f" 待答{_pending(state)}" if _pending(state) else ""
-    identity = "未选择执行模型" if state.is_history else _single_line(info.get("model") or "未选择执行模型")
-    model = Text(identity, style="cyan")
-    model.truncate(max(1, width - cell_len(markers)), overflow="ellipsis")
-    model.append(markers, style="bold red" if "危险" in markers else "bold cyan")
-    return model
+    name = "未选择执行模型" if state.is_history else _single_line(info.get("model") or "未选择执行模型")
+    model = Text("[" + name + "]", style="cyan")
+    model.truncate(width, overflow="ellipsis")
+    footer = _footer_line(state, info, cycle=False)
+    if footer is not None and cell_len(footer.plain) > width:
+        short = Text()
+        label, style = _mode_label(state, info)
+        if label and "⏵" in label:
+            short.append("⏵⏵", style=style)
+        pending = _pending(state)
+        if pending:
+            if short.plain:
+                short.append(" ")
+            short.append(f"待答{pending}", style="bold cyan")
+        footer = short if short.plain and cell_len(short.plain) <= width else None
+    if footer is not None and cell_len(model.plain) <= width:
+        model.append("\n")
+        model.append_text(footer)
+    if _fits(model, width):
+        return model
+    result = Text("尺寸不足", style="yellow")
+    result.truncate(width, overflow="ellipsis")
+    return result

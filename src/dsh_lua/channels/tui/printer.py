@@ -8,8 +8,9 @@ from dsh_lua.channels.tui.state import committed_text
 
 
 class FactPrinter:
-    def __init__(self, print_above):
+    def __init__(self, print_above, width=None):
         self._print_above = print_above
+        self._width = width or (lambda: 80)
         self._ranges = defaultdict(list)
         self._pending = asyncio.Queue()
         self.records = deque(maxlen=500)
@@ -44,7 +45,7 @@ class FactPrinter:
             text = await self._pending.get()
             try:
                 if self.issue is None:
-                    await self._print_above(transcript_text(text))
+                    await self._print_above(transcript_text(text, self._width()))
                     self.records.append(text)
             except Exception as error:
                 self.issue = error

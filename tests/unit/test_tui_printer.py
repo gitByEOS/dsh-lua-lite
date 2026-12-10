@@ -19,7 +19,7 @@ def test_persistent_ranges_merge_without_losing_out_of_order_history():
             for seq in (3, 1, 2, 3, 9, 7, 8, 7):
                 printer.enqueue({"kind": "assistant", "session_id": "root", "seq": seq, "text": str(seq)}, "root")
             await printer.drain()
-            assert captured == ["助手：3", "助手：1", "助手：2", "助手：9", "助手：7", "助手：8"]
+            assert captured == ["⏺ 3", "⏺ 1", "⏺ 2", "⏺ 9", "⏺ 7", "⏺ 8"]
             assert printer._ranges["root"] == [(1, 3), (7, 9)]
         finally:
             worker.cancel()
