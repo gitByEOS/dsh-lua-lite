@@ -149,15 +149,22 @@ class Run:
             command += ["--session", self.session_id]
         if manager.config:
             command += ["--config", str(manager.config)]
-        command += ["--", payload["prompt"]]
+        read_fd, write_fd = os.pipe()
+        os.set_inheritable(read_fd, True)
+        command += ["--reply-fd", str(read_fd), "--", payload["prompt"]]
         try:
             self.process = subprocess.Popen(
                 command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                env=manager.environment, start_new_session=True,
+                env=manager.environment, start_new_session=True, pass_fds=(read_fd,),
             )
         except OSError:
+            os.close(read_fd)
+            os.close(write_fd)
             self._file.close()
             raise RequestError("无法启动已安装CLI，请检查命令路径", 500) from None
+        os.close(read_fd)
+        self._reply = os.fdopen(write_fd, "w", encoding="utf-8")
+        self._reply_lock = threading.Lock()
         self.append("bridge", {"kind": "run_started", "run_id": self.id,
                                "workspace": str(workspace), "model": payload["model"],
                                "permission_mode": payload["permission_mode"],
@@ -212,6 +219,7 @@ class Run:
         for reader in readers:
             reader.start()
         code = self.process.wait()
+        self._close_reply()
         for reader in readers:
             reader.join()
         self.append("bridge", {"kind": "process_exit", "exit_code": code, "is_forced": self.is_forced})
@@ -226,8 +234,51 @@ class Run:
         except ProcessLookupError:
             pass
 
+    def _close_reply(self):
+        with self._reply_lock:
+            reply = self._reply
+            self._reply = None
+        if reply is None:
+            return
+        try:
+            reply.close()
+        except OSError:
+            pass
+
+    def reply(self, payload):
+        if self.state == "finished":
+            raise RequestError("这一运行已经结束", 409)
+        if not isinstance(payload, dict):
+            raise RequestError("答复必须是JSON对象")
+        request_id = payload.get("request_id")
+        if not isinstance(request_id, str) or not request_id or len(request_id) > 200 or "\x00" in request_id:
+            raise RequestError("答复缺少请求标识")
+        decision = payload.get("decision", None)
+        answers = payload.get("answers", None)
+        if (decision is None) == (answers is None):
+            raise RequestError("答复只能是批准决定或问题答案")
+        if decision is not None:
+            if decision not in {"allow", "deny"} or set(payload) - {"request_id", "decision"}:
+                raise RequestError("批准决定只能是允许或拒绝")
+            body = {"request_id": request_id, "decision": decision}
+        else:
+            if not isinstance(answers, dict) or set(payload) - {"request_id", "answers"}:
+                raise RequestError("问题答案无效")
+            body = {"request_id": request_id, "answers": answers}
+        line = json.dumps(body, ensure_ascii=False, separators=(",", ":")) + "\n"
+        with self._reply_lock:
+            if self._reply is None or self.state == "finished":
+                raise RequestError("这一运行已经结束", 409)
+            try:
+                self._reply.write(line)
+                self._reply.flush()
+            except OSError:
+                raise RequestError("无法把答复送进这次运行", 409) from None
+        return {"run_id": self.id}
+
     def stop(self):
         with self._stop_lock:
+            self._close_reply()
             if self.process.poll() is not None:
                 return
             self.signal(signal.SIGINT)
@@ -337,14 +388,15 @@ class Manager:
             session_id = header.get("session_id")
             if session_id != header.get("root_session_id") or not _is_root_session(session_id):
                 continue
-            roots[session_id] = workspace
+            title = header.get("title")
+            roots[session_id] = (workspace, title if isinstance(title, str) else "")
         return roots
 
     def library(self, raw_workspace=""):
         workspace = self._directory(raw_workspace) if raw_workspace else self.workspace
         roots = self._library_roots(workspace)
-        return {"sessions": [{"session_id": session_id, "workspace": str(path)}
-                             for session_id, path in roots.items()]}
+        return {"sessions": [{"session_id": session_id, "workspace": str(path), "title": title}
+                             for session_id, (path, title) in roots.items()]}
 
     def models(self):
         base = self.environment.get("DSH_BASE_URL", "")
@@ -487,6 +539,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError("请求不是有效JSON") from None
             if self.path == "/api/run":
                 self.reply(201, self.server.manager.start(payload))
+                return
+            match = re.fullmatch(r"/api/runs/([a-f0-9]{32})/reply", self.path)
+            if match:
+                self.reply(200, self.server.manager.require(match[1]).reply(payload))
                 return
             match = re.fullmatch(r"/api/runs/([a-f0-9]{32})/stop", self.path)
             if not match or payload != {}:

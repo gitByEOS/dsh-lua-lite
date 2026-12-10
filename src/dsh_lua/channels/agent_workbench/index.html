@@ -682,6 +682,23 @@
       .context-empty {
         padding-top: 100px;
       }
+      #replies {
+        display: none;
+        gap: 8px;
+        padding: 8px 16px;
+        border-bottom: 1px solid #243044;
+        background: #1c2430;
+      }
+      #replies.open {
+        display: grid;
+      }
+      #replies form,
+      #replies .reply-card {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
       @media (max-width: 900px) {
         .brand small {
           display: none;
@@ -762,6 +779,8 @@
         accept=".jsonl,.json,.ndjson"
       />
     </header>
+    <div id="replies"></div>
+    <p id="skills-read" hidden></p>
     <details id="settings" class="settings" open>
       <summary>
         运行设置 <span id="workspace-summary" class="workspace"></span>
@@ -1386,6 +1405,12 @@
           }
           return latestRun(list);
         }
+        function sessionLabel(id, sources) {
+          const rows = Array.isArray(sources) ? sources : [];
+          const item = rows.find((row) => row && row.session_id === id);
+          const title = item && typeof item.title === "string" ? item.title.trim() : "";
+          return title || String(id || "").slice(0, 8);
+        }
         function sessionChoices(runs, library) {
           // 项目库里的根在前，本进程刚接纳、库刷新前的根补在后面。
           const ids = [];
@@ -1399,6 +1424,15 @@
           for (const item of Array.isArray(library) ? library : []) take(item && item.session_id);
           for (const run of Array.isArray(runs) ? runs : []) take(run && run.session_id);
           return ids;
+        }
+        function sessionMenuUpdate(currentSignature, currentValue, ids, desired, isOpen) {
+          // 打开时不改控件，否则每半秒重建会把下拉关掉。
+          const signature = ids.join("\n");
+          const value = ids.includes(desired) ? desired : "";
+          if (isOpen) return { action: "defer", signature, value };
+          if (currentSignature === signature && currentValue === value) return { action: "keep", signature, value };
+          if (currentSignature === signature) return { action: "value", signature, value };
+          return { action: "rebuild", signature, value };
         }
         function cacheIdentity(event) {
           // 只展示公开哈希。缺字段、短串和原文都不显示成空哈希。
@@ -1415,6 +1449,33 @@
           const title = [key, prefix].filter(Boolean).join(" ");
           return { text: parts.join(" "), title };
         }
+        function skillsRead(records) {
+          const names = [];
+          const seen = new Set();
+          for (const record of records || []) {
+            const event = record && record.event;
+            if (!event || event.kind !== "tool_result" || event.name !== "read_skill") continue;
+            const value = event.result && event.result.value;
+            const name = value && value.name;
+            if (event.result.state === "succeeded" && typeof name === "string" && name && !seen.has(name)) {
+              seen.add(name);
+              names.push(name);
+            }
+          }
+          return names;
+        }
+        function pendingReplies(records) {
+          const open = new Map();
+          for (const record of records || []) {
+            const event = record && record.event;
+            if (!event || typeof event.request_id !== "string") continue;
+            if (event.kind === "approval_requested" || event.kind === "question_requested")
+              open.set(event.request_id, event);
+            if (event.kind === "approval_resolved" || event.kind === "question_resolved")
+              open.delete(event.request_id);
+          }
+          return [...open.values()];
+        }
         global.AgentWorkbench = {
           Store,
           labels,
@@ -1427,15 +1488,19 @@
           latestRun,
           sessionWatch,
           sessionChoices,
+          sessionLabel,
+          sessionMenuUpdate,
           cacheIdentity,
           modelChoices,
+          pendingReplies,
+          skillsRead,
         };
       })(globalThis);
     </script>
     <script>
       (function () {
         "use strict";
-        const { Store, labels, states, text, formatUsage, annotateUsage, cacheLosses, latestRun, sessionWatch, sessionChoices, cacheIdentity, modelChoices } =
+        const { Store, labels, states, text, formatUsage, annotateUsage, cacheLosses, latestRun, sessionWatch, sessionChoices, sessionMenuUpdate, cacheIdentity, modelChoices } =
           AgentWorkbench;
         const compactLoss = (value) => {
           const unit = value >= 1e6 ? 1e6 : value >= 1e3 ? 1e3 : 1;
@@ -1884,18 +1949,27 @@
         function syncSessionSelect() {
           const select = $("session");
           const ids = sessionChoices(settings?.runs, librarySessions);
-          const value = wantNew ? "" : watchedSession || "";
-          select.replaceChildren();
-          const fresh = element("option", "", "新会话");
-          fresh.value = "";
-          select.append(fresh);
-          for (const id of ids) {
-            const option = element("option", "", id.slice(0, 8));
-            option.value = id;
-            option.title = id;
-            select.append(option);
+          const desired = wantNew ? "" : watchedSession || "";
+          const plan = sessionMenuUpdate(select.dataset.signature || "", select.value, ids, desired, document.activeElement === select);
+          if (plan.action === "defer") {
+            select.dataset.stale = "1";
+            return;
           }
-          select.value = ids.includes(value) ? value : "";
+          delete select.dataset.stale;
+          if (plan.action === "rebuild") {
+            select.replaceChildren();
+            const fresh = element("option", "", "新会话");
+            fresh.value = "";
+            select.append(fresh);
+            for (const id of ids) {
+              const option = element("option", "", AgentWorkbench.sessionLabel(id, librarySessions));
+              option.value = id;
+              option.title = id;
+              select.append(option);
+            }
+            select.dataset.signature = plan.signature;
+          }
+          if (plan.action === "rebuild" || plan.action === "value") select.value = plan.value;
           syncWorkspaceField();
         }
         function syncWorkspaceField() {
@@ -1956,6 +2030,78 @@
               states[store.result.state] || store.result.state,
               store.result.state,
             );
+          }
+          renderReplies();
+          const read = AgentWorkbench.skillsRead(store.records);
+          const skills = $("skills-read");
+          skills.hidden = read.length === 0;
+          skills.textContent = read.length ? "本轮读过 " + read.join("、") : "";
+        }
+        function sendReply(body, form) {
+          form.querySelectorAll("button").forEach((button) => {
+            button.disabled = true;
+          });
+          api(`/api/runs/${runId}/reply`, body).catch((error) => {
+            notice(error.message);
+            form.querySelectorAll("button").forEach((button) => {
+              button.disabled = false;
+            });
+          });
+        }
+        function renderReplies() {
+          const box = $("replies");
+          const pending = AgentWorkbench.pendingReplies(store.records);
+          box.classList.toggle("open", pending.length > 0 && isRunning);
+          box.replaceChildren();
+          for (const event of pending) {
+            const form = document.createElement("form");
+            form.className = "reply-card";
+            const title = document.createElement("strong");
+            title.textContent = event.kind === "approval_requested"
+              ? "审批 " + (event.operation || event.request_id)
+              : "提问 " + event.request_id;
+            form.append(title);
+            if (event.kind === "approval_requested") {
+              for (const decision of ["allow", "deny"]) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.textContent = decision === "allow" ? "允许" : "拒绝";
+                button.addEventListener("click", () => sendReply({
+                  request_id: event.request_id, decision,
+                }, form));
+                form.append(button);
+              }
+            } else {
+              for (const question of event.questions || []) {
+                const label = document.createElement("label");
+                label.textContent = question.prompt || question.id;
+                const field = document.createElement(question.options ? "select" : "input");
+                field.name = question.id;
+                if (question.options) {
+                  for (const option of question.options) {
+                    const item = document.createElement("option");
+                    item.value = option.id;
+                    item.textContent = option.label || option.id;
+                    field.append(item);
+                  }
+                }
+                label.append(field);
+                form.append(label);
+              }
+              const button = document.createElement("button");
+              button.type = "submit";
+              button.textContent = "提交答案";
+              form.addEventListener("submit", (submit) => {
+                submit.preventDefault();
+                const answers = {};
+                for (const field of form.elements) {
+                  if (field.name) answers[field.name] = field.value;
+                }
+                sendReply({ request_id: event.request_id, answers }, form);
+              });
+              form.append(button);
+            }
+            box.append(form);
           }
         }
         function scheduleRender() {
@@ -2079,6 +2225,9 @@
           $("workspace-summary").textContent = " · " + $("workspace").value;
           clearTimeout(libraryTimer);
           libraryTimer = setTimeout(loadLibrary, 400);
+        });
+        $("session").addEventListener("blur", () => {
+          if ($("session").dataset.stale === "1") syncSessionSelect();
         });
         $("session").addEventListener("change", () => {
           wantNew = !$("session").value;

@@ -26,6 +26,9 @@
 | AC-AW-015 | F-AW-012 | 新会话把指定目录和 `--effort` 传给 CLI；续跑沿用该目录，另一目录被拒绝；无效档位和不存在的目录被拒绝。页面有努力程度和工作区 | 桩 CLI 记录参数；核对网页控件 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_015` |
 | AC-AW-016 | F-AW-013 | 项目库中的根会话出现在名单里并可 `--session` 续跑；子会话和库中没有的标识被拒绝且不启动运行。页面选择合并库与本进程运行 | 桩 CLI 的 `history list` 按项目标识返回根与子；Node 执行网页内名单函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_016` |
 | AC-AW-017 | F-AW-014 | 步骤身份行显示键与前缀前八位和路由有无；悬停为完整哈希。缺字段、过短和非十六进制不显示成空哈希 | Node 执行网页内格式化函数，并核对身份行调用它 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_017` |
+| AC-AW-018 | F-AW-015 | 未决审批留在待办，允许写入 CLI 答复管道后，结算帧把它移出待办。已结束的运行拒绝再答复 | 桩 CLI 读 `--reply-fd`；Node 执行网页内待办函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_018` |
+| AC-AW-019 | F-AW-016 | 名单有标题时显示标题，选项值仍是会话标识。没有标题时显示前八位 | 桩 CLI 的 `history list` 带回标题；Node 执行网页内标题函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_019` |
+| AC-AW-020 | F-AW-017 | 成功的 `read_skill` 进入本轮已读名单，失败的不进入 | Node 执行网页内已读技能函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_020` |
 
 ## 执行记录
 
@@ -50,6 +53,9 @@
 | 2026-12-08 | AC-AW-015 | 源码单测通过 | `PYTHONPATH=src .venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_014 tests/unit/test_agent_workbench.py::test_ac_aw_015 -q` 为 2 passed。新目录带 `--effort high`，续跑沿用该目录并改用 `low`，另一目录与无效档位被拒绝。未重跑安装包浏览器全量 |
 | 2026-12-09 | AC-AW-016 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py -k 'not test_page_is_an_installed_package_resource'` 为 8 passed。桩 CLI 按项目标识只返回该工作区的根，子会话与未知标识不启动运行，续跑带同一 `--workspace` 与 `--session`。未重跑安装包浏览器全量 |
 | 2026-12-09 | AC-AW-017 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py::test_ac_aw_017 -q` 通过。64 位哈希显示前八位和路由有无，过短与原文不显示。未重跑安装包浏览器全量 |
+| 2026-12-09 | AC-AW-018 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py::test_ac_aw_018 -q` 通过。待审留在待办，允许写入桩 CLI 的答复管道，结算后移出；已结束运行再答复返回 409。未重跑安装包浏览器全量 |
+| 2026-12-09 | AC-AW-019 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py::test_ac_aw_019 -q` 通过。有标题显示标题，空白标题显示标识前八位。桩名单带回标题且会话标识不变。未重跑安装包浏览器全量 |
+| 2026-12-09 | AC-AW-020 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py::test_ac_aw_020 -q` 通过。成功的 `read_skill` 进入已读名单，失败和读文件不进入。未重跑安装包浏览器全量 |
 
 工作台wheel SHA256 `42a10814422d97cefb2035a74880d1c38f74c12c944dd7ce5ceca65cfb15186d`，85个Python／Lua／HTML文件与源码及独立安装包一致；解释器`/tmp/dsh-lua-agent-workbench-verify/bin/python`，完整证据`.claude/agent-workbench-acceptance/README.md`。下方旧安装与原始日志路径是历史证据，不改写为新入口。
 

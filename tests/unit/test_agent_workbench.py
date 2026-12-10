@@ -321,6 +321,20 @@ time.sleep(30)
         assert argv[argv.index("--workspace") + 1] == str(other.resolve())
         assert argv[argv.index("--effort") + 1] == "low"
         manager.require(continued["run_id"]).stop()
+        sibling = tmp_path / "sibling"
+        sibling.mkdir()
+        relative = os.path.relpath(sibling, launch)
+        moved = manager.start(body | {"workspace": relative, "prompt": "邻目录", "effort": "low"})
+        deadline = time.monotonic() + 5
+        moved_root = None
+        while time.monotonic() < deadline:
+            moved_root = manager.require(moved["run_id"]).session_id
+            if moved_root and (stub_dir / moved_root).exists():
+                break
+            time.sleep(0.05)
+        argv = (stub_dir / moved_root).read_text(encoding="utf-8").splitlines()
+        assert argv[argv.index("--workspace") + 1] == str(sibling.resolve())
+        manager.require(moved["run_id"]).stop()
     finally:
         manager.close()
 
@@ -337,12 +351,17 @@ def test_ac_aw_016(tmp_path):
     assert script and "/api/sessions" in source
     code = r"""
 const assert=require('node:assert/strict');
-const {sessionChoices}=AgentWorkbench;
+const {sessionChoices, sessionMenuUpdate}=AgentWorkbench;
 const root="a".repeat(32), live="d".repeat(32);
 assert.deepEqual(sessionChoices(
   [{session_id:live},{session_id:"nope"}],
   [{session_id:root},{session_id:root}]
 ), [root, live]);
+const signature=[root, live].join("\n");
+assert.equal(sessionMenuUpdate(signature, root, [root, live], root, false).action, "keep");
+assert.equal(sessionMenuUpdate(signature, root, [root, live], live, true).action, "defer");
+assert.equal(sessionMenuUpdate("", "", [root], root, false).action, "rebuild");
+assert.equal(sessionMenuUpdate(signature, root, [root, live], live, false).action, "value");
 """
     result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -382,7 +401,7 @@ time.sleep(30)
     body = {"prompt": "续库", "model": "stub", "permission_mode": "read-only"}
     try:
         listed = manager.library("")
-        assert listed["sessions"] == [{"session_id": root, "workspace": str(launch.resolve())}]
+        assert listed["sessions"] == [{"session_id": root, "workspace": str(launch.resolve()), "title": ""}]
         assert manager.library(str(other))["sessions"] == []
         with pytest.raises(agent_workbench.RequestError) as missing:
             manager.start(body | {"session_id": "b" * 32})
@@ -426,6 +445,132 @@ assert.equal(shown.title, key+" "+prefix);
 assert.deepEqual(cacheIdentity({cache_identity:{prefix_hash:"short",routing_state:true}}), {text:"路由有", title:""});
 assert.deepEqual(cacheIdentity({}), {text:"", title:""});
 assert.equal(cacheIdentity({cache_identity:{prefix_hash:prefix,cache_key_hash:"计量问题"}}).text, "前缀bbbbbbbb");
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_ac_aw_018(tmp_path):
+    import os
+    import time
+
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script and 'id="replies"' in source
+    code = r"""
+const assert=require('node:assert/strict');
+const {pendingReplies}=AgentWorkbench;
+const asked={event:{kind:"approval_requested",request_id:"approval-1",operation:"read_file"}};
+const answered={event:{kind:"approval_resolved",request_id:"approval-1",decision:"allow"}};
+assert.equal(pendingReplies([asked]).length, 1);
+assert.deepEqual(pendingReplies([asked, answered]), []);
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+    stub_dir = tmp_path / "stub"
+    stub_dir.mkdir()
+    cli = tmp_path / "cli"
+    cli.write_text(f"""#!{sys.executable}
+import json, os, sys
+args = sys.argv[1:]
+fd = int(args[args.index("--reply-fd") + 1])
+home = os.environ["STUB_DIR"]
+event = {{"kind": "approval_requested", "request_id": "approval-1", "operation": "read_file", "call_id": "call-1"}}
+print(json.dumps({{"version": 1, "kind": "event", "event": event}}), flush=True)
+open(os.path.join(home, "reply"), "wb").write(os.read(fd, 4096))
+print(json.dumps({{"version": 1, "kind": "event", "event": {{"kind": "approval_resolved", "request_id": "approval-1", "decision": "allow"}}}}), flush=True)
+print(json.dumps({{"version": 1, "kind": "result", "state": "succeeded"}}), flush=True)
+""")
+    cli.chmod(0o755)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    manager = agent_workbench.Manager(cli, workspace, tmp_path / "logs", environment={
+        "PATH": os.environ["PATH"], "STUB_DIR": str(stub_dir),
+    })
+    try:
+        started = manager.start({"prompt": "审批", "model": "stub", "permission_mode": "read-only"})
+        run = manager.require(started["run_id"])
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if any((record["frame"].get("event") or {}).get("kind") == "approval_requested" for record in run.records):
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("页面还没看到待审")
+        assert run.reply({"request_id": "approval-1", "decision": "allow"})["run_id"] == run.id
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and run.state != "finished":
+            time.sleep(0.05)
+        assert (stub_dir / "reply").read_text(encoding="utf-8") == '{"request_id":"approval-1","decision":"allow"}\n'
+        assert run.state == "finished"
+        with pytest.raises(agent_workbench.RequestError) as finished:
+            run.reply({"request_id": "approval-1", "decision": "deny"})
+        assert finished.value.status == 409
+    finally:
+        manager.close()
+
+
+def test_ac_aw_019(tmp_path):
+    import os
+
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script
+    code = r"""
+const assert=require('node:assert/strict');
+const {sessionLabel}=AgentWorkbench;
+const root="a".repeat(32);
+assert.equal(sessionLabel(root, [{session_id:root, title:"  读取文件  "}]), "读取文件");
+assert.equal(sessionLabel(root, [{session_id:root, title:"  "}]), root.slice(0, 8));
+assert.equal(sessionLabel(root, []), root.slice(0, 8));
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+    from dsh_lua.host.project_store import workspace_project_id
+    launch = tmp_path / "launch"
+    launch.mkdir()
+    root = "b" * 32
+    project = workspace_project_id(str(launch.resolve()))
+    cli = tmp_path / "cli"
+    cli.write_text(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+if args[:2] == ["history", "list"]:
+    project = args[args.index("--project") + 1]
+    sessions = []
+    if project == {project!r}:
+        sessions = [{{"session_id": {root!r}, "root_session_id": {root!r}, "depth": 0, "title": "名单标题"}}]
+    print(json.dumps({{"kind": "result", "state": "succeeded", "sessions": sessions}}))
+    raise SystemExit(0)
+raise SystemExit(1)
+""")
+    cli.chmod(0o755)
+    manager = agent_workbench.Manager(cli, launch, tmp_path / "logs", environment={"PATH": os.environ["PATH"]})
+    try:
+        listed = manager.library("")
+        assert listed["sessions"] == [{
+            "session_id": root, "workspace": str(launch.resolve()), "title": "名单标题",
+        }]
+    finally:
+        manager.close()
+
+
+def test_ac_aw_020():
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script and 'id="skills-read"' in source
+    code = r"""
+const assert=require('node:assert/strict');
+const {skillsRead}=AgentWorkbench;
+const read={event:{kind:"tool_result",name:"read_skill",result:{state:"succeeded",value:{name:"demo"}}}};
+const failed={event:{kind:"tool_result",name:"read_skill",result:{state:"failed",code:"file_not_available"}}};
+const file={event:{kind:"tool_result",name:"read_file",result:{state:"succeeded",value:{name:"note.txt"}}}};
+assert.deepEqual(skillsRead([file, failed, read, read]), ["demo"]);
 """
     result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
