@@ -127,11 +127,17 @@ return {
                 timing = timing, source_event_seqs = host.array({ attempt.input_seq }),
                 usage = type(response) == "table" and response.usage or nil,
                 cache_identity = type(response) == "table" and response.cache_identity or nil,
+                finish = type(response) == "table" and response.finish or nil,
                 _private = { response = response } })
             if input.purpose == "conversation" then
                 turn.model_input_seq, turn.model_output_seq = attempt.input_seq, output.seq
             end
-            if type(response) == "table" and #response.calls == 0 then return response.text end
+            if type(response) == "table" then
+                if response.finish ~= nil and input.purpose == "conversation" then
+                    turn.finish_kind = response.finish
+                end
+                if #response.calls == 0 then return response.text end
+            end
             return response
         end
 
@@ -274,6 +280,8 @@ return {
                 state, code = "failed", is_text(reason) and reason or "turn_failed"
             else
                 text = result
+                -- max_tokens / interrupted 截断式完成：turn 正常成功，但带原因码
+                if turn.finish_kind ~= nil then code = turn.finish_kind end
             end
             end_step(turn, state, code)
             local terminal, assistant = session.finish(turn, state, code, text)
