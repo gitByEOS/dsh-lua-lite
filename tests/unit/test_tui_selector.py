@@ -148,13 +148,93 @@ def test_control_c_preserves_filter_and_selection_without_quitting():
         assert not app._on_key("space")
 
 
+def test_band_rows_fill_the_height_and_idle_polling_stays_off():
+    from rich.text import Text
+
+    from dsh_lua.channels.tui.terminal import TerminalBand
+
+    with create_pipe_input() as pipe:
+        band = TerminalBand(lambda width, height: Text(""), lambda width: Text("model"), lambda: "",
+                            lambda name: True, lambda: None, input=pipe, output=TerminalOutput(width=80, height=24))
+        split = band.application.layout.container.floats[0].content
+        assert sum(child.height().preferred for child in split.children) == band.height == 16
+        assert band.application.terminal_size_polling_interval is None
+
+
+def test_input_band_is_one_row_until_the_draft_wraps_or_breaks():
+    with create_pipe_input() as pipe:
+        app = StartupApp(choices(), input=pipe, output=TerminalOutput(width=20, height=16))
+        assert app.band.input_height == 1
+        app.band.buffer.text = "sdf"
+        assert app.band.input_height == 1
+        app.band.buffer.text = "第一行\n第二行"
+        assert app.band.input_height == 2
+        app.band.buffer.text = "一\n二\n三\n四"
+        assert app.band.input_height == 3
+        app.band.buffer.text = "字" * 40
+        assert app.band.input_height == 3
+
+
+def test_gray_terminal_emits_256_color_for_the_selection(monkeypatch):
+    from rich.text import Text
+
+    from dsh_lua.channels.tui.terminal import formatted, terminal_colors
+
+    monkeypatch.delenv("COLORTERM", raising=False)
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("PROMPT_TOOLKIT_COLOR_DEPTH", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    depth, system = terminal_colors()
+    assert depth == "DEPTH_8_BIT" and system == "256"
+    ansi = formatted(Text("选中", style="#bce4ff"), 20).value
+    assert "38;5;153" in ansi and "38;2;" not in ansi
+
+
+def test_selected_model_row_is_cyan_text_on_one_line():
+    with create_pipe_input() as pipe:
+        app = StartupApp(choices(), input=pipe, output=TerminalOutput(width=16, height=8))
+        panel = app._get_panel(16, 8)
+        styles = [str(span.style) for span in panel.spans]
+        assert "#bce4ff" in styles
+        assert all(" on " not in style for style in styles)
+        assert all(line.cell_len <= 16 for line in panel.split("\n"))
+
+
+def test_refresh_is_not_a_model_and_only_then_requests_again():
+    calls = []
+
+    def refresh():
+        calls.append("go")
+        return [ModelChoice("new", "新", "甲", "https://a.invalid", "next", None, 1000000, None)]
+
+    with create_pipe_input() as pipe:
+        app = StartupApp(choices(), on_refresh=refresh, input=pipe, output=TerminalOutput())
+        lines = [line.strip() for line in app._get_panel(80, 12).plain.splitlines() if line.strip()]
+        assert lines[-1] == "refresh" and lines[1].startswith("›") and "refresh" not in lines[1]
+        app.action_move(-1)
+        app.action_confirm()
+        assert calls == ["go"] and app.return_value is None
+        assert [item.model for item in app.choices] == ["next"] and "已刷新 1 个模型" in app.notice
+        app.action_confirm()
+        assert app.return_value is app.choices[0]
+
+
+def test_choice_line_shows_only_the_model_name():
+    with create_pipe_input() as pipe:
+        app = StartupApp(choices(), input=pipe, output=TerminalOutput())
+        text = app._get_panel(300, 12).plain
+        assert "› same" in text and "  Other[128k]" in text
+        assert "档位未指定" not in text and "Responses" not in text and "第一连接" not in text
+
+
 def test_long_list_keeps_selected_identity_visible_in_bounded_panel():
-    items = [ModelChoice(f"choice-{index}", "连接", "甲", "https://a.invalid", "same", None, None, None) for index in range(30)]
+    items = [ModelChoice(f"choice-{index}", "连接", "甲", "https://a.invalid", f"model-{index}", None, None, None) for index in range(30)]
     with create_pipe_input() as pipe:
         app = StartupApp(items, input=pipe, output=TerminalOutput())
         app.action_move(29)
         panel = app._get_panel(60, 6)
-        assert "choice-29" in panel.plain and "choice-0 " not in panel.plain
+        assert "model-29" in panel.plain and "model-0" not in panel.plain
         assert len(panel.plain.splitlines()) <= 6
         assert all(line.cell_len <= 60 for line in panel.split("\n"))
 
