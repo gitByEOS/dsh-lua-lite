@@ -18,6 +18,7 @@ from dsh_lua.application.trace import sample_clock
 from dsh_lua.bootstrap import EmbeddedRuntime, check_text
 from dsh_lua.host.image_input import ImageBudget, validate_images
 from dsh_lua.host.tool_process import ToolProcesses
+from dsh_lua.host.sandbox import MODES
 from dsh_lua.host.shell_process import ShellProcesses
 from dsh_lua.host.project_store import ProjectStore
 
@@ -138,6 +139,16 @@ class Application:
         self._invocations.add(task)
         task.add_done_callback(self._invocations.discard)
         return task
+
+    def set_permission_mode(self, mode):
+        """下一轮和随后的工具、Shell 使用这个档。已经在跑的轮次保持原档。"""
+        self._check_access()
+        if mode not in MODES:
+            raise ApplicationError("invalid_permission_mode")
+        self._permission_mode = mode
+        self._tools.permission_mode = mode
+        self._shells.sandbox.permission_mode = mode
+        return mode
 
     async def start_turn(self, request: RunInput) -> TurnHandle:
         """仅等待 Lua 接纳；接纳后的运行由应用持有。"""
