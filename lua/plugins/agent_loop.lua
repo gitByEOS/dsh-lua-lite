@@ -69,6 +69,21 @@ return {
             return type(issue) == "table" and is_text(issue.code) and issue.code or "turn_failed"
         end
 
+        local function bind_session_model(turn, input)
+            local route = session.next_model(turn.session_id)
+            if type(route) ~= "table" or rawequal(route, host.null) then return end
+            if input.purpose ~= "compaction" then
+                local last = session.last_model(turn.session_id)
+                if type(last) == "table" and not rawequal(last, host.null)
+                    and (last.provider ~= route.provider or last.model ~= route.model)
+                    and session.append_model_notice(turn, last, route) then
+                    input.messages = session.model_input(turn).messages
+                end
+            end
+            input.provider, input.model, input.session_route = route.provider, route.model, true
+            if is_text(route.reasoning_effort) then input.reasoning_effort = route.reasoning_effort end
+        end
+
         local function request_model(turn, input, attempt)
             if not authorize(turn, { operation = "model" }) then
                 check_running(turn)
@@ -77,14 +92,20 @@ return {
             if is_text(turn.provider) then input.provider = turn.provider end
             if is_text(turn.model) then input.model = turn.model end
             if is_text(turn.reasoning_effort) then input.reasoning_effort = turn.reasoning_effort end
+            bind_session_model(turn, input)
             local options = host.await("turn.model_options")
-            attempt.input_seq = record(turn, "model_input", {
+            local fields = {
                 messages = Surface.public_messages(input.messages), tools = input.tools,
                 max_context = input.max_context, max_output_tokens = input.max_output_tokens,
                 purpose = input.purpose, compaction_id = input.compaction_id,
                 source_event_seqs = host.array({ turn.step_start_seq }),
                 _private = { request = input, options = options },
-            }).seq
+            }
+            if input.session_route == true then
+                fields.provider, fields.model = input.provider, input.model
+                if is_text(input.reasoning_effort) then fields.reasoning_effort = input.reasoning_effort end
+            end
+            attempt.input_seq = record(turn, "model_input", fields).seq
             ctx.session_persistence:flush()
             check_running(turn)
             local response = model(input, function(preview)

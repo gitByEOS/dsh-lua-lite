@@ -6,7 +6,7 @@ local function fail(code)
 end
 
 return {
-    inject = { agent_loop = true, agent = true, subagent = true, session_query = true, session_persistence = true, jobs = false, questions = false },
+    inject = { agent_loop = true, agent = true, subagent = true, session = true, session_query = true, session_persistence = true, jobs = false, questions = false },
     setup = function(ctx)
         assert(type(ctx.agent_loop) == "function", "缺少轮次提供方")
 
@@ -144,6 +144,20 @@ return {
             resume_session = function(input)
                 ctx.agent:restore(input.session_id)
                 return ctx.agent:list(input.session_id)
+            end,
+            model_selection = function(input)
+                for key in pairs(input) do if key ~= "session_id" then fail("invalid_application_input") end end
+                ctx.agent:restore(input.session_id)
+                return ctx.session.model_route(input.session_id)
+            end,
+            select_model = function(input)
+                for key in pairs(input) do
+                    if key ~= "session_id" and key ~= "provider" and key ~= "model" and key ~= "reasoning_effort" then
+                        fail("invalid_application_input")
+                    end
+                end
+                ctx.agent:restore(input.session_id)
+                return ctx.session.select_model(input.session_id, input.provider, input.model, input.reasoning_effort)
             end,
             interrupt_agent = function(input)
                 ctx.agent:require_agent(input.session_id)

@@ -159,7 +159,7 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         return turn
     end
 
-    local surface_events = { input = true, message_batch = true, assistant = true, inbox = true }
+    local surface_events = { input = true, message_batch = true, assistant = true, inbox = true, ["model/notice"] = true }
 
     local function append_message(session, event, message, index)
         message = Values.copy(message, 60)
@@ -219,6 +219,7 @@ return { inject = { session_persistence = true }, setup = function(ctx)
     end
 
     -- 消息和待输入均从已提交事实派生，不保存第二份权威状态。
+    local model_choice, same_model
     local function apply(event)
         local session = assert(sessions[event.session_id], "会话身份未登记")
         if event.seq ~= session.seq + 1 then fail("compaction_log_inconsistent") end
@@ -250,6 +251,17 @@ return { inject = { session_persistence = true }, setup = function(ctx)
             for _, run_id in ipairs(event.run_ids or {}) do session.pending[run_id] = nil end
         elseif event.kind == "inbox" then
             append_message(session, event, { role = "user", text = event.text, source = event.source }, 1)
+        elseif event.kind == "model/notice" then
+            append_message(session, event, { role = "user", text = event.text }, 1)
+            session.model_notice = { provider = event.provider, model = event.model }
+        end
+        local picked = model_choice(event)
+        if event.kind == "model/selection" and picked then
+            session.model_pending = picked
+        elseif picked then
+            session.model_last = picked
+            session.model_notice = nil
+            if session.model_pending and same_model(session.model_pending, picked) then session.model_pending = nil end
         end
     end
 
@@ -603,6 +615,83 @@ return { inject = { session_persistence = true }, setup = function(ctx)
         for index, item in ipairs(session.turns) do
             if item == turn then table.remove(session.turns, index); break end
         end
+    end
+
+    local function choice_effort(value)
+        return is_text(value) and value or nil
+    end
+
+    function model_choice(event)
+        if event.kind == "model/selection" or (event.kind == "model_input" and event.purpose ~= "compaction") then
+            if is_text(event.provider) and is_text(event.model) then
+                return { provider = event.provider, model = event.model, reasoning_effort = choice_effort(event.reasoning_effort) }
+            end
+        end
+        if event.kind ~= "model_input" or event.purpose == "compaction" then return nil end
+        local options = type(event._private) == "table" and event._private.options or nil
+        if type(options) ~= "table" or not is_text(options.provider) or not is_text(options.model) then return nil end
+        return { provider = options.provider, model = options.model, reasoning_effort = choice_effort(options.reasoning_effort) }
+    end
+
+    function same_model(left, right)
+        return left.provider == right.provider and left.model == right.model
+            and left.reasoning_effort == right.reasoning_effort
+    end
+
+    local function copy_model(route)
+        if not route then return host.null end
+        local copy = { provider = route.provider, model = route.model }
+        if is_text(route.reasoning_effort) then copy.reasoning_effort = route.reasoning_effort end
+        return copy
+    end
+
+    local function route_label(route, other)
+        if route.provider == other.provider then return route.model end
+        return route.provider .. "/" .. route.model
+    end
+
+    function service.model_route(session_id)
+        local session = sessions[session_id] or fail("session_not_found")
+        return copy_model(session.model_pending or session.model_last)
+    end
+
+    function service.last_model(session_id)
+        local session = sessions[session_id] or fail("session_not_found")
+        return copy_model(session.model_last)
+    end
+
+    function service.next_model(session_id)
+        return service.model_route(session_id)
+    end
+
+    function service.select_model(session_id, provider, model, effort)
+        local session = sessions[session_id] or fail("session_not_found")
+        if session.header.depth ~= 0 then fail("subagent_not_resumable") end
+        if not is_text(provider) or not is_text(model) then fail("invalid_model_selection") end
+        if present(effort) and not is_text(effort) then fail("invalid_model_selection") end
+        local chosen = { provider = provider, model = model, reasoning_effort = choice_effort(effort) }
+        if not present(effort) then
+            local current = session.model_pending or session.model_last
+            if current and current.provider == provider and current.model == model then
+                chosen.reasoning_effort = current.reasoning_effort
+            end
+        end
+        local current = session.model_pending or session.model_last
+        if current and same_model(current, chosen) then return copy_model(chosen) end
+        service.event({ session_id = session_id, root_session_id = session.header.root_session_id, turn_id = host.null },
+            "model/selection", { provider = chosen.provider, model = chosen.model,
+                reasoning_effort = chosen.reasoning_effort })
+        return copy_model(chosen)
+    end
+
+    function service.append_model_notice(turn, previous, selected)
+        local session = sessions[turn.session_id] or fail("session_not_found")
+        local noted = session.model_notice
+        if noted and noted.provider == selected.provider and noted.model == selected.model then return false end
+        local text = "[model changed: assistant turns above this point were generated by "
+            .. route_label(previous, selected) .. "; the session continues with " .. route_label(selected, previous) .. "]"
+        service.event(turn, "model/notice", { text = text, provider = selected.provider, model = selected.model })
+        return true
     end
 
     function service.model_input(turn)
