@@ -347,6 +347,25 @@ def model_client_timeout():
     return Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0)
 
 
+def _chosen_model(transport, request, model, effort):
+    """会话选择写在这次请求上。没有选择时才用传输上的启动模型。"""
+    if isinstance(request, dict) and request.get("session_route") is True:
+        chosen = request.get("model")
+        if isinstance(chosen, str) and chosen.strip():
+            model = chosen
+        if "reasoning_effort" in request and request.get("reasoning_effort") in EFFORTS:
+            effort = request["reasoning_effort"]
+        return model, effort
+    options = transport.request_options if isinstance(getattr(transport, "request_options", None), dict) else {}
+    chosen = options.get("model")
+    if not isinstance(chosen, str) or not chosen.strip():
+        chosen = model
+    chosen_effort = options["effort"] if "effort" in options else effort
+    if chosen_effort is not None and chosen_effort not in EFFORTS:
+        chosen_effort = effort
+    return chosen, chosen_effort
+
+
 def make_transport(client, endpoint: str, model: str, api_key: str | None, *, effort: str | None = None):
     validate_endpoint(endpoint)
     if effort is not None and effort not in EFFORTS:
@@ -373,7 +392,7 @@ def make_transport(client, endpoint: str, model: str, api_key: str | None, *, ef
                 routing_states[conversation] = (turn_id, None)
             if state := routing_states[conversation][1]:
                 outbound["x-codex-turn-state"] = state
-        payload = _responses_request(request, model, effort)
+        payload = _responses_request(request, *_chosen_model(transport, request, model, effort))
         yield {"kind": "model_identity", **_cache_identity(payload, outbound)}
         async with _post(client, endpoint, outbound, payload) as response:
             await _check_response(response)

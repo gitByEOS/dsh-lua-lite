@@ -101,6 +101,32 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(events[1:], ["完成"])
                 self.assertNotIn("state", requests[-1].content.decode())
 
+    async def test_send_uses_the_model_currently_on_the_transport(self):
+        bodies = []
+
+        def handle(request):
+            bodies.append(json.loads(request.content))
+            return event_response(completed_packet())
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            transport = make_transport(client, "https://example.invalid/v1/responses", "startup-model", None, effort="low")
+            transport.request_options = {"model": "session-model", "effort": "high"}
+            events = [event async for event in transport({"messages": [{"role": "user", "text": "问题"}]})]
+            transport.request_options = {"model": "  ", "effort": "nope"}
+            [event async for event in transport({"messages": [{"role": "user", "text": "问题"}]})]
+            [event async for event in transport({
+                "messages": [{"role": "user", "text": "问题"}],
+                "session_id": "root", "session_route": True, "model": "session-model", "reasoning_effort": "medium",
+            })]
+        self.assertEqual(events[-1], "完成")
+        self.assertEqual(bodies[0]["model"], "session-model")
+        self.assertEqual(bodies[0]["reasoning"]["effort"], "high")
+        self.assertEqual(bodies[1]["model"], "startup-model")
+        self.assertEqual(bodies[1]["reasoning"]["effort"], "low")
+        self.assertEqual(bodies[2]["model"], "session-model")
+        self.assertEqual(bodies[2]["reasoning"]["effort"], "medium")
+        self.assertEqual(bodies[2]["prompt_cache_key"], "root")
+
     async def test_routing_state_requires_identity_and_does_not_capture_http_errors(self):
         requests = []
         replies = [200, 200, 200, 200, 500, 200, 200]
