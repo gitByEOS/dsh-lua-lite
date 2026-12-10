@@ -578,6 +578,26 @@ async def test_responses_incomplete_does_not_execute_tools(tmp_path):
 
 
 @bounded
+async def test_responses_max_output_tokens_preserves_truncated_text(tmp_path):
+    async def model(writer):
+        await send(writer, chunk("截断前的长答复"))
+        await send(writer, json.dumps({"type": "response.incomplete",
+                                       "response": {"status": "incomplete",
+                                                    "incomplete_details": {"reason": "max_output_tokens"}}}))
+
+    async with endpoint(model, path="/v1/responses") as (url, requests):
+        async with launch(tmp_path, url) as process:
+            stdout, _ = await process.communicate()
+            frames = frames_from(stdout)
+            assert process.returncode == 0
+            assert frames[-1]["state"] == "succeeded"
+            assert frames[-1]["code"] == "max_tokens"
+            assert frames[-1]["text"] == "截断前的长答复"
+            assert not any(frame.get("event", {}).get("kind") == "tool_started" for frame in frames)
+        assert len(requests) == 1
+
+
+@bounded
 async def test_prompt_creates_todo_html(tmp_path):
     from html.parser import HTMLParser
 
@@ -688,7 +708,7 @@ async def test_ac_cl_004(tmp_path):
 async def test_ac_cl_005(tmp_path):
     async def model(writer):
         await send(writer, chunk("首段"))
-        # 保留首帧后断开，缺少结束标记应产生独立诊断。
+        # 保留首帧后断开：传输中断对齐上游 TRANSPORT，保留截断文本，轮次以 interrupted 成功结束。
         await finish.wait()
 
     finish = asyncio.Event()
@@ -698,11 +718,11 @@ async def test_ac_cl_005(tmp_path):
         preview = await read_until(process, "preview")
         assert preview["text"] == "首段"
         finish.set()
-        stdout, stderr = await process.communicate()
+        stdout, _ = await process.communicate()
         frames = frames_from(stdout)
         assert all(frame["kind"] in {"event", "preview", "result"} for frame in frames)
-        assert frames[-1]["state"] == "failed" and process.returncode == 1
-        assert "模型响应未正常完成" in stderr.decode()
+        assert frames[-1]["state"] == "succeeded" and frames[-1]["code"] == "interrupted"
+        assert process.returncode == 0
 
 
 @bounded
