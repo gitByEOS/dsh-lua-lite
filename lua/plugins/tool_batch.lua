@@ -42,6 +42,62 @@ local function target(call)
     return value
 end
 
+local function split_lines(text)
+    local rows, rest = {}, text
+    while true do
+        local line, tail = rest:match("^([^\n]*)\n(.*)$")
+        if not line then
+            if rest ~= "" then rows[#rows + 1] = rest end
+            return rows
+        end
+        rows[#rows + 1] = line
+        rest = tail
+    end
+end
+
+local function bounded_diff(name, old, new)
+    local left, right, truncated = split_lines(old), split_lines(new), false
+    if #left > 40 then left, truncated = { table.unpack(left, 1, 40) }, true end
+    if #right > 40 then right, truncated = { table.unpack(right, 1, 40) }, true end
+    local rows, cols = #left, #right
+    local scores = {}
+    for index = 0, rows do scores[index] = { [0] = 0 } end
+    for column = 0, cols do scores[0][column] = 0 end
+    for index = 1, rows do
+        for column = 1, cols do
+            if left[index] == right[column] then scores[index][column] = scores[index - 1][column - 1] + 1
+            else scores[index][column] = math.max(scores[index - 1][column], scores[index][column - 1]) end
+        end
+    end
+    local hunk, index, column = {}, rows, cols
+    while index > 0 or column > 0 do
+        if index > 0 and column > 0 and left[index] == right[column] then
+            table.insert(hunk, 1, " " .. left[index])
+            index, column = index - 1, column - 1
+        elseif column > 0 and (index == 0 or scores[index][column - 1] >= scores[index - 1][column]) then
+            table.insert(hunk, 1, "+" .. right[column])
+            column = column - 1
+        else
+            table.insert(hunk, 1, "-" .. left[index])
+            index = index - 1
+        end
+    end
+    local lines = { "--- a/" .. name, "+++ b/" .. name, "@@" }
+    for _, line in ipairs(hunk) do lines[#lines + 1] = line end
+    if truncated then lines[#lines + 1] = "[补丁过长，已截断]" end
+    local text = table.concat(lines, "\n")
+    if #text > 4096 then text = text:sub(1, 4096) .. "\n[补丁过长，已截断]" end
+    return text
+end
+
+local function edit_patch(call)
+    if call.name ~= "edit_file" or type(call.arguments) ~= "table" then return nil end
+    local old, new, name = call.arguments.old_text, call.arguments.new_text, call.arguments.name
+    if type(old) ~= "string" or type(new) ~= "string" or not utf8.len(old) or not utf8.len(new) then return nil end
+    if type(name) ~= "string" or not utf8.len(name) or name == "" then name = "file" end
+    return bounded_diff(name, old, new)
+end
+
 local function display(call)
     if type(call.arguments) ~= "table" then return nil end
     local field = call.name == "bash" and "command" or file_tools[call.name]
@@ -70,9 +126,12 @@ function Batch.run(calls, options)
     local images, sources = {}, {}
     local function finish(index, result, measured)
         results[index] = result
-        options.record("tool_result", { call_id = calls[index].id, name = calls[index].name, display = display(calls[index]), result = result,
-            timing = options.timing(measured), source_event_seqs = host.array({ sources[index] }),
-            _private = images[index] and { images = images[index] } or nil })
+        local fields = { call_id = calls[index].id, name = calls[index].name, display = display(calls[index]), result = result,
+            timing = options.timing(measured), source_event_seqs = host.array({ sources[index] }) }
+        local patch = edit_patch(calls[index])
+        if patch then fields.patch = patch end
+        if images[index] then fields._private = { images = images[index] } end
+        options.record("tool_result", fields)
     end
     local function receive()
         local outcome = host.await("turn.tool_next")
