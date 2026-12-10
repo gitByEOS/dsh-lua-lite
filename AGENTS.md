@@ -13,6 +13,7 @@
 | [docs/capability-seams.md](docs/capability-seams.md) | 集成者与维护者：当前已实现的服务、提供方、消费者及支持边界 | 服务注册、注入、装配或公开入口变化后；按源码与真实入口核对，规划能力不画进已支持链路 |
 | [docs/upstream/dsh-port-map.md](docs/upstream/dsh-port-map.md) | 移植维护者：上游包、条目和本地能力的映射、差异与证据 | 核对上游新增、变更或移除时；审计水位与发布水位分别记录 |
 | [docs/rules/git_commit.md](docs/rules/git_commit.md) | 执行代理：提交格式、范围和分批 | 确定提交说明、范围或分批时；仅在用户明确要求时提交 |
+| [docs/rules/aw-rsi.md](docs/rules/aw-rsi.md) | 执行代理：任务从工作台进入；做不到的能力记在此处并维护 rsi 进度 | 工作台入口、端口或能力边界变化时；发现工作台做不到某步时追加记录 |
 
 本文件不重复入门教程、业务实现细节或任务清单。计划写入 `.claude/plan.md`，不在其中维护第二份任务状态。
 
@@ -26,7 +27,8 @@
 
 ## Agent工作入口
 
-- 本项目代理检查模型、工具、子代理、团队任务、缓存命中及日志回放时，优先使用`channels/agent_workbench`；激活环境后运行`dsh-lua-workbench --workspace "$PWD"`，完整说明见[工作台](docs/features/agent-workbench.md)
+- 任务的调查、复现和续跑一律走[工作台](docs/features/agent-workbench.md)。仓库可编辑安装启动：`dsh-lua-workbench --workspace "$PWD" --port 4117`，页面 `http://127.0.0.1:4117/`。不用旧验收目录里的进程
+- 工作台做不到的步骤写入[aw-rsi](docs/rules/aw-rsi.md)，维护该条 rsi 进度，再从 4117 复验。不把单测或静态日志算作工作台已经跑过
 - 工作台通过固定的已安装CLI运行任务，不另建Agent业务循环；CLI、TUI和嵌入验收仍从各自真实入口执行，底层单测不强制经过浏览器
 - 浏览器前台验收先读页面状态再操作，关键写入后验证；完成后按用户要求保留页面，报告真实模型／回环模型、安装版本与未测范围，不把静态回放冒充真实执行
 

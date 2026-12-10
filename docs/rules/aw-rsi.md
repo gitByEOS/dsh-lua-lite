@@ -1,0 +1,31 @@
+# 工作台自迭代
+
+任务的调查、复现和续跑只从本机工作台进入。做不到的能力记在这里，在 rsi 进度写明当前状态。补完后先重启 4117，再在新进程上复验，把结果写回同一条。不把单测、改代码前已在跑的工作台或静态日志算作工作台已经跑过。
+
+## 入口
+
+```bash
+.venv/bin/dsh-lua-workbench --workspace "$PWD" --port 4117
+```
+
+页面是 `http://127.0.0.1:4117/`。命令来自仓库可编辑安装，不用 `/tmp` 里的旧验收进程。产品默认端口仍是自动分配；代理执行任务时固定加上 `--port 4117`。
+
+CLI、TUI 和嵌入的产品验收仍走各自真实入口。工作台不替代这些入口。
+
+## 做不到时
+
+1. 在下面追加一条：日期、做不到的事、卡住的入口、rsi 进度。
+2. 只补这一条。不猜迁移，不改写已有会话目录，不另开旁路完成同一目标。
+3. 补完后停掉当前 4117，用上面的入口命令重启。每次运行会新起 CLI，也不代替这一步。
+4. 在重启后的 4117 上复验，把结果写回同一条。
+
+## 记录
+
+| 日期 | 做不到的事 | 卡住的入口 | rsi 进度 |
+|---|---|---|---|
+| 2026-12-09 | DiamondSpins 上已落盘的根会话在页面名单里出不来 | 项目目录仍是 `8d563342fd084a66a8b52ea6638abd2d`。按工作区路径算出的项目名 `Users-bole-Lotsa-DiamondSpins` 查询结果是 `project_not_found` | 已复验，不改名。重启后的 4117 查询 `/Users/bole/Lotsa/DiamondSpins`，名单有 `08bbf75b43364c37a4f34c2c1b95bc67` 和 `0ce3c53a39a1410b99fd23a463fc470b`，项目是 `Users-bole-Lotsa-DiamondSpins`。工作台 home 与 `~/.dsh-lua` 里没有那个 UUID 目录 |
+| 2026-12-09 | 把启动目录误写成工作台唯一工作区 | 新会话在运行设置里提交已存在目录。`../deepseek-harness` 会解析成 `/Users/bole/dev/learn/deepseek-harness` 并传给该次 CLI。续跑沿用这条会话的目录，不能改 | 已复验。4117 运行 `248f79510a2a40568cecaed1325513b7` 提交 `../deepseek-harness`，CLI 收到 `/Users/bole/dev/learn/deepseek-harness` 并 accepted。只读。接纳后已停止 |
+| 2026-12-09 | 只读会话调用 `glob` 和 `grep` 得到 `permission_denied` | 4117 会话 `de8004221ef34a19ab5521e4c4880482`。工具已出现在模型输入里，结果却是拒绝。代理循环把二者当成 compute，策略要求 read | 已补。代理循环改用宿主给出的 read。`test_ac_tl_032` 通过。4117 会话 `099f7944efee473bba98f81dab18cc92` 复验，两条工具都是 succeeded |
+| 2026-12-09 | 两条新工作区同时开跑时，后一条还没执行命令就 `storage_error` | 4117 同时启动 DiamondSpins 与 lotsa_wiki。wiki 运行 `8c2249d1cc1d403981ec8f10fb18f64c` 立刻失败，stderr 是无法访问项目数据 | 已补。新库在切到 WAL 前会短暂独占，扫描零等待就把兄弟项目报成存储失败。现最多等一秒。`test_ac_ps_031` 通过。4117 在回滚日志库被独占 0.4 秒时，新工作区运行 `d22c7e87a9e64fac9635003256784f74` 仍 accepted。改完后重启了 4117，运行 `3a65831f5a914e39a47036f1f0ebe45e` 同样 accepted |
+| 2026-12-09 | 历史名单和工作台名单只有会话标识，看不出这次说了什么 | 4117 会话下拉显示标识前八位。`history list` 的会话头没有标题。项目目录不能改名 | 已复验。重启后的 4117 查询 DiamondSpins，`08bbf75b43364c37a4f34c2c1b95bc67` 与 `0ce3c53a39a1410b99fd23a463fc470b` 都带出第一条输入，项目仍是 `Users-bole-Lotsa-DiamondSpins`。`test_ac_ps_032`、`test_ac_cl_043`、`test_ac_aw_019` 通过 |
+| 2026-12-09 | 工作台看不出这一轮读过哪个工作区技能 | CLI 没有按工作区读取 `.claude/skills` 或 `.agents/skills`。页面时间线只有工具名 | 已复验。重启后的 4117 运行 `698d93c253b545c6800e20dfb5b63eef` 在 `/tmp/rsi-skill-ws` 读到 `demo`，正文含技能正文，退出码 0。`test_ac_tl_033`、`test_ac_aw_020` 通过 |
