@@ -720,3 +720,62 @@ assert.equal(store.list().some((row)=>(row.event.text||"").includes("规则")), 
 """
     result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_ac_aw_025(tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(agent_workbench, "MAX_LOG", 1000)
+    monkeypatch.setattr(agent_workbench, "SEGMENT_RESERVE", 400)
+    run = agent_workbench.Run.__new__(agent_workbench.Run)
+    run.id = "ab" * 16
+    run.records = []
+    run._bytes = 0
+    run._lock = threading.Lock()
+    run._secrets = ()
+    run.segment = 1
+    run.path = tmp_path / f"{run.id}.jsonl"
+    run.segments = [run.path]
+    run._file = run.path.open("x", encoding="utf-8")
+    try:
+        for index in range(12):
+            run.append("stdout", {"kind": "preview", "text": f"{index:02d}" + "测" * 40})
+        assert len(run.segments) >= 2
+        for path in run.segments:
+            assert path.stat().st_size <= 1000
+        closed = run.segments[0].read_text(encoding="utf-8")
+        assert '"kind":"log_segment"' in closed and '"closed":true' in closed
+        assert '"continued":true' in run.segments[1].read_text(encoding="utf-8")
+        numbers = [
+            record["frame"]["text"][:2]
+            for record in run.records
+            if record["frame"].get("kind") == "preview"
+        ]
+        assert numbers == [f"{index:02d}" for index in range(12)]
+        joined = run.log_bytes().decode()
+        assert joined.index('"text":"00') < joined.index('"text":"11')
+        sealed = len(run.segments)
+        with pytest.raises(agent_workbench.RequestError, match="单帧无法写入"):
+            run.append("stdout", {"kind": "preview", "text": "超" * 1000})
+        assert len(run.segments) == sealed
+    finally:
+        run._file.close()
+
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script
+    code = r"""
+const assert=require('node:assert/strict');
+const {Store}=AgentWorkbench;
+const store=new Store();
+const base={session_id:"s",turn_id:"t"};
+store.ingest({arrival_index:0,channel:"stdout",frame:{...base,kind:"preview",channel:"answer",stream_id:"a",revision:1,text:"前"}});
+store.ingest({arrival_index:1,channel:"bridge",frame:{kind:"log_segment",segment:1,closed:true}});
+store.ingest({arrival_index:2,channel:"bridge",frame:{kind:"log_segment",segment:2,continued:true}});
+store.ingest({arrival_index:3,channel:"stdout",frame:{...base,kind:"preview",channel:"answer",stream_id:"b",revision:1,text:"后"}});
+assert.equal(store.records.length, 4);
+assert.deepEqual([...store.rows.values()].map((row)=>row.event.text), ["前","后"]);
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

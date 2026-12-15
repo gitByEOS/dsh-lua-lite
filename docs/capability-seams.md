@@ -104,7 +104,7 @@ flowchart LR
 | Cordis 装配与有序更新 | 更新由 Lua Loader 显式驱动，不等于自动热重载 |
 | Lua 轮次、项目 SQLite 会话、模型流与人工审批 | 嵌入方可答复审批。CLI 默认拒绝待审并作废提问；只有显式 `--reply-fd` 才从该管道读一行结算。`--session` 恢复根会话；子会话 id 不能 `start_turn` |
 | 安装版 POSIX CLI | 已通过真实管道首帧、中断与写出超时的切片验收，未通过首版全量验收 |
-| [Agent工作台](features/agent-workbench.md) | `channels/agent_workbench`提供本机工作入口，标准库HTTP桥接已安装CLI，并用 `--reply-fd` 代答审批与提问。名单列出当前 home 里多个项目的根会话；顶栏只复述未结束的子会话、工具和待审。不直接嵌入后端，不新增业务循环或远程App Server |
+| [Agent工作台](features/agent-workbench.md) | `channels/agent_workbench`提供本机工作入口，标准库HTTP桥接已安装CLI，并用 `--reply-fd` 代答审批与提问。名单列出当前 home 里多个项目的根会话；顶栏只复述未结束的子会话、工具和待审。公开日志写满32MiB一段后封存并续写下一段，运行继续。不直接嵌入后端，不新增业务循环或远程App Server |
 | [行为与耗时轨迹](designs/D-CL-002-time-trace.md) | 从会话事实投影步骤、文件目标、许可、结果和耗时，按 seq／调用 ID 核对；不含供应商首 token、历史存储或界面 |
 | [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码。用户附图与读图写入同一对象库，公开轨迹只有摘要 |
 | Lua 工具注册与执行 | 按服务域发现工具，模型按原调用顺序收到结果；默认 10 槽滚动并发、独立 64 调用预算与常驻 worker 已通过安装包切片验收 |

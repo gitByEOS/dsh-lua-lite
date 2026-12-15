@@ -1128,7 +1128,7 @@
               return;
             }
             if (event.kind === "process_exit") this.exit = event;
-            if (event.kind === "run_started") return;
+            if (event.kind === "run_started" || event.kind === "log_segment") return;
             let key = `event:${identity}`;
             if (
               ["tool_queued", "tool_started", "tool_result"].includes(

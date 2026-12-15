@@ -33,6 +33,7 @@
 | AC-AW-022 | F-AW-019 | 更早的用户正文出现在左侧，位于本轮输入之前，且不重复本轮输入 | Node 执行网页内投影 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_022` |
 | AC-AW-023 | F-AW-020 | 当前 home 的多个项目根会话出现在同一名单，子会话不出现。两个工作区时选项带目录名 | 登记两个临时项目后调用 `catalog`；Node 执行选项文案 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_023` |
 | AC-AW-024 | F-AW-021 | 未结束的子会话、已开始的工具和未结算审批出现在活状态。结束后这三项都消失。排队中的工具不出现 | Node 执行网页内 `liveFacts` | `tests/unit/test_agent_workbench.py` | `test_ac_aw_024` |
+| AC-AW-025 | F-AW-022 | 段满后封存并打开下一段，帧顺序保持，运行不停止。分段标记不进时间线。放不进一段的单帧拒绝写入 | 直接调用分段写入；Node 执行网页内投影 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_025` |
 
 ## 执行记录
 
@@ -62,6 +63,7 @@
 | 2026-12-09 | AC-AW-020 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py::test_ac_aw_020 -q` 通过。成功的 `read_skill` 进入已读名单，失败和读文件不进入。未重跑安装包浏览器全量 |
 | 2026-12-11 | AC-AW-021 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_021 -q --import-mode=importlib` 通过。思考行标成「思考」，回复不覆盖它。未在 4117 页面复验 |
 | 2026-12-11 | AC-AW-022 | 源码单测通过，4117 页面核对 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_022 -q --import-mode=importlib` 通过。4117 会话 `ed77c5de36e94c1db5a0e293aab72d4f` 左侧顺序为证明题、换一题、思考、回复 |
+| 2026-12-15 | AC-AW-025 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_025 -q --import-mode=importlib` 为 1 passed。段满后换文件，帧序保持，超长单帧不写入。分段标记不进时间线。未在 4117 复验 |
 
 工作台wheel SHA256 `42a10814422d97cefb2035a74880d1c38f74c12c944dd7ce5ceca65cfb15186d`，85个Python／Lua／HTML文件与源码及独立安装包一致；解释器`/tmp/dsh-lua-agent-workbench-verify/bin/python`，完整证据`.claude/agent-workbench-acceptance/README.md`。下方旧安装与原始日志路径是历史证据，不改写为新入口。
 

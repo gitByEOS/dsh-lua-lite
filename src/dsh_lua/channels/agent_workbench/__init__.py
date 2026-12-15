@@ -25,6 +25,7 @@ PAGE = Path(__file__).with_name("index.html")
 MAX_REQUEST = 64 * 1024
 MAX_FRAME = 8 * 1024 * 1024
 MAX_LOG = 32 * 1024 * 1024
+SEGMENT_RESERVE = 8192
 _SECRET = re.compile(r"api.?key|authorization|password|secret|credential|access.?token|refresh.?token|_private", re.I)
 
 
@@ -129,6 +130,8 @@ class Run:
         self.workspace = workspace
         self.effort = effort
         self.path = manager.logs / (self.id + ".jsonl")
+        self.segment = 1
+        self.segments = [self.path]
         self.records = []
         self.state = "running"
         self.exit_code = None
@@ -175,19 +178,51 @@ class Run:
 
     def append(self, channel, frame):
         with self._lock:
-            record = {"arrival_index": len(self.records), "received_at": time.time_ns() // 1_000_000,
-                      "channel": channel, "frame": public_value(frame, self._secrets)}
-            line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-            size = len(line.encode("utf-8"))
-            limit = MAX_LOG if channel == "bridge" else MAX_LOG - 8192
-            if self._bytes + size > limit:
-                raise RequestError("日志超过32MiB，运行已停止，当前日志不完整")
-            self._file.write(line)
+            record, line, size = self._encoded(channel, frame)
+            if size > MAX_LOG - SEGMENT_RESERVE:
+                raise RequestError("单帧无法写入一段完整日志，运行已停止，当前日志不完整")
+            if self._bytes + size > MAX_LOG - SEGMENT_RESERVE:
+                self._rotate_locked()
+            self._commit_locked(record, line, size)
+
+    def _encoded(self, channel, frame):
+        record = {"arrival_index": len(self.records), "received_at": time.time_ns() // 1_000_000,
+                  "channel": channel, "frame": public_value(frame, self._secrets)}
+        line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+        return record, line, len(line.encode("utf-8"))
+
+    def _commit_locked(self, record, line, size):
+        self._file.write(line)
+        self._file.flush()
+        self._bytes += size
+        self.records.append(record)
+        if record["channel"] == "bridge" and record["frame"].get("kind") == "bridge_error":
+            self.state = "stopping"
+
+    def _rotate_locked(self):
+        """封存当前段并打开下一段。段满不停止 CLI。"""
+        seal, seal_line, seal_size = self._encoded("bridge", {
+            "kind": "log_segment", "segment": self.segment, "closed": True,
+        })
+        if self._bytes + seal_size > MAX_LOG:
+            raise RequestError("日志段无法封存，运行已停止，当前日志不完整")
+        self._commit_locked(seal, seal_line, seal_size)
+        self._file.close()
+        self.segment += 1
+        self.path = self.path.with_name(f"{self.id}-{self.segment}.jsonl")
+        self.segments.append(self.path)
+        self._file = self.path.open("x", encoding="utf-8")
+        os.chmod(self.path, 0o600)
+        self._bytes = 0
+        opener, opener_line, opener_size = self._encoded("bridge", {
+            "kind": "log_segment", "segment": self.segment, "continued": True,
+        })
+        self._commit_locked(opener, opener_line, opener_size)
+
+    def log_bytes(self):
+        with self._lock:
             self._file.flush()
-            self._bytes += size
-            self.records.append(record)
-            if channel == "bridge" and frame.get("kind") == "bridge_error":
-                self.state = "stopping"
+            return b"".join(path.read_bytes() for path in self.segments)
 
     def _read(self, pipe, channel):
         try:
@@ -207,7 +242,7 @@ class Run:
                     self._remember_root(frame)
                 self.append(channel, frame)
         except (RequestError, OSError) as error:
-            # 预留的终态预算用于错误事实，不以截断日志冒充完整记录。
+            # 单帧无法保存或输出损坏时停进程。段满会换文件，不走这里。
             self.append("bridge", {"kind": "bridge_error", "text": str(error)})
             self.signal(signal.SIGKILL)
         finally:
@@ -538,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError("页面或记录不存在", 404)
             run = self.server.manager.require(match[1])
             if match[2] == "log":
-                self.reply(200, run.path.read_bytes(), "application/x-ndjson; charset=utf-8")
+                self.reply(200, run.log_bytes(), "application/x-ndjson; charset=utf-8")
                 return
             try:
                 after = int(parse_qs(url.query).get("after", ["0"])[0])
