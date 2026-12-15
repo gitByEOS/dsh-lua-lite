@@ -54,6 +54,7 @@
 | AC-TL-040 | F-TL-024 | 同名技能目录只保留先找到的描述。没有单行 `description`、或值是 YAML 块标记的技能不出现 | 单测：`.dsh/skills` 与 `.agents/skills` 同名，另放无描述技能和块标量描述 | `tests/unit/test_user_agents.py` | `test_ac_tl_040` |
 | AC-TL-041 | F-TL-024 | `disable-model-invocation: true` 的技能不进入目录，`read_skill` 返回 `skill_not_model_invocable`。低优先级同名不顶上 | 单测：高优先级标不可调用，低优先级同名有描述 | `tests/unit/test_user_agents.py` | `test_ac_tl_041` |
 | AC-TL-042 | F-TL-024 | 描述超过 500 个字符时，目录保留前 497 个字符并接 `...`，连续空白收成一个空格 | 单测：写入超长且含连续空白的描述后跑一轮 | `tests/unit/test_user_agents.py` | `test_ac_tl_042` |
+| AC-TL-043 | F-TL-022、F-TL-023 | 规则文件开头成对的 YAML 头不进入开发者说明，其后正文仍在。没有结束行的文件整篇进入。去掉头后没有正文的文件不进入 | 单测：主目录和工作区各放一份带 YAML 头的规则，另放一份未闭合的头和一份只有头的文件，跑一轮 | `tests/unit/test_user_agents.py` | `test_ac_tl_043` |
 
 ## 本次控制工具验收
 
@@ -91,4 +92,5 @@ AC-TL-026：2026-12-04，独立非编辑uv wheel的真实worker／发信前后�
 | 2026-12-15 | AC-TL-033、AC-TL-034、AC-TL-038 | 通过 | 可编辑环境同上文件加 `test_ac_tl_038`，6 通过。技能目录名符号链接在落点内可读：工作区两处和 `~/.agents/skills`。区外、指向当前工作区的主目录链接、`~/.claude/skills` 仍失败。未重跑安装包，未在 4117 复验 |
 | 2026-12-15 | AC-TL-039–042 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py tests/integration/test_tools.py::test_ac_tl_033 -q --import-mode=importlib` 10 通过。开发者说明只有名字和描述，正文在 `read_skill` 结果里。同名留先找到的一份，无描述不列入。`disable-model-invocation: true` 不列入且读取被拒。超长描述截成 497 个字符加 `...`。未重跑安装包，未在 4117 复验 |
 | 2026-12-15 | AC-TL-035、AC-TL-036、AC-TL-039–042 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py tests/unit/test_shell_process.py -q` 32 通过。规则、团队说明、技能目录各一段 `<system-reminder>`。第二次请求仍有目录，正文只在工具结果。`description: \|` 不进目录。未重跑安装包，未在 4117 复验 |
+| 2026-12-15 | AC-TL-043 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py::test_ac_tl_043 tests/unit/test_user_agents.py::test_ac_tl_035 tests/unit/test_user_agents.py::test_ac_tl_036 tests/unit/test_user_agents.py::test_ac_tl_037 -q` 4 通过。成对 YAML 头不进开发者说明，正文仍在。未闭合的头整篇进入，只有头的文件不进入。未重跑安装包，未在 4117 复验 |
 | 2026-12-15 | AC-TL-039 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py::test_ac_tl_039 -q` 1 通过。目录框内说明为简体中文，标签仍是 `<available_skills>` 与 `read_skill`。未在 4117 复验 |

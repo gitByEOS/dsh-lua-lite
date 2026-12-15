@@ -350,3 +350,40 @@ def test_ac_tl_042(tmp_path, monkeypatch):
     shown = "短 描述 " + ("长" * 492)
     assert f"- `long`: {shown}..." in text
     assert "长" * 498 not in text
+
+
+def test_ac_tl_043(tmp_path, monkeypatch):
+    home = tmp_path / "home" / ".agents"
+    (home / "rules").mkdir(parents=True)
+    (home / "rules" / "zh.md").write_text(
+        "---\ndescription: 全链路使用中文\nversion: 1.0.2\nalwaysApply: true\n---\n\n回复使用简体中文\n",
+        encoding="utf-8",
+    )
+    (home / "rules" / "open.md").write_text("---\ndescription: 没有结束行\n正文仍在\n", encoding="utf-8")
+    (home / "rules" / "empty.md").write_text("---\ndescription: 只有头\nalwaysApply: true\n---\n", encoding="utf-8")
+    monkeypatch.setattr(user_agents, "agents_root", lambda: home)
+    workspace = tmp_path / "workspace"
+    rules = workspace / ".dsh" / "rules"
+    rules.mkdir(parents=True)
+    (rules / "local.md").write_text(
+        "---\ndescription: 工作区规则\nalwaysApply: true\n---\n\n工作区正文\n",
+        encoding="utf-8",
+    )
+    seen = []
+
+    async def model(request):
+        seen.append(request)
+        yield "好"
+
+    async def run():
+        async with open_application(ApplicationSpec(model_transport=model, workspace=workspace)) as app:
+            handle = await app.start_turn(RunInput("看规则头"))
+            assert (await handle.result())["state"] == "succeeded"
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+    text = next(item["text"] for item in seen[0]["messages"] if item["role"] == "developer")
+    assert "[zh.md]\n回复使用简体中文" in text
+    assert "[local.md]\n工作区正文" in text
+    assert "alwaysApply" not in text and "version:" not in text
+    assert "全链路使用中文" not in text and "工作区规则" not in text and "[empty.md]" not in text
+    assert "description: 没有结束行" in text and "正文仍在" in text

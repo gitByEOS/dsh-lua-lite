@@ -186,6 +186,23 @@ def summaries_from(dir_fd, allow=None):
     return found
 
 
+def _rule_body(text):
+    """去掉规则文件开头成对的 YAML 头，加载字段不进系统提示。"""
+    if not text.startswith("---\n"):
+        return text
+    end = text.find("\n---", 4)
+    if end < 0:
+        return text
+    after = end + 4
+    if after < len(text) and text[after] != "\n":
+        return text
+    if after < len(text):
+        after += 1
+    if after < len(text) and text[after] == "\n":
+        after += 1
+    return text[after:]
+
+
 def blocks_from(dir_fd, allow=None):
     names = sorted(name for name in os.listdir(dir_fd) if _RULE_NAME.fullmatch(name))
     blocks = {}
@@ -193,7 +210,10 @@ def blocks_from(dir_fd, allow=None):
         text = _read_file(dir_fd, name, SKILL_LIMIT, allow)
         if not text:
             continue
-        blocks[name] = f"[{name}]\n{text}"
+        body = _rule_body(text)
+        if not body.strip():
+            continue
+        blocks[name] = f"[{name}]\n{body}"
     return blocks
 
 
