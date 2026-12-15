@@ -281,14 +281,22 @@ class WorkspaceFiles:
     def rule_blocks(self):
         if self.root is None:
             return
-        from dsh_lua.host.user_agents import blocks_from
+        from dsh_lua.host.user_agents import blocks_from, descriptor_path, is_within
+        workspace = self.directory()
+
+        def allow(fd):
+            try:
+                return is_within(descriptor_path(fd), workspace)
+            except OSError:
+                return False
+
         for base in _RULE_ROOTS:
             try:
                 directory, parents = self._open_directory(base)
             except OSError:
                 continue
             try:
-                yield from blocks_from(directory).items()
+                yield from blocks_from(directory, allow).items()
             finally:
                 os.close(directory)
                 for fd in parents:
@@ -307,35 +315,96 @@ class WorkspaceFiles:
                 os.close(fd)
             raise
 
+    def directory(self):
+        from dsh_lua.host.user_agents import descriptor_path
+        return descriptor_path(self.root)
+
+    def _open_skill_dir(self, parts):
+        directory, parents = self.root, []
+        try:
+            for index, part in enumerate(parts):
+                flags = os.O_RDONLY | os.O_DIRECTORY
+                if index != len(parts) - 1:
+                    flags |= os.O_NOFOLLOW
+                fd = os.open(part, flags, dir_fd=directory)
+                parents.append(fd)
+                directory = fd
+            return parents.pop(), parents
+        except OSError:
+            for fd in parents:
+                os.close(fd)
+            raise
+
+    def _read_skill_file(self, parts):
+        from dsh_lua.host.user_agents import descriptor_path, is_within
+        try:
+            directory, parents = self._open_skill_dir(parts[:-1])
+        except OSError:
+            return None
+        try:
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NONBLOCK, dir_fd=directory)
+        except OSError:
+            os.close(directory)
+            for parent in parents:
+                os.close(parent)
+            return None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or not is_within(descriptor_path(fd), self.directory()):
+                return None
+            data = os.read(fd, SKILL_LIMIT + 1)
+        finally:
+            os.close(fd)
+            os.close(directory)
+            for parent in parents:
+                os.close(parent)
+        if len(data) > SKILL_LIMIT or b"\0" in data:
+            raise FileError("file_not_available")
+        try:
+            return data.decode("utf-8")
+        except UnicodeError:
+            raise FileError("file_not_available") from None
+
+    def skill_catalog_entries(self):
+        from dsh_lua.host.user_agents import descriptor_path, is_within, summaries_from
+        if self.root is None:
+            return
+        workspace = self.directory()
+
+        def allow(fd):
+            try:
+                return is_within(descriptor_path(fd), workspace)
+            except OSError:
+                return False
+
+        for base in _SKILL_ROOTS:
+            try:
+                directory, parents = self._open_directory(base)
+            except OSError:
+                continue
+            try:
+                yield from summaries_from(directory, allow).items()
+            finally:
+                os.close(directory)
+                for fd in parents:
+                    os.close(fd)
+
     def read_skill(self, arguments):
         name = arguments.get("name") if type(arguments) is dict and set(arguments) == {"name"} else None
         if _SKILL_NAME.fullmatch(name or "") is None:
             raise FileError("invalid_tool_arguments")
+        from dsh_lua.host.user_agents import model_invocation_disabled, read_home_skill
         for base in _SKILL_ROOTS:
-            parts = (*base, name, "SKILL.md")
-            try:
-                fd, parents = self._open_exact(parts)
-            except OSError:
+            text = self._read_skill_file((*base, name, "SKILL.md"))
+            if text is None:
                 continue
-            try:
-                info = os.fstat(fd)
-                if not stat.S_ISREG(info.st_mode):
-                    continue
-                data = os.read(fd, SKILL_LIMIT + 1)
-            finally:
-                os.close(fd)
-                for parent in parents:
-                    os.close(parent)
-            if len(data) > SKILL_LIMIT or b"\0" in data:
-                raise FileError("file_not_available")
-            try:
-                text = data.decode("utf-8")
-            except UnicodeError:
-                raise FileError("file_not_available") from None
-            return {"name": name, "path": "/".join(parts), "text": text}
-        from dsh_lua.host.user_agents import read_home_skill
-        home = read_home_skill(name)
+            if model_invocation_disabled(text):
+                raise FileError("skill_not_model_invocable")
+            return {"name": name, "path": "/".join((*base, name, "SKILL.md")), "text": text}
+        home = read_home_skill(name, self.directory() if self.root is not None else None)
         if home is not None:
+            if model_invocation_disabled(home["text"]):
+                raise FileError("skill_not_model_invocable")
             return home
         raise FileError("file_not_available")
 

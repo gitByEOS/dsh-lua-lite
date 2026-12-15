@@ -44,10 +44,16 @@
 | AC-TL-030 | F-TL-019 | `glob` 列出工作区内匹配的普通文件；隐藏段、符号链接和 `..` 不出现 | 工作区 worker：写入子目录文件、隐藏文件和指向区外的符号链接后按模式列出 | `tests/integration/test_tools.py` | `test_ac_tl_030` |
 | AC-TL-031 | F-TL-019 | `grep` 返回匹配行的路径、行号和文本；符号链接另一侧的文本不出现 | 工作区 worker：在已有文本上查找一行，并确认区外符号链接内容不在结果里 | `tests/integration/test_tools.py` | `test_ac_tl_031` |
 | AC-TL-032 | F-TL-019 | 只读会话里模型调用 `glob` 和 `grep` 都得到成功结果 | 应用：默认只读回合由回环模型同批调用两者，核对路径和匹配行 | `tests/integration/test_tools.py` | `test_ac_tl_032` |
-| AC-TL-033 | F-TL-020 | `read_skill` 读到 `.dsh/skills` 的正文，同名时不读 `.agents/skills`，也不读 `.claude/skills`。符号链接和其他隐藏路径被拒绝 | 工作区 worker：写入两处技能、旧目录、符号链接和隐藏文件后调用 `read_skill` | `tests/integration/test_tools.py` | `test_ac_tl_033` |
-| AC-TL-034 | F-TL-021 | 工作区没有同名时读到用户主目录技能，工作区同名仍优先，符号链接读不到 | 替换主目录根后调用 `read_skill` | `tests/unit/test_user_agents.py` | `test_ac_tl_034` |
-| AC-TL-035 | F-TL-022 | 规则按文件名进入开发者说明且在团队说明之前，符号链接和非 md 不进入，会话消息不含这段说明 | 替换主目录根后跑一轮，检查模型请求和会话消息 | `tests/unit/test_user_agents.py` | `test_ac_tl_035` |
-| AC-TL-036 | F-TL-023 | 三处规则一起进入开发者说明。同名时 `.dsh/rules` 先于 `.agents/rules`，工作区先于主目录。符号链接和非 md 不进入 | 三处写入同名与不同名规则后跑一轮 | `tests/unit/test_user_agents.py` | `test_ac_tl_036` |
+| AC-TL-033 | F-TL-020 | `read_skill` 读到 `.dsh/skills` 的正文，同名时不读 `.agents/skills`，也不读 `.claude/skills`。指向区外的技能目录、其他隐藏路径被拒绝 | 工作区 worker：写入两处技能、旧目录、区外目录符号链接和隐藏文件后调用 `read_skill` | `tests/integration/test_tools.py` | `test_ac_tl_033` |
+| AC-TL-034 | F-TL-021 | 工作区没有同名时读到用户主目录技能，工作区同名仍优先。主目录根是符号链接，或技能目录指向家目录外时读不到 | 替换主目录根后调用 `read_skill` | `tests/unit/test_user_agents.py` | `test_ac_tl_034` |
+| AC-TL-035 | F-TL-022 | 规则按文件名进入开发者说明且在团队说明之前。主目录内的文件符号链接进入，非 md 不进入，会话消息不含这段说明 | 替换主目录根后跑一轮，检查模型请求和会话消息 | `tests/unit/test_user_agents.py` | `test_ac_tl_035` |
+| AC-TL-036 | F-TL-023 | 三处规则一起进入开发者说明。同名时 `.dsh/rules` 先于 `.agents/rules`，工作区先于主目录。工作区内的文件符号链接进入，非 md 不进入 | 三处写入同名与不同名规则后跑一轮 | `tests/unit/test_user_agents.py` | `test_ac_tl_036` |
+| AC-TL-037 | F-TL-020、F-TL-021、F-TL-023 | 最后一级文件符号链接按落点加载：工作区目标可指向工作区内任意普通文件，主目录目标留在家目录且不指向当前工作区。区外目标和规则目录链接不进入 | 单测：工作区与主目录分别放置区内、区外和目录链接后读技能、跑一轮规则 | `tests/unit/test_user_agents.py` | `test_ac_tl_037` |
+| AC-TL-038 | F-TL-020、F-TL-021 | 技能目录名是符号链接时，解析后的 `SKILL.md` 符合落点就读到正文。工作区落点须在工作区内，主目录落点须在家目录内且不在当前工作区 | 单测：三处技能根各放一份区内目录链接，并放一份区外目录链接 | `tests/unit/test_user_agents.py` | `test_ac_tl_038` |
+| AC-TL-039 | F-TL-024 | 每次模型请求有独立的技能 `<system-reminder>`，其中 `<available_skills>` 只有名字和描述，框内说明是简体中文。第二次请求仍在。正文只出现在 `read_skill` 结果。目录不出现在用户消息 | 单测：写入带描述的技能后跑一轮，先核对目录，再调用 `read_skill` 核对第二次请求 | `tests/unit/test_user_agents.py` | `test_ac_tl_039` |
+| AC-TL-040 | F-TL-024 | 同名技能目录只保留先找到的描述。没有单行 `description`、或值是 YAML 块标记的技能不出现 | 单测：`.dsh/skills` 与 `.agents/skills` 同名，另放无描述技能和块标量描述 | `tests/unit/test_user_agents.py` | `test_ac_tl_040` |
+| AC-TL-041 | F-TL-024 | `disable-model-invocation: true` 的技能不进入目录，`read_skill` 返回 `skill_not_model_invocable`。低优先级同名不顶上 | 单测：高优先级标不可调用，低优先级同名有描述 | `tests/unit/test_user_agents.py` | `test_ac_tl_041` |
+| AC-TL-042 | F-TL-024 | 描述超过 500 个字符时，目录保留前 497 个字符并接 `...`，连续空白收成一个空格 | 单测：写入超长且含连续空白的描述后跑一轮 | `tests/unit/test_user_agents.py` | `test_ac_tl_042` |
 
 ## 本次控制工具验收
 
@@ -81,3 +87,8 @@ AC-TL-026：2026-12-04，独立非编辑uv wheel的真实worker／发信前后�
 | 2026-12-11 | AC-TL-034、AC-TL-035 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_user_agents.py -q --import-mode=importlib` 通过。工作区同名优先，主目录技能可读，符号链接读不到。规则按文件名进入开发者说明并位于团队说明之前。未在 4117 复验 |
 | 2026-12-11 | AC-TL-036 | 源码单测通过 | 同上文件 `test_ac_tl_036` 通过。`.dsh/rules` 盖过 `.agents/rules` 与主目录同名，不同名三处都进入开发者说明。未在 4117 复验 |
 | 2026-12-10 | AC-TL-008 | 通过 | 可编辑环境 `pytest tests/integration/test_tools.py::test_ac_tl_008 -q` 通过。工具列表有 `read_file`，没有 `preview_text`。4117 运行 `adb1f504c8984f13ad14e4e845d8b494` 交给模型 20 个工具，含 `read_file`，不含 `preview_text`，退出码 0。未重跑安装包 |
+| 2026-12-15 | AC-TL-033–037 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py tests/integration/test_tools.py::test_ac_tl_033 -q --import-mode=importlib` 8 通过。最后一级文件符号链接按落点加载：工作区目标须在工作区内，主目录目标留在家目录且不指向当前工作区。目录符号链接和 `~/.agents` 根符号链接仍失败。未重跑安装包，未在 4117 复验 |
+| 2026-12-15 | AC-TL-033、AC-TL-034、AC-TL-038 | 通过 | 可编辑环境同上文件加 `test_ac_tl_038`，6 通过。技能目录名符号链接在落点内可读：工作区两处和 `~/.agents/skills`。区外、指向当前工作区的主目录链接、`~/.claude/skills` 仍失败。未重跑安装包，未在 4117 复验 |
+| 2026-12-15 | AC-TL-039–042 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py tests/integration/test_tools.py::test_ac_tl_033 -q --import-mode=importlib` 10 通过。开发者说明只有名字和描述，正文在 `read_skill` 结果里。同名留先找到的一份，无描述不列入。`disable-model-invocation: true` 不列入且读取被拒。超长描述截成 497 个字符加 `...`。未重跑安装包，未在 4117 复验 |
+| 2026-12-15 | AC-TL-035、AC-TL-036、AC-TL-039–042 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py tests/unit/test_shell_process.py -q` 32 通过。规则、团队说明、技能目录各一段 `<system-reminder>`。第二次请求仍有目录，正文只在工具结果。`description: \|` 不进目录。未重跑安装包，未在 4117 复验 |
+| 2026-12-15 | AC-TL-039 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py::test_ac_tl_039 -q` 1 通过。目录框内说明为简体中文，标签仍是 `<available_skills>` 与 `read_skill`。未在 4117 复验 |

@@ -167,19 +167,27 @@ return {
             return response
         end
 
-        local function place_policy(messages, policy)
-            if type(policy) ~= "string" or policy == "" then return messages end
+        local function reminder(text)
+            if type(text) ~= "string" or text == "" then return nil end
+            local body = text:gsub("</system%-reminder>", "<\\/system-reminder>")
+            return "<system-reminder>\n" .. body .. "\n</system-reminder>"
+        end
+
+        local function place_policy(messages, segments)
             local placed = host.array()
-            placed[1] = { role = "developer", text = policy }
+            for _, text in ipairs(segments) do
+                local framed = reminder(text)
+                if framed then placed[#placed + 1] = { role = "developer", text = framed } end
+            end
             for _, message in ipairs(messages) do placed[#placed + 1] = message end
             return placed
         end
 
-        local function model_step(turn, tools, policy_text)
+        local function model_step(turn, tools, segments)
             local function ordinary()
                 local input = session.model_input(turn)
                 input.max_context, input.purpose = turn.max_context, "conversation"
-                input.messages = place_policy(input.messages, policy_text)
+                input.messages = place_policy(input.messages, segments)
                 if #tools > 0 then input.tools = tools end
                 return invoke_model(turn, input)
             end
@@ -239,17 +247,16 @@ return {
                 return "compute"
             end
             local function visible_tools()
-                local policy_text = ""
+                local team_text = ""
                 if ctx.tool_agent_team then
                     local prepared = ctx.tool_agent_team:prepare(turn)
                     if type(prepared) == "table" and type(prepared.policy) == "string" then
-                        policy_text = prepared.policy
+                        team_text = prepared.policy
                     end
                 end
                 local rules = host.await("turn.user_rules")
-                if type(rules) == "string" and rules ~= "" then
-                    policy_text = policy_text == "" and rules or (rules .. "\n" .. policy_text)
-                end
+                local catalog = host.await("turn.skill_catalog")
+                local segments = { rules, team_text, catalog }
                 local tools = host.array()
                 for _, descriptor in ipairs(registry:list(ctx)) do
                     if access(descriptor.name) then
@@ -257,7 +264,7 @@ return {
                             input_schema = descriptor.input_schema }
                     end
                 end
-                return tools, policy_text
+                return tools, segments
             end
             local options = {
                 registry = registry, context = ctx, access = access,
@@ -296,8 +303,8 @@ return {
                 end
                 accept_inbox(turn, batch)
                 if ctx.agent_team and ctx.agent_team.apply_default then ctx.agent_team:apply_default(turn) end
-                local tools, policy_text = visible_tools()
-                local response = model_step(turn, tools, policy_text)
+                local tools, segments = visible_tools()
+                local response = model_step(turn, tools, segments)
                 if is_text(response) then
                     end_step(turn, "succeeded")
                     return response
