@@ -312,6 +312,25 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
                 {"type": "response.completed", "response": {"status": "incomplete", "output": []}}))
         self.assertEqual(raised.exception.code, "model_response_incomplete")
 
+    async def test_ac_cl_044(self):
+        events = await self.run_response(event_response(
+            {"type": "response.reasoning_summary_text.delta", "summary_index": 0, "delta": "先看"},
+            {"type": "response.reasoning_summary_text.delta", "summary_index": 0, "delta": "目录"},
+            {"type": "response.output_text.delta", "delta": "正文"},
+            {"type": "response.completed", "response": {"status": "completed", "output": [
+                {"type": "reasoning", "summary": [{"type": "summary_text", "text": "先看目录"}],
+                 "encrypted_content": "opaque-secret"},
+                {"type": "message", "content": [{"type": "output_text", "text": "正文"}]},
+            ]}},
+        ))
+        self.assertEqual(self.requests[0]["reasoning"]["summary"], "auto")
+        self.assertEqual(self.requests[0]["include"], ["reasoning.encrypted_content"])
+        self.assertEqual(events[0]["kind"], "model_identity")
+        thinking = [event for event in events if isinstance(event, dict) and event.get("kind") == "thinking"]
+        self.assertEqual([event["text"] for event in thinking], ["先看", "先看目录"])
+        self.assertEqual([event for event in events if isinstance(event, str)], ["正文"])
+        self.assertNotIn("opaque-secret", json.dumps(thinking, ensure_ascii=False))
+
     async def test_sse_stream_truncated_mid_text_signals_interrupted(self):
         events = await self.run_response(event_response(
             {"type": "response.output_text.delta", "delta": "未完成"},

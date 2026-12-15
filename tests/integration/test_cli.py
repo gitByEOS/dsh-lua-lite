@@ -527,7 +527,7 @@ async def test_responses_gateway_tool_round_trip(tmp_path):
     async def model(writer):
         request = requests[-1]
         assert request["model"] == "网关模型"
-        assert request["reasoning"] == {"effort": "high", "context": "all_turns"}
+        assert request["reasoning"] == {"effort": "high", "context": "all_turns", "summary": "auto"}
         assert request["parallel_tool_calls"] is False and request["store"] is False
         assert request["include"] == ["reasoning.encrypted_content"]
         assert any(tool["type"] == "function" and tool["name"] == "create_file" for tool in request["tools"])

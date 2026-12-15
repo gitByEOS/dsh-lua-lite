@@ -204,7 +204,7 @@ def _responses_request(request, model, effort):
         limit = request["max_output_tokens"]
         if type(limit) is not int or not 1 <= limit <= MAX_CONTEXT:
             raise ApplicationError("invalid_max_output_tokens")
-    reasoning = {"context": "all_turns"}
+    reasoning = {"context": "all_turns", "summary": "auto"}
     if effort is not None:
         reasoning["effort"] = effort
     payload = {"model": model, "input": list(_response_input(request["messages"])), "stream": True,
@@ -270,6 +270,37 @@ def _event_error(packet):
     return response.get("error") if isinstance(response, dict) else None
 
 
+def _summary_text(items):
+    """只取供应商标明的可读摘要。密文不进入预览。"""
+    parts = []
+    if not isinstance(items, list):
+        return ""
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "reasoning":
+            continue
+        summary = item.get("summary") or []
+        if not isinstance(summary, list):
+            continue
+        for part in summary:
+            if isinstance(part, dict) and part.get("type") == "summary_text" and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+    return "".join(parts)
+
+
+def _grow_thinking(parts, index, delta):
+    if type(index) is not int or not 0 <= index < 32:
+        raise ValueError("思考摘要序号无效")
+    if type(delta) is not str:
+        raise ValueError("思考摘要必须是文本")
+    while len(parts) <= index:
+        parts.append("")
+    parts[index] += delta
+    text = "".join(parts)
+    if len(text.encode("utf-8")) > 1024 * 1024 or sum(len(part) for part in parts) > 1024 * 1024:
+        raise ValueError("思考摘要超限")
+    return text
+
+
 def _public_usage(response):
     usage = response.get("usage")
     if not isinstance(usage, dict):
@@ -292,12 +323,18 @@ def _public_usage(response):
 
 async def _stream_responses(response):
     deltas, size = [], 0
+    thinking_parts, thinking = [], ""
     async for event in _server_events(response):
         if event == "[DONE]":
             break
         packet = json.loads(event)
         kind = packet["type"]
-        if kind == "response.output_text.delta":
+        if kind == "response.reasoning_summary_text.delta":
+            if not packet.get("delta"):
+                continue
+            thinking = _grow_thinking(thinking_parts, packet.get("summary_index", 0), packet["delta"])
+            yield {"kind": "thinking", "text": thinking}
+        elif kind == "response.output_text.delta":
             text = packet["delta"]
             if type(text) is not str:
                 raise ValueError("模型正文必须是文本")
@@ -308,7 +345,12 @@ async def _stream_responses(response):
                 deltas.append(text)
                 yield text
         elif kind == "response.completed":
-            text, batch = _response_completion(packet["response"])
+            body = packet["response"]
+            summary = _summary_text(body.get("output"))
+            if summary and summary != thinking:
+                thinking = summary
+                yield {"kind": "thinking", "text": thinking}
+            text, batch = _response_completion(body)
             prefix = "".join(deltas)
             if not text.startswith(prefix):
                 raise ModelGatewayError("model_response_incomplete")
