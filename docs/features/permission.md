@@ -15,6 +15,7 @@
 | ✓ | F-PM-001 | 真实Bash在read-only不能路径写，workspace-write仅根内路径写，只有danger-full-access原样启动可写根外；缺强制隔离能力时受限命令前置拒绝，不降级 | D-PM-001 |
 | ✓ | F-PM-002 | 预设与显式双值等价，执行不读预设名；ask仅对待审请求询问，never自动拒绝待审；非法名、冲突配置或审批拒绝不启动用户命令、不发job_id | D-PM-001 |
 | ✓ | F-PM-003 | CLI与新会话省略权限时为read-only＋ask；审批allow不扩大硬上限，新full宿主也不升级旧只读／可写子 | D-PM-001 |
+| ✓ | F-PM-004 | `workspace-write` 对链接工作区额外允许写它的仓库 `.git`。`read-only` 不追加。符号链接和普通仓库目录不追加 | D-PM-002 |
 
 ### 公开配置与边界
 

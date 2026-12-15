@@ -24,6 +24,7 @@
 | AC-PM-010 | F-PM-002 | 子代理不能交互批准待审命令 | 安装包；子工具真实调用后核对拒绝结果及零文件 | `tests/integration/test_permission.py` | `test_ac_pm_010` |
 | AC-PM-011 | F-PM-001 | 可写档不扩大既有有限文件接口的路径范围 | 安装包；两可写档编辑合法文件后尝试父路径写入 | `tests/integration/test_permission.py` | `test_ac_pm_011` |
 | AC-PM-012 | F-PM-003 | CLI省略权限参数时拒绝文件写入 | 真实安装CLI及回环模型；核对工具拒绝与零文件 | `tests/integration/test_permission.py` | `test_ac_pm_012` |
+| AC-PM-013 | F-PM-004 | 链接工作区在 `workspace-write` 额外绑定仓库 `.git`，`read-only` 不绑定。符号链接不授权 | 单元：构造 `gitdir:` 文件和符号链接，核对 Seatbelt 与 bwrap 参数 | `tests/unit/test_sandbox.py` | `test_ac_pm_013_linked_worktree_git_directory_is_writable_only_in_workspace_write` |
 
 旧002拆出007，003拆出008，004拆出009–010，005拆出011–012；旧编号保留原结果域，不复用或删除。父子创建与恢复仅引用[子代理契约](subagents_contract.md)中的本轮新增映射，旧历史节点不在本轮整改范围。
 

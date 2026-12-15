@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import sys
 
 from dsh_lua.api import ApplicationError
@@ -39,17 +40,78 @@ class LaunchProfile:
     arguments: tuple[str, ...]
 
 
+def _plain_directory(path):
+    current = Path(path.anchor)
+    try:
+        parts = path.parts[1:]
+    except (OSError, ValueError):
+        return None
+    for part in parts:
+        if part in ("", ".", ".."):
+            return None
+        current = current / part
+        try:
+            info = current.lstat()
+        except OSError:
+            return None
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            return None
+    return current
+
+
+def git_directory(root):
+    """链接工作区的 Git 目录在工作区外面。只授权这一处，不跟随符号链接。"""
+    marker = root / ".git"
+    try:
+        info = marker.lstat()
+    except OSError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        return None
+    try:
+        text = marker.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    line = text.strip()
+    if not line.startswith("gitdir: "):
+        return None
+    raw = line[len("gitdir: "):]
+    if not raw or "\n" in raw or "\x00" in raw:
+        return None
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    located = _plain_directory(candidate)
+    if located is None or located.parent.name != "worktrees" or located.parent.parent.name != ".git":
+        return None
+    grant = located.parent.parent
+    if _plain_directory(grant) != grant:
+        return None
+    try:
+        grant.relative_to(root)
+        return None
+    except ValueError:
+        return grant
+
+
 def launch_profile(root, mode, *, platform=None):
     validate_mode(mode)
     platform = sys.platform if platform is None else platform
     if mode == "danger-full-access":
         return LaunchProfile(root, mode, "bash", (BASH, "--noprofile", "--norc"))
+    gitdir = git_directory(root) if mode == "workspace-write" else None
+    if gitdir is not None and any(character in str(gitdir) for character in '"\n\\'):
+        gitdir = None
     if platform == "darwin":
         policy = SEATBELT
+        defines = ["WORKSPACE=" + str(root)]
         if mode == "workspace-write":
             policy += '(allow file-write* (subpath (param "WORKSPACE")))'
-        arguments = ("/usr/bin/sandbox-exec", "-D", "WORKSPACE=" + str(root), "-p", policy,
-                     BASH, "--noprofile", "--norc")
+        if gitdir is not None:
+            policy += '(allow file-write* (subpath (param "GITDIR")))'
+            defines.append("GITDIR=" + str(gitdir))
+        arguments = ("/usr/bin/sandbox-exec", *(item for define in defines for item in ("-D", define)),
+                     "-p", policy, BASH, "--noprofile", "--norc")
         return LaunchProfile(root, mode, "seatbelt", arguments)
     if platform == "linux":
         runner = shutil.which("bwrap")
@@ -60,6 +122,8 @@ def launch_profile(root, mode, *, platform=None):
                      "--dev-bind", "/dev/null", "/dev/null", "--remount-ro", "/dev")
         if mode == "workspace-write":
             arguments += ("--bind", str(root), str(root))
+        if gitdir is not None:
+            arguments += ("--bind", str(gitdir), str(gitdir))
         arguments += ("--chdir", str(root), "--", BASH, "--noprofile", "--norc")
         return LaunchProfile(root, mode, "bubblewrap", arguments)
     raise ApplicationError("sandbox_unavailable")

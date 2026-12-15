@@ -69,6 +69,38 @@ def test_seatbelt_uses_parameter_not_profile_interpolation(tmp_path):
     assert '(param "WORKSPACE")' in policy.arguments[policy.arguments.index("-p") + 1]
 
 
+def test_ac_pm_013_linked_worktree_git_directory_is_writable_only_in_workspace_write(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    gitdir = repo / ".git"
+    worktree = repo / ".agents" / "worktrees" / "topic"
+    linked = gitdir / "worktrees" / "topic"
+    linked.mkdir(parents=True)
+    worktree.mkdir(parents=True)
+    (worktree / ".git").write_text(f"gitdir: {linked}\n", encoding="utf-8")
+    (worktree / "linked-marker").symlink_to(tmp_path / "elsewhere")
+    escaped = worktree / "escape.git"
+    escaped.symlink_to(tmp_path)
+
+    assert sandbox.git_directory(worktree) == gitdir
+    assert sandbox.git_directory(repo) is None
+    read_only = sandbox.launch_profile(worktree, "read-only", platform="darwin")
+    assert "GITDIR=" not in " ".join(read_only.arguments)
+    writable = sandbox.launch_profile(worktree, "workspace-write", platform="darwin")
+    policy = writable.arguments[writable.arguments.index("-p") + 1]
+    assert '(param "GITDIR")' in policy and str(gitdir) not in policy
+    assert "GITDIR=" + str(gitdir) in writable.arguments
+
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/bwrap")
+    linux = sandbox.launch_profile(worktree, "workspace-write", platform="linux")
+    binds = [linux.arguments[index:index + 3] for index, item in enumerate(linux.arguments) if item == "--bind"]
+    assert ("--bind", str(worktree), str(worktree)) in binds
+    assert ("--bind", str(gitdir), str(gitdir)) in binds
+    (worktree / ".git").unlink()
+    (worktree / ".git").symlink_to(linked)
+    assert sandbox.git_directory(worktree) is None
+    assert sandbox.git_directory(escaped) is None
+
+
 def test_bubblewrap_root_is_read_only_and_workspace_is_explicit(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/bwrap")
     profile = sandbox.launch_profile(tmp_path.resolve(), "workspace-write", platform="linux")
