@@ -167,13 +167,19 @@ return {
             return response
         end
 
+        local function place_policy(messages, policy)
+            if type(policy) ~= "string" or policy == "" then return messages end
+            local placed = host.array()
+            placed[1] = { role = "developer", text = policy }
+            for _, message in ipairs(messages) do placed[#placed + 1] = message end
+            return placed
+        end
+
         local function model_step(turn, tools, policy_text)
             local function ordinary()
                 local input = session.model_input(turn)
                 input.max_context, input.purpose = turn.max_context, "conversation"
-                if ctx.tool_agent_team and type(policy_text) == "string" and policy_text ~= "" then
-                    input.messages = ctx.tool_agent_team:place(input.messages, policy_text)
-                end
+                input.messages = place_policy(input.messages, policy_text)
                 if #tools > 0 then input.tools = tools end
                 return invoke_model(turn, input)
             end
@@ -234,6 +240,10 @@ return {
                     if type(prepared) == "table" and type(prepared.policy) == "string" then
                         policy_text = prepared.policy
                     end
+                end
+                local rules = host.await("turn.user_rules")
+                if type(rules) == "string" and rules ~= "" then
+                    policy_text = policy_text == "" and rules or (rules .. "\n" .. policy_text)
                 end
                 local tools = host.array()
                 for _, descriptor in ipairs(registry:list(ctx)) do

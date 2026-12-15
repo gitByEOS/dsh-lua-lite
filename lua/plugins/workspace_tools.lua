@@ -31,7 +31,7 @@ return { inject = { tools = true }, setup = function(ctx)
     end
     declare_search("glob", "按相对模式列出工作区内的普通文件，pattern 相对 path，path 省略时从工作区根开始。不进入隐藏段和符号链接，最多 100 条", "glob")
     declare_search("grep", "在工作区文本中按正则查找，返回路径、行号和该行文本。pattern 最长 128，不搜索隐藏段、符号链接和二进制，最多 100 条", "grep")
-    declare(ctx, "read_skill", "读取工作区技能。name 是 .dsh/skills 或 .agents/skills 下的目录名，只读该目录的 SKILL.md", "skill", { "name" })
+    declare(ctx, "read_skill", "读取技能。name 是目录名，只读 SKILL.md。先工作区 .dsh/skills，再工作区 .agents/skills，最后用户主目录 ~/.agents/skills", "skill", { "name" })
     declare(ctx, "edit_file", "编辑已有文本：先用 read_file 获取摘要，以 expected_sha256 校验，old_text 必须唯一匹配；不全量替换或覆盖已变化内容", "edit",
         { "name", "old_text", "new_text", "expected_sha256" })
 end }

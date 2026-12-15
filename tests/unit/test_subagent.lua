@@ -93,6 +93,7 @@ local function fixture(options)
         if operation == "turn.control" or operation == "turn.model_close" or operation == "turn.tool_close" then return host.null end
         if operation == "turn.model_options" then return {} end
         if operation == "turn.tool_limits" then return { max_parallel_tool_calls = 8, max_batch_tool_calls = 64 } end
+        if operation == "turn.user_rules" then return "" end
         if operation == "turn.tool_capabilities" then return {} end
         if operation == "turn.child_identity" then
             if options.on_child_identity then options.on_child_identity(invoke) end
