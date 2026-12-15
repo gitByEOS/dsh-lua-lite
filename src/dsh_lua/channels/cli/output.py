@@ -39,6 +39,8 @@ class Output:
     def __init__(self, format, timeout, fd=1):
         self.format, self.timeout, self.fd = format, timeout, fd
         self._text = ""
+        self._thinking = ""
+        self._thinking_open = False
         self._turn_id = None
 
     async def _write(self, text):
@@ -58,8 +60,21 @@ class Output:
     async def _json(self, frame):
         await self._write(json.dumps({"version": 1, **frame}, ensure_ascii=False, separators=(",", ":")) + "\n")
 
+    async def _thinking_text(self, text):
+        suffix = text[len(self._thinking):] if text.startswith(self._thinking) else "\n" + text
+        if suffix:
+            await self._write(suffix)
+        self._thinking = text
+        self._thinking_open = True
+
     async def frame(self, frame):
         kind = frame["kind"]
+        if kind == "preview" and frame.get("channel") == "thinking":
+            if self.format == "jsonl":
+                await self._json(frame)
+            else:
+                await self._thinking_text(frame["text"])
+            return
         if self.format == "jsonl":
             if kind in ("accepted", "turn_accepted", "preview"):
                 await self._json(frame)
@@ -67,6 +82,9 @@ class Output:
                 await self._json({"kind": "event", "event": frame})
             return
         if kind in ("preview", "assistant"):
+            if self._thinking_open:
+                await self._write("\n")
+                self._thinking_open = False
             if frame.get("turn_id") != self._turn_id:
                 if self._text:
                     await self._write("\n")

@@ -54,6 +54,7 @@
 | AC-CL-041 | F-CL-020 | 带 `--reply-fd` 时，待审请求先出现在 stdout，允许一行写入后工具才读到文件 | 真实 CLI 与回环模型：审批帧刷出后写入 allow，核对决议与文件正文 | `tests/integration/test_cli.py` | `test_ac_cl_041` |
 | AC-CL-042 | F-CL-020 | 没有答复管道时，提问被作废且进程结束，不读 stdin | 真实 CLI 与回环模型：模型调用 ask_user，stdin 不写字节，核对作废与退出 | `tests/integration/test_cli.py` | `test_ac_cl_042` |
 | AC-CL-043 | F-CL-021 | `history list` 返回该会话的输入标题，项目标识与目录名不变 | 可编辑 CLI：先写入一条输入，再 `history list` 核对标题和项目标识 | `tests/integration/test_cli.py` | `test_ac_cl_043` |
+| AC-CL-044 | F-CL-022 | 思考摘要按增量单独流出，不进入正文，也不包含密文 | 宿主流：请求带 `summary=auto`，摘要增量与正文分开，密文不出现在流出文本 | `tests/unit/test_model_http.py` | `test_ac_cl_044` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
@@ -118,3 +119,4 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-12-09 | AC-CL-041 | 可编辑安装通过 | `DSH_LUA_EXECUTABLE=.venv/bin/dsh-lua pytest tests/integration/test_cli.py::test_ac_cl_041 -q` 通过。待审帧先于 allow 出现，决议为 allow，文件正文进入工具结果。未重跑独立安装包 |
 | 2026-12-09 | AC-CL-042 | 可编辑安装通过 | 同命令 `test_ac_cl_042` 通过。无 `--reply-fd` 时提问状态为 expired，进程退出码 0，stdin 未写字节。未重跑独立安装包 |
 | 2026-12-09 | AC-CL-043 | 可编辑安装通过 | `DSH_LUA_EXECUTABLE=.venv/bin/dsh-lua pytest tests/integration/test_cli.py::test_ac_cl_043 -q` 通过。`history list` 带出输入标题，项目标识与目录名不变。未重跑独立安装包 |
+| 2026-12-11 | AC-CL-044 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_model_http.py::ModelHTTPTest::test_ac_cl_044 -q --import-mode=importlib` 通过。摘要增量与正文分开，密文不在流出文本。未重跑独立安装包 |
