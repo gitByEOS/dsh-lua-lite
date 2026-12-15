@@ -204,8 +204,8 @@ return {
             turn.step_start_seq, turn.model_input_seq, turn.model_output_seq = nil, nil, nil
         end
 
-        local function accept_inbox(turn)
-            for _, notification in ipairs(ctx.agent:pending(turn.session_id)) do
+        local function accept_inbox(turn, batch)
+            for index, notification in ipairs(batch) do
                 if ctx.goal_round_driver and ctx.goal_round_driver:on_enter_step(turn.session_id, notification) then
                     local source = notification.source
                     if type(source) == "table" then
@@ -214,9 +214,14 @@ return {
                         turn.goal_round = { id = source.goal_id, revision = source.revision, round = source.round }
                     end
                 end
-                local completed, accepted = session.inbox(turn, notification)
+                local is_committed, completed, accepted = pcall(session.inbox, turn, notification)
+                if not is_committed then
+                    local rest = {}
+                    for cursor = index, #batch do rest[#rest + 1] = batch[cursor] end
+                    ctx.agent:restore_claim(turn.session_id, rest)
+                    error(completed, 0)
+                end
                 ctx.subagent:reset_closing_text(turn.session_id)
-                ctx.agent:acknowledge(turn.session_id, notification.source.message_id or notification.source.run_id)
                 emit(completed)
                 if accepted then emit(accepted) end
             end
@@ -275,10 +280,21 @@ return {
             local step, limit = 0, turn.max_steps
             while true do
                 check_running(turn)
-                accept_inbox(turn)
+                local batch = ctx.agent:take_claim(turn.session_id)
+                if turn.state ~= "running" then
+                    ctx.agent:restore_claim(turn.session_id, batch)
+                    check_running(turn)
+                end
                 step = step + 1
                 turn.step, turn.preview_revision = step, 0
-                turn.step_start_seq = record(turn, "step_start", {}).seq
+                local is_started, started = pcall(function()
+                    turn.step_start_seq = record(turn, "step_start", {}).seq
+                end)
+                if not is_started then
+                    ctx.agent:restore_claim(turn.session_id, batch)
+                    error(started, 0)
+                end
+                accept_inbox(turn, batch)
                 if ctx.agent_team and ctx.agent_team.apply_default then ctx.agent_team:apply_default(turn) end
                 local tools, policy_text = visible_tools()
                 local response = model_step(turn, tools, policy_text)

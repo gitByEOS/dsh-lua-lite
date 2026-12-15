@@ -98,6 +98,7 @@ AC-SA-009保留“不重新调用子模型”的原目标；旧AC-SA-008要求�
 | AC-SA-045 | F-SA-023 | 最后直接父发信省略，同批后续工具、被拒／未知调用或新输入恢复结束语 | 安装版参数化屏障：两种调用顺序、多消息、兄弟／失败发信、新输入及新activation；检查通知实际正文 | `tests/integration/test_subagent_delivery.py` | `test_ac_sa_045` |
 | AC-SA-046 | F-SA-024 | 成功／失败／取消及一次性说明正确，完成通知仍唤醒父，最终wait保留最新轮而非旧报告 | 安装版嵌入及真实CLI回环：父先结论再确认，检查新turn与唯一result；失败取消不隐藏 | `tests/integration/test_subagent_delivery.py` | `test_ac_sa_046`、`test_ac_sa_046_terminal_notice` |
 | AC-SA-047 | F-SA-025 | 缺名或中文名拒绝且不创建子会话；连字符名字可以启动 | Lua 5.4 源码：`service:start` 缺名、中文名、`trace-chain` | `tests/unit/test_subagent.lua` | `test_ac_sa_047` |
+| AC-SA-048 | F-SA-026 | 步骤开始失败时收件箱通知仍在；步骤开始后模型失败时通知不回到收件箱 | Lua 5.4：续跑时挡住 `step_start`，以及模型在步骤开始后失败 | `tests/unit/test_subagent.lua` | `test_ac_sa_048` |
 
 ## 退役清单
 

@@ -126,6 +126,27 @@ return { inject = { session = true }, setup = function(ctx)
         return Values.copy(self:require_agent(session_id).inbox, 64)
     end
 
+    function service:take_claim(session_id)
+        local agent = self:require_agent(session_id)
+        local batch = agent.inbox
+        agent.inbox = {}
+        return batch
+    end
+
+    function service:restore_claim(session_id, batch)
+        local agent = self:require_agent(session_id)
+        local seen, merged = {}, {}
+        local function push(notification)
+            local key = notification.source.message_id or notification.source.run_id
+            if seen[key] then return end
+            seen[key] = true
+            merged[#merged + 1] = notification
+        end
+        for _, notification in ipairs(batch) do push(notification) end
+        for _, notification in ipairs(agent.inbox) do push(notification) end
+        agent.inbox = merged
+    end
+
     function service:acknowledge(session_id, message_id)
         local inbox = self:require_agent(session_id).inbox
         for index, notification in ipairs(inbox) do

@@ -491,11 +491,46 @@ local function child_approval_denied()
     test.close()
 end
 
+local function test_ac_sa_048()
+    local blocked = fixture()
+    blocked.start()
+    blocked.start_child(blocked.children[1])
+    blocked.services(function(ctx)
+        local event = ctx.session.event
+        function ctx.session.event(turn, kind, fields)
+            if kind == "step_start" and turn.input_source == "inbox" then error({ code = "step_blocked" }, 0) end
+            return event(turn, kind, fields)
+        end
+    end)
+    local failed = blocked.continue()
+    assert(failed.state == "failed" and failed.code == "step_blocked")
+    local pending = blocked.services(function(ctx) return ctx.agent:pending("root") end)
+    assert(#pending == 1)
+    blocked.close()
+
+    local dropped = fixture({ response = function(request)
+        if request.session_id ~= "root" then return "子结果" end
+        for _, message in ipairs(request.messages) do
+            if message.source then error({ code = "model_down" }, 0) end
+        end
+        if #request.messages > 1 then return "父先完成" end
+        return { text = "启动子任务", calls = host.array({ { id = "launch", name = "subagent",
+            arguments = { description = "提取", prompt = "独立任务", name = "worker" } } }) }
+    end })
+    dropped.start()
+    dropped.start_child(dropped.children[1])
+    local settled = dropped.continue()
+    assert(settled.state == "failed" and settled.code == "model_down")
+    pending = dropped.services(function(ctx) return ctx.agent:pending("root") end)
+    assert(#pending == 0)
+    dropped.close()
+end
+
 local tests = { asynchronous_receipt, early_notification_pairing, limits_and_cleanup, provider_lifecycle,
     native_identity, configured_capacity_and_permission, creation_ceiling_rejects_before_reservation,
     rejected_creation_is_not_continuable, completion_waits_for_cleanup,
     interrupt_preserves_children, pending_creation_cancelled,
     closed_tree_rejects_unstarted_child, underscore_name_starts, test_ac_sa_047, child_approval_denied,
-    initial_delivery_guidance, closing_text_follows_last_action, closing_notice_states }
+    initial_delivery_guidance, closing_text_follows_last_action, closing_notice_states, test_ac_sa_048 }
 for _, test in ipairs(tests) do test() end
 print("子代理Lua单测通过：" .. #tests)
