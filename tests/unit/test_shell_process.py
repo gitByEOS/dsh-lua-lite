@@ -104,6 +104,25 @@ def test_exit_timeout_and_cancel_reset_environment(tmp_path, stop):
     run(scenario())
 
 
+def test_foreground_promote_detaches_shell_and_joins(tmp_path):
+    async def scenario():
+        shells = ShellProcesses(tmp_path, FULL)
+        try:
+            promoted = await shells.execute(
+                "owner", "slow", "export TRANSIENT=yes; printf started; sleep 0.4",
+                FULL, 80, ignore_output, promote=True)
+            assert promoted["promoted"] is True
+            clean = await shells.execute(
+                "owner", "clean", 'printf "%s|%s" "$PWD" "${TRANSIENT-unset}"',
+                FULL, None, ignore_output)
+            assert clean["stdout"] == str(tmp_path.resolve()) + "|unset"
+            settled = await asyncio.wait_for(shells.join("owner", "slow"), 3)
+            assert settled["exit_code"] == 0
+        finally:
+            await shells.aclose()
+    run(scenario())
+
+
 def test_background_snapshot_timeout_releases_foreground_slot(tmp_path):
     async def scenario():
         shells = ShellProcesses(tmp_path, FULL)

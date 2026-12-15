@@ -70,7 +70,10 @@ async def test_ac_jb_015(project, reset):
                 _, returned = await model.run(app, support.call("bash", {
                     "command": f"export RESET_ME=old; read -r value < {support.quote(gate)}",
                     "timeout_ms": 30}), session_id=first.session_id)
-                assert returned["bash"] == {"state": "failed", "code": "shell_timeout"}
+                promoted = returned["bash"]
+                assert promoted["state"] == "succeeded" and promoted["value"]["promoted"] is True
+                assert promoted["value"]["job_id"].startswith("bash-")
+                assert promoted["value"]["timeout_ms"] == 30
         _, clean = await support.shell(app, model, "printf '%s|%s' \"$PWD\" \"${RESET_ME-unset}\"",
                                          session_id=first.session_id)
         assert clean["stdout"] == str(workspace.resolve()) + "|unset", reset

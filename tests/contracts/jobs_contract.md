@@ -26,7 +26,7 @@
 | AC-JB-012 | F-JB-004 | 不合作生产方关闭不能报告资源成功释放 | 安装包；取消抛错／不响应取消后检查有界失败 | `tests/integration/test_jobs.py` | `test_ac_jb_012` |
 | AC-JB-013 | F-JB-005 | 真新进程恢复不重新执行或补造旧任务结算 | 独立进程；SIGKILL后两次读取已提交事实与执行计数 | `tests/integration/test_jobs.py` | `test_ac_jb_013` |
 | AC-JB-014 | F-JB-006 | 前台命令保留真实Shell目录、export与局部状态；旧前后台同PID部分被D-JB-004替代 | 安装包；两次前台检查PID、目录与变量；后台继承另见AC-JB-046 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_014` |
-| AC-JB-015 | F-JB-006 | 前台exit或超时后下一命令环境干净；旧后台kill重置前台部分被D-JB-004替代 | 安装包；前台exit／超时参数化；前台运行取消另见AC-JB-032，后台隔离另见AC-JB-048 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_015` |
+| AC-JB-015 | F-JB-006 | 前台exit后下一命令环境干净。前台到期不失败，命令转入后台，下一命令环境干净；旧后台kill重置前台部分被D-JB-004替代 | 安装包；前台exit／到期参数化；前台运行取消另见AC-JB-032，后台隔离另见AC-JB-048 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_015` |
 | AC-JB-016 | F-JB-007 | 超过普通worker期限的后台命令不阻碍普通工具 | 安装包；单worker和文件屏障核对推进 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_016` |
 | AC-JB-017 | F-JB-006 | 同批前台Shell写操作保留前后读取屏障 | 安装包；read→bash→read入口屏障及文件结果比对 | `tests/integration/test_persistent_shell.py` | `test_ac_jb_017` |
 | AC-JB-018 | F-JB-004 | 停止所属运行工作后普通进程组不再存活 | 安装包；kill／释放／关闭参数化核对真实PID | `tests/integration/test_persistent_shell.py` | `test_ac_jb_018` |
@@ -71,6 +71,8 @@
 | AC-JB-048 | F-JB-008 | 取消／超时隔离 | 参数化后台停止／执行超时，核对其PID退出但前台环境保留 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_048` |
 | AC-JB-049 | F-JB-008 | 后台兄弟隔离 | 两后台真实进程同时在途，停止一项后另一项仍运行 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_049` |
 | AC-JB-050 | F-JB-008 | 受限权限保留 | macOS只读档后台写入拒绝，实际文件不存在且退出码非零 | `tests/integration/test_background_shell_isolation.py` | `test_ac_jb_050` |
+| AC-JB-051 | F-JB-006 | 前台未传期限时宿主收到120000毫秒，超过600000毫秒的显式期限按600000执行 | Lua5.4：调用前台 bash，核对默认值与上限 | `tests/unit/test_jobs.lua` | `test_ac_jb_051` |
+| AC-JB-052 | F-JB-006 | 前台到期后任务名额已满时，工具返回 `job_limit_reached`，并取消该命令 | Lua5.4：容量为 1 时先占一个后台任务，再让前台返回 promoted，核对取消令牌 | `tests/unit/test_jobs.lua` | `test_ac_jb_052` |
 
 ## 2026-12-03后台独立执行修复证据
 
@@ -145,5 +147,8 @@
 | 2026-12-02 | AC-JB-042 | 通过 | 非可编辑wheel；pytest --import-mode=importlib tests/integration/test_jobs.py::test_ac_jb_042 全部参数PASSED，0 skip |
 | 2026-12-02 | AC-JB-043 | 通过 | 非可编辑wheel；pytest --import-mode=importlib tests/integration/test_cli_jobs.py::test_ac_jb_043 全部参数PASSED，0 skip |
 | 2026-12-02 | AC-JB-044 | 通过 | 非可编辑wheel；pytest --import-mode=importlib tests/integration/test_jobs.py::test_ac_jb_044 全部参数PASSED，0 skip |
+| 2026-12-15 | AC-JB-015 | 通过 | 非可编辑 wheel `/tmp/dsh-lua-verify-20261215`；`python -m pytest tests/integration/test_persistent_shell.py::test_ac_jb_015 -q --import-mode=importlib` 2 通过。exit 后环境干净；到期转入后台，下一命令环境干净 |
+| 2026-12-15 | AC-JB-051 | 通过 | Lua 5.4 `lua5.4 tests/unit/test_jobs.lua` 退出 0，输出「后台任务单测通过」。未传期限为 120000 毫秒，700000 毫秒按 600000 执行并带 `promote` |
+| 2026-12-15 | AC-JB-052 | 通过 | 同上 Lua 5.4 套件退出 0。容量为 1 且已有后台任务时，前台 promoted 返回 `job_limit_reached`，并取消该命令令牌 |
 
 此前存在违反门禁顺序的运行记录：旧27项跨模块测试曾61参数例通过，完整安装包回归曾475项及172子测试通过；日志`bblq6cwdh.output`、`bxu8ys6hg.output`位于本会话工具输出目录。它们只保留为实际回归事实，不代替上表2026-12-02的逐项结果。背压、前台取消、writer、释放准入及清理错误的原始红绿日志同样保留。

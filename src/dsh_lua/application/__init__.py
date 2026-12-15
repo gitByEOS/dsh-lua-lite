@@ -396,7 +396,7 @@ class Application:
         return {"state": "accepted"}
 
     async def _resource_host(self, operation, payload, driver=None):
-        if operation in ("shell_prepare", "shell_execute") and (self._closing is not None or self._storage_failure is not None):
+        if operation in ("shell_prepare", "shell_execute", "shell_join") and (self._closing is not None or self._storage_failure is not None):
             raise ApplicationError("application_closed")
         if operation == "shell_prepare":
             mode = payload["permission_mode"]
@@ -405,6 +405,8 @@ class Application:
             return await self._shells.prepare(mode)
         if operation == "shell_execute":
             return await self._execute_shell(payload, driver)
+        if operation == "shell_join":
+            return await self._shells.join(payload["owner"], payload["token"])
         if operation == "shell_cancel":
             await self._shells.cancel(payload["token"])
             return True
@@ -427,8 +429,9 @@ class Application:
             if token.startswith("bash-"):
                 await self._append_job(token, channel, text)
 
-        executing = asyncio.create_task(self._shells.execute(owner, token, payload["command"], mode,
-                                                             payload.get("timeout_ms"), append, background=background))
+        executing = asyncio.create_task(self._shells.execute(
+            owner, token, payload["command"], mode, payload.get("timeout_ms"), append,
+            background=background, promote=payload.get("promote") is True))
         if driver is None:
             return await executing
         driver.interruptible.add(executing)

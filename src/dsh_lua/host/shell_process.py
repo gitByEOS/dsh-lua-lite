@@ -224,10 +224,15 @@ class _Shell:
         if self.completion is not None and not self.completion.done():
             self.completion.set_result(code)
 
-    async def execute(self, token, command, append):
+    def _snapshot(self):
+        return {"promoted": True, "stdout": "".join(self.capture.parts["stdout"]),
+                "stderr": "".join(self.capture.parts["stderr"]), "is_truncated": self.capture.is_truncated}
+
+    async def execute(self, token, command, append, timeout_s=None, promote=False):
         self.capture = _Capture(append, self._resume_output)
         self.completion = asyncio.get_running_loop().create_future()
         self.token = token
+        parked = False
         # eval 在当前 Bash 执行；用户 stdin 不得消费宿主随后送入的控制语句。
         script = (f"builtin eval -- {shlex.quote(command)} </dev/null\n"
                   "__dsh_exit_code=$?\n"
@@ -238,18 +243,25 @@ class _Shell:
             await self.process.stdin.drain()
             if self.process.returncode is not None and not self.completion.done():
                 self.completion.set_result(self.process.returncode)
-            done, _ = await asyncio.wait({self.completion, self.capture.pump}, return_when=asyncio.FIRST_COMPLETED)
-            if self.capture.pump in done:
+            done, _ = await asyncio.wait({self.completion, self.capture.pump}, timeout=timeout_s,
+                                         return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                if not promote:
+                    raise ApplicationError("shell_timeout")
+                parked = True
+                return self._snapshot()
+            if self.capture.pump in done and not self.completion.done():
                 self.capture.pump.result()
                 raise ApplicationError("shell_output_failed")
             code = self.completion.result()
             await self._flush_output()
             return await self.capture.finish(code)
         finally:
-            await self.capture.aclose()
-            self.capture = None
-            self.completion = None
-            self.token = None
+            if not parked:
+                await self.capture.aclose()
+                self.capture = None
+                self.completion = None
+                self.token = None
 
     async def _close(self):
         try:
@@ -267,6 +279,9 @@ class _Shell:
                 pass
 
     async def aclose(self):
+        if self.capture is not None:
+            capture, self.capture = self.capture, None
+            await capture.aclose()
         if self.closing is None:
             self.closing = asyncio.create_task(self._close())
         await finish_cleanup(self.closing)
@@ -285,6 +300,7 @@ class ShellProcesses:
         self.sandbox = Sandbox(workspace, permission_mode)
         self.owners = {}
         self.requests = {}
+        self.parked = {}
         self.closing = None
 
     async def prepare(self, mode):
@@ -319,7 +335,7 @@ class ShellProcesses:
                 raise
             owner.shell = None
 
-    async def _execute(self, owner, token, command, mode, timeout_ms, append):
+    async def _execute(self, owner_name, owner, token, command, mode, timeout_ms, append, promote):
         async with owner.lock:
             if owner.state != "open":
                 raise ApplicationError("shell_closed")
@@ -327,16 +343,17 @@ class ShellProcesses:
             if owner.shell is not None and owner.shell.profile != profile:
                 raise ApplicationError("shell_permission_mismatch")
             try:
-                async with asyncio.timeout(None if timeout_ms is None else timeout_ms / 1000):
-                    if owner.shell is None:
-                        owner.shell = await _Shell.start(profile)
-                    result = await owner.shell.execute(token, command, append)
+                if owner.shell is None:
+                    owner.shell = await _Shell.start(profile)
+                result = await owner.shell.execute(
+                    token, command, append, None if timeout_ms is None else timeout_ms / 1000, promote)
+                if result.get("promoted"):
+                    self.parked[token] = (owner_name, owner.shell)
+                    owner.shell = None
+                    return result
                 if owner.shell.process.returncode is not None:
                     await self._reset(owner)
                 return result
-            except TimeoutError as error:
-                await self._reset(owner)
-                raise ApplicationError("shell_timeout") from error
             except BaseException:
                 await self._reset(owner)
                 raise
@@ -392,21 +409,49 @@ class ShellProcesses:
             if shell is not None:
                 await finish_cleanup(asyncio.create_task(shell.aclose()))
 
-    async def execute(self, owner, token, command, mode, timeout_ms, append, *, background=False):
+    async def execute(self, owner, token, command, mode, timeout_ms, append, *, background=False, promote=False):
         self._validate(owner, token, command, timeout_ms, append)
-        if type(background) is not bool:
+        if type(background) is not bool or type(promote) is not bool:
             raise ApplicationError("invalid_shell_arguments")
         slot = self.owners.setdefault(owner, _Owner())
         self.requests[token] = (owner, asyncio.current_task())
         try:
-            operation = self._execute_background if background else self._execute
-            return await operation(slot, token, command, mode, timeout_ms, append)
+            if background:
+                return await self._execute_background(slot, token, command, mode, timeout_ms, append)
+            return await self._execute(owner, slot, token, command, mode, timeout_ms, append, promote)
         except OSError as error:
             raise ApplicationError("shell_unavailable") from error
         finally:
             self.requests.pop(token, None)
 
+    async def join(self, owner, token):
+        record = self.parked.get(token)
+        if record is None or record[0] != owner:
+            raise ApplicationError("shell_not_running")
+        shell = record[1]
+        code = await shell.completion
+        try:
+            if shell.capture is not None:
+                await shell._flush_output()
+                result = await shell.capture.finish(code)
+                shell.capture = None
+            else:
+                result = {"exit_code": code, "stdout": "", "stderr": "", "is_truncated": False}
+        finally:
+            self.parked.pop(token, None)
+            await shell.aclose()
+        return result
+
+    async def _close_parked(self, tokens):
+        for token in tokens:
+            record = self.parked.pop(token, None)
+            if record is not None:
+                await record[1].aclose()
+
     async def cancel(self, token):
+        if token in self.parked:
+            await self._close_parked((token,))
+            return
         request = self.requests.get(token)
         if request is None:
             return
@@ -429,6 +474,7 @@ class ShellProcesses:
             for task in done:
                 if not task.cancelled() and task.exception() is not None:
                     raise ApplicationError("shell_cleanup_failed") from task.exception()
+        await self._close_parked(tuple(token for token, record in self.parked.items() if record[0] == owner))
         await self._reset(slot)
         slot.state = "closed"
 

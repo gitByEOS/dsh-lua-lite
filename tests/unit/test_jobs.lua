@@ -78,6 +78,37 @@ local function definition(callback)
     end }
 end
 
+local function test_ac_jb_052()
+    local jobs, state, turn, context = fixture({ maximum = 1 })
+    turn.permission_mode = "workspace-write"
+    local handlers, previous = {}, state.await
+    context.tools = { register = function(_, _, definition, handler) handlers[definition.name] = handler end }
+    function state:await(operation, payload)
+        if operation == "turn.shell_prepare" then return { state = "available" } end
+        if operation == "turn.shell_execute" then
+            self.request = payload
+            if payload.promote then
+                return { promoted = true, stdout = "已输出", stderr = "", is_truncated = false }
+            end
+            return { exit_code = 0, stdout = "", stderr = "", is_truncated = false }
+        end
+        if operation == "turn.shell_cancel" then self.cancelled = payload.token; return true end
+        return previous(self, operation, payload)
+    end
+    require("plugins.tool_bash").setup(context)
+    local function invoke(arguments) return handlers.bash(turn, { id = "bash-call", arguments = arguments }) end
+    invoke({ command = "占位", background = true })
+    expect_error("job_limit_reached", function() invoke({ command = "到期" }) end)
+    assert(state.cancelled == state.request.token, "名额已满必须取消没有任务标识的命令")
+    assert(#jobs:list("root").jobs == 1)
+end
+
+local function test_ac_jb_051(invoke, state)
+    local capped = invoke({ command = "长期限", timeout_ms = 700000 })
+    assert(capped.state == "succeeded" and capped.value.exit_code == 7)
+    assert(state.request.timeout_ms == 600000 and state.request.promote == true)
+end
+
 local function shell_tool_contract()
     local jobs, state, turn, context = fixture()
     turn.permission_mode = "workspace-write"
@@ -100,10 +131,12 @@ local function shell_tool_contract()
     assert(not state.prepared and not state.executed, "无效输入必须早于宿主探测")
     local foreground = invoke({ command = "非零结果" })
     assert(foreground.state == "succeeded" and foreground.value.exit_code == 7)
-    assert(state.request.timeout_ms == 10000 and state.request.permission_mode == "workspace-write")
+    assert(state.request.timeout_ms == 120000 and state.request.promote == true)
+    assert(state.request.permission_mode == "workspace-write")
     assert(state.request.background == nil, "前台不能伪装后台资源调用")
+    test_ac_jb_051(invoke, state)
     local receipt = invoke({ command = string.rep("中😀", 100), background = true }).value
-    assert(state.executed == 1, "后台回执前不能执行命令")
+    assert(state.executed == 2, "后台回执前不能执行命令")
     jobs:drive(receipt.job_id)
     assert(state.request.token == receipt.job_id and state.request.timeout_ms == nil)
     assert(state.request.background == true, "后台必须显式选择独立执行资源")
@@ -111,7 +144,7 @@ local function shell_tool_contract()
     receipt = invoke({ command = "停止前不执行", background = true }).value
     jobs:kill("root", { job_id = receipt.job_id })
     jobs:drive(receipt.job_id)
-    assert(state.executed == 2 and state.cancelled == nil)
+    assert(state.executed == 3 and state.cancelled == nil)
 end
 
 local function registration_and_settlement()
@@ -397,6 +430,7 @@ else
     assert(arg[1] == nil, "未知后台任务测试节点")
     registration_and_settlement()
     shell_tool_contract()
+    test_ac_jb_052()
     session_job_facts()
     continuable_job_notification()
     failed_settlement_and_late_done()
