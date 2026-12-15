@@ -398,6 +398,27 @@ class Manager:
         return {"sessions": [{"session_id": session_id, "workspace": str(path), "title": title}
                              for session_id, (path, title) in roots.items()]}
 
+    def catalog(self):
+        from dsh_lua.api import ApplicationError
+        from dsh_lua.host.project_store import list_registered_projects
+        home = self.environment.get("DSH_LUA_HOME", "")
+        sessions = []
+        try:
+            projects = list_registered_projects(home)
+        except (OSError, ValueError, ApplicationError):
+            return {"sessions": sessions}
+        for info in projects:
+            workspace = info.get("workspace_path")
+            if not isinstance(workspace, str):
+                continue
+            try:
+                roots = self._library_roots(Path(workspace))
+            except RequestError:
+                continue
+            for session_id, (path, title) in roots.items():
+                sessions.append({"session_id": session_id, "workspace": str(path), "title": title})
+        return {"sessions": sessions}
+
     def models(self):
         base = self.environment.get("DSH_BASE_URL", "")
         if not str(base).strip():
@@ -505,7 +526,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, self.server.manager.models())
                 return
             if url.path == "/api/sessions":
-                raw = parse_qs(url.query).get("workspace", [""])[0]
+                query = parse_qs(url.query)
+                if query.get("catalog", ["0"])[0] == "1":
+                    self.reply(200, self.server.manager.catalog())
+                    return
+                raw = query.get("workspace", [""])[0]
                 self.reply(200, self.server.manager.library(raw))
                 return
             match = re.fullmatch(r"/api/runs/([a-f0-9]{32})/(events|log)", url.path)

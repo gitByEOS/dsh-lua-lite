@@ -430,6 +430,100 @@ time.sleep(30)
         manager.close()
 
 
+def test_ac_aw_023(tmp_path):
+    import asyncio
+    import os
+
+    from dsh_lua.host.project_store import ProjectStore, workspace_project_id
+
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script and "catalog=1" in source
+    code = r"""
+const assert=require('node:assert/strict');
+const {sessionOptionLabel}=AgentWorkbench;
+const root="a".repeat(32), other="b".repeat(32);
+const one=[{session_id:root,title:"甲",workspace:"/work/alpha"}];
+assert.equal(sessionOptionLabel(root, one), "甲");
+const two=one.concat([{session_id:other,title:"乙",workspace:"/work/beta"}]);
+assert.equal(sessionOptionLabel(root, two), "甲 · alpha");
+assert.equal(sessionOptionLabel(other, two), "乙 · beta");
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+    home = tmp_path / "home"
+    alpha = tmp_path / "alpha"
+    beta = tmp_path / "beta"
+    alpha.mkdir()
+    beta.mkdir()
+    alpha_id = workspace_project_id(str(alpha.resolve()))
+    beta_id = workspace_project_id(str(beta.resolve()))
+
+    async def bind():
+        for workspace in (alpha, beta):
+            store = ProjectStore(home, workspace)
+            await store.acquire()
+            await store.close()
+
+    asyncio.run(bind())
+    root = "a" * 32
+    other = "b" * 32
+    cli = tmp_path / "cli"
+    cli.write_text(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+project = args[args.index("--project") + 1]
+sessions = []
+if project == {alpha_id!r}:
+    sessions = [{{"session_id": {root!r}, "root_session_id": {root!r}, "depth": 0, "title": "甲"}}]
+elif project == {beta_id!r}:
+    sessions = [
+        {{"session_id": {other!r}, "root_session_id": {other!r}, "depth": 0, "title": "乙"}},
+        {{"session_id": {"c" * 32!r}, "root_session_id": {other!r}, "depth": 1, "title": "子"}},
+    ]
+print(json.dumps({{"kind": "result", "state": "succeeded", "sessions": sessions}}))
+""")
+    cli.chmod(0o755)
+    manager = agent_workbench.Manager(cli, alpha, tmp_path / "logs", environment={
+        "PATH": os.environ["PATH"], "DSH_LUA_HOME": str(home),
+    })
+    try:
+        listed = sorted(manager.catalog()["sessions"], key=lambda item: item["workspace"])
+        assert listed == [
+            {"session_id": root, "workspace": str(alpha.resolve()), "title": "甲"},
+            {"session_id": other, "workspace": str(beta.resolve()), "title": "乙"},
+        ]
+    finally:
+        manager.close()
+
+
+def test_ac_aw_024():
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script and 'id="live"' in source
+    code = r"""
+const assert=require('node:assert/strict');
+const {liveFacts}=AgentWorkbench;
+const rows=[
+  {event:{kind:"activation_created",run_id:"run-1",name:"worker"}},
+  {event:{kind:"tool_started",call_id:"call-1",name:"bash"}},
+  {event:{kind:"tool_queued",call_id:"call-2",name:"read_file"}},
+  {event:{kind:"approval_requested",request_id:"ask-1",operation:"bash"}},
+  {event:{kind:"activation_finished",run_id:"run-2",name:"done"}},
+];
+assert.deepEqual(liveFacts(rows), ["子会话 worker", "工具 bash", "待审 bash"]);
+rows.push({event:{kind:"tool_result",call_id:"call-1",name:"bash"}});
+rows.push({event:{kind:"activation_finished",run_id:"run-1"}});
+rows.push({event:{kind:"approval_resolved",request_id:"ask-1"}});
+assert.deepEqual(liveFacts(rows), []);
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_ac_aw_017():
     page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
     source = page.read_text(encoding="utf-8")
@@ -571,6 +665,58 @@ const read={event:{kind:"tool_result",name:"read_skill",result:{state:"succeeded
 const failed={event:{kind:"tool_result",name:"read_skill",result:{state:"failed",code:"file_not_available"}}};
 const file={event:{kind:"tool_result",name:"read_file",result:{state:"succeeded",value:{name:"note.txt"}}}};
 assert.deepEqual(skillsRead([file, failed, read, read]), ["demo"]);
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_ac_aw_021():
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script and "typeLabel" in source
+    code = r"""
+const assert=require('node:assert/strict');
+const {Store,typeLabel}=AgentWorkbench;
+const store=new Store();
+const base={session_id:"root",root_session_id:"root",turn_id:"turn"};
+store.ingest({...base,kind:"preview",channel:"thinking",stream_id:"turn:thinking",revision:1,text:"先看"});
+store.ingest({...base,kind:"preview",channel:"thinking",stream_id:"turn:thinking",revision:2,text:"先看目录"});
+store.ingest({...base,kind:"preview",channel:"answer",stream_id:"turn",revision:3,text:"正文"});
+store.ingest({...base,kind:"assistant",seq:1,text:"正文"});
+store.ingest({...base,kind:"terminal",seq:2,state:"succeeded"});
+const rows=[...store.rows.values()].map((row)=>row.event);
+assert.equal(typeLabel(rows.find((row)=>row.channel==="thinking")), "思考");
+assert.equal(rows.find((row)=>row.channel==="thinking").text, "先看目录");
+assert.equal(rows.find((row)=>row.kind==="assistant").text, "正文");
+assert.equal(rows.filter((row)=>row.channel==="thinking").length, 1);
+"""
+    result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_ac_aw_022():
+    page = Path(__file__).resolve().parents[2] / "src/dsh_lua/channels/agent_workbench/index.html"
+    source = page.read_text(encoding="utf-8")
+    script = re.search(r'<script id="projection">(.*?)</script>', source, re.S)
+    assert script
+    code = r"""
+const assert=require('node:assert/strict');
+const {Store,typeLabel}=AgentWorkbench;
+const store=new Store();
+const base={session_id:"root",root_session_id:"root",turn_id:"turn"};
+store.ingest({...base,kind:"input",seq:1,text:"换一题"});
+store.ingest({...base,kind:"model_input",seq:2,step:1,messages:[
+  {role:"developer",text:"规则"},
+  {role:"user",text:"证明题"},
+  {role:"user",text:"换一题"},
+]});
+store.ingest({...base,kind:"preview",channel:"answer",stream_id:"turn",revision:1,text:"361"});
+store.ingest({...base,kind:"preview",channel:"thinking",stream_id:"turn:thinking",revision:2,text:"先想"});
+const line=(row)=>typeLabel(row.event)+" "+(row.event.text||"");
+const spoken=store.list().map(line).filter((item)=>/^(用户|思考|回复)/.test(item));
+assert.deepEqual(spoken, ["用户 证明题","用户 换一题","思考 先想","回复预览 361"]);
+assert.equal(store.list().some((row)=>(row.event.text||"").includes("规则")), false);
 """
     result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

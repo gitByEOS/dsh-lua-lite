@@ -29,6 +29,10 @@
 | AC-AW-018 | F-AW-015 | 未决审批留在待办，允许写入 CLI 答复管道后，结算帧把它移出待办。已结束的运行拒绝再答复 | 桩 CLI 读 `--reply-fd`；Node 执行网页内待办函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_018` |
 | AC-AW-019 | F-AW-016 | 名单有标题时显示标题，选项值仍是会话标识。没有标题时显示前八位 | 桩 CLI 的 `history list` 带回标题；Node 执行网页内标题函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_019` |
 | AC-AW-020 | F-AW-017 | 成功的 `read_skill` 进入本轮已读名单，失败的不进入 | Node 执行网页内已读技能函数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_020` |
+| AC-AW-021 | F-AW-018 | 思考预览标成「思考」，回复到达后仍单独成行 | Node 执行网页内投影：同一条思考更新，回复不覆盖它 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_021` |
+| AC-AW-022 | F-AW-019 | 更早的用户正文出现在左侧，位于本轮输入之前，且不重复本轮输入 | Node 执行网页内投影 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_022` |
+| AC-AW-023 | F-AW-020 | 当前 home 的多个项目根会话出现在同一名单，子会话不出现。两个工作区时选项带目录名 | 登记两个临时项目后调用 `catalog`；Node 执行选项文案 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_023` |
+| AC-AW-024 | F-AW-021 | 未结束的子会话、已开始的工具和未结算审批出现在活状态。结束后这三项都消失。排队中的工具不出现 | Node 执行网页内 `liveFacts` | `tests/unit/test_agent_workbench.py` | `test_ac_aw_024` |
 
 ## 执行记录
 
@@ -56,6 +60,8 @@
 | 2026-12-09 | AC-AW-018 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py::test_ac_aw_018 -q` 通过。待审留在待办，允许写入桩 CLI 的答复管道，结算后移出；已结束运行再答复返回 409。未重跑安装包浏览器全量 |
 | 2026-12-09 | AC-AW-019 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py::test_ac_aw_019 -q` 通过。有标题显示标题，空白标题显示标识前八位。桩名单带回标题且会话标识不变。未重跑安装包浏览器全量 |
 | 2026-12-09 | AC-AW-020 | 源码单测通过 | `pytest tests/unit/test_agent_workbench.py::test_ac_aw_020 -q` 通过。成功的 `read_skill` 进入已读名单，失败和读文件不进入。未重跑安装包浏览器全量 |
+| 2026-12-11 | AC-AW-021 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_021 -q --import-mode=importlib` 通过。思考行标成「思考」，回复不覆盖它。未在 4117 页面复验 |
+| 2026-12-11 | AC-AW-022 | 源码单测通过，4117 页面核对 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_022 -q --import-mode=importlib` 通过。4117 会话 `ed77c5de36e94c1db5a0e293aab72d4f` 左侧顺序为证明题、换一题、思考、回复 |
 
 工作台wheel SHA256 `42a10814422d97cefb2035a74880d1c38f74c12c944dd7ce5ceca65cfb15186d`，85个Python／Lua／HTML文件与源码及独立安装包一致；解释器`/tmp/dsh-lua-agent-workbench-verify/bin/python`，完整证据`.claude/agent-workbench-acceptance/README.md`。下方旧安装与原始日志路径是历史证据，不改写为新入口。
 

@@ -755,6 +755,7 @@
     <header>
       <div class="brand">Agent工作台 <small>运行与上下文</small></div>
       <span id="status" class="status">正在连接</span>
+      <span id="live" class="hint" hidden></span>
       <div class="spacer"></div>
       <div class="mobile-tabs">
         <button id="show-timeline">运行记录</button
@@ -923,6 +924,7 @@
           tool_result: "工具结果",
           terminal: "轮次结束",
           preview: "回复预览",
+          thinking: "思考",
           "subagent/catalog": "子代理",
           "subagent/descriptor": "子配置",
           "subagent/activation_created": "子运行",
@@ -1135,25 +1137,28 @@
             )
               key = `tool:${event.session_id}:${event.turn_id}:${event.call_id}`;
             if (event.kind === "preview") {
-              key = `preview:${event.session_id}:${event.turn_id}:${event.stream_id}`;
-              this.previews.set(`${event.session_id}:${event.turn_id}`, key);
+              const channel = event.channel === "thinking" ? "thinking" : "answer";
+              key = `preview:${channel}:${event.session_id}:${event.turn_id}:${event.stream_id}`;
+              this.previews.set(
+                `${event.session_id}:${event.turn_id}:${channel}`,
+                key,
+              );
             }
             if (event.kind === "terminal") {
               const pending = this.previews.get(
-                `${event.session_id}:${event.turn_id}`,
+                `${event.session_id}:${event.turn_id}:answer`,
               );
-              if (pending) {
+              if (pending && this.rows.get(pending)?.event?.kind === "preview")
                 this.rows.delete(pending);
-                this.previews.delete(`${event.session_id}:${event.turn_id}`);
-              }
+              this.previews.delete(`${event.session_id}:${event.turn_id}:answer`);
             }
             if (event.kind === "assistant") {
               const preview = this.previews.get(
-                `${event.session_id}:${event.turn_id}`,
+                `${event.session_id}:${event.turn_id}:answer`,
               );
               if (preview && this.rows.has(preview)) {
                 key = preview;
-                this.previews.delete(`${event.session_id}:${event.turn_id}`);
+                this.previews.delete(`${event.session_id}:${event.turn_id}:answer`);
               }
             }
             let row = this.rows.get(key);
@@ -1193,12 +1198,63 @@
           }
           list(query = "") {
             const needle = query.toLowerCase();
-            return [...this.rows.values()]
+            const rows = [...this.rows.values()];
+            const seen = new Set(
+              rows
+                .filter((row) => row.event.kind === "input" && typeof row.event.text === "string")
+                .map((row) => `${row.event.session_id}:${row.event.text}`),
+            );
+            for (const row of [...rows]) {
+              if (row.event.kind !== "model_input") continue;
+              const input = rows.find(
+                (item) =>
+                  item.event.kind === "input" &&
+                  item.event.turn_id === row.event.turn_id &&
+                  item.event.session_id === row.event.session_id,
+              );
+              const anchor = input || row;
+              let count = 0;
+              for (const message of row.event.messages || []) {
+                if (message.role !== "user" || typeof message.text !== "string" || !message.text)
+                  continue;
+                const key = `${row.event.session_id}:${message.text}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                count += 1;
+                rows.push({
+                  id: `context-user:${row.event.session_id}:${row.event.turn_id}:${count}`,
+                  order: anchor.order - 1 + count / 1000,
+                  time: anchor.time,
+                  event: {
+                    kind: "input",
+                    text: message.text,
+                    session_id: row.event.session_id,
+                    root_session_id: row.event.root_session_id,
+                    turn_id: row.event.turn_id,
+                  },
+                  events: [{ kind: "input", text: message.text }],
+                  record: row.record,
+                });
+              }
+            }
+            for (const row of rows) {
+              if (row.event.kind !== "preview" || row.event.channel !== "thinking") continue;
+              const answer = rows.find(
+                (item) =>
+                  item.event.session_id === row.event.session_id &&
+                  item.event.turn_id === row.event.turn_id &&
+                  (item.event.kind === "assistant" ||
+                    (item.event.kind === "preview" && item.event.channel !== "thinking")),
+              );
+              if (answer && row.order > answer.order) row.order = answer.order - 0.01;
+            }
+            return rows
               .sort((a, b) => a.order - b.order)
               .filter(
                 (row) =>
                   !needle ||
                   JSON.stringify(row.events).toLowerCase().includes(needle) ||
+                  (row.event.text || "").toLowerCase().includes(needle) ||
                   this.source(row.event.session_id)
                     .toLowerCase()
                     .includes(needle),
@@ -1411,6 +1467,38 @@
           const title = item && typeof item.title === "string" ? item.title.trim() : "";
           return title || String(id || "").slice(0, 8);
         }
+        function sessionOptionLabel(id, sources) {
+          const base = sessionLabel(id, sources);
+          const rows = Array.isArray(sources) ? sources : [];
+          const places = new Set(rows.map((row) => row && row.workspace).filter((value) => typeof value === "string" && value));
+          if (places.size < 2) return base;
+          const item = rows.find((row) => row && row.session_id === id);
+          const place = item && typeof item.workspace === "string" ? item.workspace.split("/").filter(Boolean).pop() : "";
+          return place ? `${base} · ${place}` : base;
+        }
+        function liveFacts(rows) {
+          const events = (Array.isArray(rows) ? rows : [])
+            .map((row) => (row && row.event) || row)
+            .filter((event) => event && typeof event.kind === "string");
+          const tools = new Map();
+          const children = new Map();
+          const waiting = new Map();
+          for (const event of events) {
+            if (event.kind === "tool_started" && event.call_id) tools.set(event.call_id, event.name || "工具");
+            if (event.kind === "tool_result" && event.call_id) tools.delete(event.call_id);
+            if (event.kind === "activation_created" && event.run_id)
+              children.set(event.run_id, event.name || event.child_session_id || "子会话");
+            if ((event.kind === "activation_finished" || event.kind === "activation_rejected") && event.run_id)
+              children.delete(event.run_id);
+            if (event.kind === "approval_requested" && event.request_id) waiting.set("approval:" + event.request_id, event.operation || "审批");
+            if (event.kind === "approval_resolved" && event.request_id) waiting.delete("approval:" + event.request_id);
+            if (event.kind === "question_requested" && event.request_id) waiting.set("question:" + event.request_id, "提问");
+            if (event.kind === "question_resolved" && event.request_id) waiting.delete("question:" + event.request_id);
+          }
+          return [...children.values()].map((name) => `子会话 ${name}`)
+            .concat([...tools.values()].map((name) => `工具 ${name}`))
+            .concat([...waiting.values()].map((name) => `待审 ${name}`));
+        }
         function sessionChoices(runs, library) {
           // 项目库里的根在前，本进程刚接纳、库刷新前的根补在后面。
           const ids = [];
@@ -1476,8 +1564,14 @@
           }
           return [...open.values()];
         }
+        function typeLabel(event) {
+          if (event && event.kind === "preview" && event.channel === "thinking")
+            return labels.thinking;
+          return labels[event.kind] || event.kind;
+        }
         global.AgentWorkbench = {
           Store,
+          typeLabel,
           labels,
           states,
           text,
@@ -1489,6 +1583,8 @@
           sessionWatch,
           sessionChoices,
           sessionLabel,
+          sessionOptionLabel,
+          liveFacts,
           sessionMenuUpdate,
           cacheIdentity,
           modelChoices,
@@ -1500,7 +1596,7 @@
     <script>
       (function () {
         "use strict";
-        const { Store, labels, states, text, formatUsage, annotateUsage, cacheLosses, latestRun, sessionWatch, sessionChoices, sessionMenuUpdate, cacheIdentity, modelChoices } =
+        const { Store, labels, states, text, formatUsage, annotateUsage, cacheLosses, latestRun, sessionWatch, sessionChoices, sessionMenuUpdate, cacheIdentity, modelChoices, typeLabel } =
           AgentWorkbench;
         const compactLoss = (value) => {
           const unit = value >= 1e6 ? 1e6 : value >= 1e3 ? 1e3 : 1;
@@ -1693,7 +1789,7 @@
             });
             summary.append(
               arrow,
-              element("span", "type " + e.kind, labels[e.kind] || e.kind),
+              element("span", "type " + e.kind, typeLabel(e)),
               element("span", "summary-text", store.summary(row)),
             );
             line.append(summary);
@@ -1962,7 +2058,7 @@
             fresh.value = "";
             select.append(fresh);
             for (const id of ids) {
-              const option = element("option", "", AgentWorkbench.sessionLabel(id, librarySessions));
+              const option = element("option", "", AgentWorkbench.sessionOptionLabel(id, librarySessions));
               option.value = id;
               option.title = id;
               select.append(option);
@@ -2004,6 +2100,10 @@
           $("export").disabled = !store.records.length;
           $("stats").textContent =
             `${store.records.length}帧 · ${store.snapshots.size}个模型步骤 · ${store.agents.size}个子代理`;
+          const live = AgentWorkbench.liveFacts([...store.rows.values()]);
+          const liveNode = $("live");
+          liveNode.hidden = live.length === 0;
+          liveNode.textContent = live.join(" · ");
           const losses = cacheLosses(store);
           const banner = $("cache-losses");
           banner.hidden = !losses.length;
@@ -2209,10 +2309,8 @@
         $("play").addEventListener("click", play);
         async function loadLibrary() {
           if (!settings) return;
-          const workspace = $("workspace").value || settings.workspace || "";
-          const query = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
           try {
-            const page = await api("/api/sessions" + query);
+            const page = await api("/api/sessions?catalog=1");
             librarySessions = Array.isArray(page.sessions) ? page.sessions : [];
           } catch (error) {
             librarySessions = [];
@@ -2223,8 +2321,6 @@
           if ($("session").value) return;
           $("workspace").dataset.draft = $("workspace").value;
           $("workspace-summary").textContent = " · " + $("workspace").value;
-          clearTimeout(libraryTimer);
-          libraryTimer = setTimeout(loadLibrary, 400);
         });
         $("session").addEventListener("blur", () => {
           if ($("session").dataset.stale === "1") syncSessionSelect();
