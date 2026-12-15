@@ -86,7 +86,7 @@ class PopupManager:
         items = [PopItem(command.name, command.name + (" " + command.parameters if command.parameters else ""),
                          f"{command.description} · {self.controller.command_availability(command.name)}")
                  for command in COMMANDS]
-        return self._popup("help", "命令帮助", items=items, lines=("选择只回填命令；再次明确提交才执行", "Tab补全 · Esc返回 · //转义为普通文本"))
+        return self._popup("help", "命令帮助", items=items)
 
     async def _live_agents(self, scope):
         if scope["is_history"] or not scope["root_session_id"]:
@@ -111,8 +111,8 @@ class PopupManager:
             return await self._job_detail(scope, selected)
         items = [PopItem(job["job_id"], public_text(f"{job['label']} · {job['status']}"),
                          public_text(f"所有者 {job['owner']} · {job['job_id']}")) for job in jobs]
-        message = "任务属于本应用的实际所有者；查看不改变模型读取位置" if jobs else "没有本进程的活任务；历史记录不代表仍在运行"
-        return self._popup("tasks", "后台任务", items=items, lines=(message,), data={"scope": scope, "jobs": jobs})
+        lines = () if jobs else ("没有本进程的活任务；历史记录不代表仍在运行",)
+        return self._popup("tasks", "后台任务", items=items, lines=lines, data={"scope": scope, "jobs": jobs})
 
     async def _job_detail(self, scope, job):
         key = job["owner"], job["job_id"]
@@ -155,8 +155,7 @@ class PopupManager:
             return await self._agent_detail(scope, agent, is_live)
         items = [PopItem(agent["session_id"], public_text(f"{'子' if agent.get('depth', 0) else '根'} {agent.get('name', 'lead')} · {agent['state']}"),
                          public_text(agent["session_id"])) for agent in agents]
-        return self._popup("agents", "Agents状态", items=items, lines=("仅查看，不发送消息或唤醒执行", "实时快照" if is_live else "非实时：仅显示已有创建关系"),
-                           data={"scope": scope, "agents": agents, "is_live": is_live})
+        return self._popup("agents", "Agents状态", items=items, data={"scope": scope, "agents": agents, "is_live": is_live})
 
     async def _agent_detail(self, scope, agent, is_live):
         page = await self.app.invoke("read_events", {"project_id": self.controller.project_id,
@@ -176,7 +175,7 @@ class PopupManager:
             request = await self.app.get_approval(request_id)
             if request and request.get("state") == "pending":
                 approvals.append(request)
-        questions, question_notice = await self._questions(scope)
+        questions, _notice = await self._questions(scope)
         requests = [("approval", item) for item in approvals] + [("question", item) for item in questions]
         if target is not None:
             matches = [(group, item) for group, item in requests if item["request_id"] == target]
@@ -185,8 +184,7 @@ class PopupManager:
             return await self._request_detail(scope, *matches[0])
         items = [PopItem(item["request_id"], public_text(f"{'工具确认' if group == 'approval' else '问题回答'} · {item.get('operation', item['request_id'])}"),
                          public_text(f"来源 {item.get('session_id', '')}/{item.get('turn_id', '')}")) for group, item in requests]
-        return self._popup("ask", "待答复中心", items=items, lines=(f"工具确认：{len(approvals)} 项待答复", question_notice, "隐藏不会答复；工具确认默认拒绝"),
-                           data={"scope": scope, "requests": requests})
+        return self._popup("ask", "待答复中心", items=items, data={"scope": scope, "requests": requests})
 
     async def _questions(self, scope):
         owners = set(self.controller._observers)
@@ -230,8 +228,8 @@ class PopupManager:
         headers = [header for header in await self.controller.sessions() if not header.get("depth", 0)]
         headers.sort(key=lambda header: (header.get("created_at", ""), header["session_id"]), reverse=True)
         items = [await self._resume_item(header) for header in headers]
-        message = "选择要继续的对话；发送新消息前不会执行" if items else "没有可继续的会话；使用 /new 开始新对话"
-        return self._popup("resume", "继续对话", items=items, lines=(message,), data={"headers": headers})
+        lines = () if items else ("没有可继续的会话；使用 /new 开始新对话",)
+        return self._popup("resume", "恢复会话", items=items, lines=lines, data={"headers": headers})
 
     async def _resume_item(self, header):
         session = header["session_id"]
@@ -255,7 +253,7 @@ class PopupManager:
         headers = sorted(headers, key=lambda item: (item["root_session_id"], item.get("depth", 0), item["session_id"]))
         items = [PopItem(header["session_id"], public_text(f"{'子' if header.get('depth', 0) else '根'} {header.get('name', '')} {header['session_id']}"),
                          public_text(f"所属根 {header['root_session_id']}")) for header in headers]
-        return self._popup("history", "项目历史", items=items, lines=("选择先预览；明确查看或继续才切换主视图",), data={"headers": headers})
+        return self._popup("history", "项目历史", items=items, data={"headers": headers})
 
     async def _history_detail(self, header, is_next=False):
         session = header["session_id"]
@@ -275,10 +273,13 @@ class PopupManager:
                 projection.apply(event)
             projection.history_cursor = max(projection.history_cursor, page["next_" + cursor])
         actions = [PopItem("view", "查看此记录"), PopItem("next", "下一页"), PopItem("back", "返回历史列表")]
-        reason = "子会话只读，不支持继续" if projection.is_child else "只读模式不支持继续" if self.controller.state.is_history else "继续只切换输入；提交文本后才执行"
-        if not projection.is_child and not self.controller.state.is_history:
+        lines = [f"会话 {session}"]
+        if projection.is_child or self.controller.state.is_history:
+            lines.append("子会话只读，不支持继续" if projection.is_child else "只读模式不支持继续")
+        else:
             actions.insert(1, PopItem("continue", "继续此根会话"))
-        return self._popup("history_detail", "历史预览", lines=(f"会话 {session}", reason, projection.transcript()), actions=actions, data={"header": header})
+        lines.append(projection.transcript())
+        return self._popup("history_detail", "历史预览", lines=tuple(lines), actions=actions, data={"header": header})
 
     async def perform(self, action, target, payload=None):
         token, binding = self._binding(target)

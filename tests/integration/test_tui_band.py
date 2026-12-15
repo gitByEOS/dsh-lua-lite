@@ -94,7 +94,7 @@ async def test_ac_ui_030(tmp_path):
         band = app.band
         assert not band.application.full_screen and not band.application.mouse_support()
         assert band.application.erase_when_done and band.height == 16
-        assert band.content_height + band.input_height + 4 == band.height
+        assert band.content_height == 0 and band.used_height < band.height
         assert app.pop is None and "> " in str(band.input_control.input_processors)
 
 

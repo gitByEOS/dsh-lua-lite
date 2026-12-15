@@ -40,7 +40,7 @@ COMMANDS = (
     Command("/agents", "查看当前树的Agent与来源", "[name-or-session_id]"),
     Command("/ask", "查看工具确认与问题回答", "[request_id]"),
     Command("/history", "预览项目历史，明确查看或继续", "[session_id | --next]"),
-    Command("/resume", "选择根会话继续对话", "[session_id]"),
+    Command("/resume", "恢复本项目根会话", "[session_id]"),
     Command("/model", "记下当前根的下一次模型，下一条消息才使用", "<model>"),
     Command("/new", "准备新根对话，不停止原会话"),
     Command("/stop", "停止当前所选轮次，不停止后台任务"),

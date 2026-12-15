@@ -231,12 +231,16 @@
 | AC-UI-157 | F-UI-031 | 续会话落到最新记录 | 超过一页时 `/resume` 继续读到最后一轮，状态是该轮终态。只读查看停在第一页，中间轮次仍显示运行。内部回归，不代替已安装入口 | `tests/unit/test_tui_commands.py` | `test_ac_ui_157` |
 | AC-UI-158 | F-UI-050 | 记下下一次模型 | `/model` 把 provider 和模型交给 `select_model`，状态行立即显示，启动传输不变。缺少模型名拒绝。新对话清掉会话选择。内部回归，不代替已安装入口 | `tests/unit/test_tui_commands.py` | `test_ac_ui_158` |
 | AC-UI-159 | F-UI-050 | 换路由才通知一次 | 旧私有 options 折成上次使用的模型。选择不同模型后追加一条换模型通知，重复调用不再追加。只改推理强度不增加用户消息。子会话拒绝选择。内部回归，不代替已安装入口 | `tests/unit/test_model_selection.lua` | `test_ac_ui_159` |
+| AC-UI-160 | F-UI-051 | 空闲不顶开上区 | 没有弹出层时上区高度为 0。斜杠候选固定 9 行，换筛选词高度不变，底带不超过 16 行上界。内部回归，不代替已安装入口 | `tests/unit/test_tui_commands.py` | `test_ac_ui_160` |
+| AC-UI-161 | F-UI-051 | 弹出层同高 | 只有一条的恢复会话与斜杠候选同高，不因条目少而变矮。底带不超过 16 行上界。内部回归，不代替已安装入口 | `tests/unit/test_tui_commands.py` | `test_ac_ui_161` |
+| AC-UI-162 | F-UI-052 | 思考预览 | 思考摘要在底带以「思考」开头实时更新，不写成回复。提交后的正文不含这段摘要。内部回归，不代替已安装入口 | `tests/unit/test_thinking_preview.py` | `test_ac_ui_162` |
 | AC-UI-150 | F-UI-048 | 查看 git diff 不上色 | 已安装入口的真实 PTY。假模型调用 Bash 打印一段 unified diff。画面里 `⎿` 前景 `#858585`，增减行没有文件补丁的行底，`Exit code` 仍在 | `tests/integration/test_tui_scrollback.py` | `test_ac_ui_150` |
 
 ### 执行记录
 
 | 日期 | AC 编号 | 结果 | 证据 |
 |---|---|---|---|
+| 2026-12-11 | AC-UI-162 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_thinking_preview.py::test_ac_ui_162 -q --import-mode=importlib` 通过。底带出现「思考」，提交正文不含摘要。未用已安装入口复验 |
 | 2026-12-10 | AC-UI-147 | 作废 | 当时锁的是「你：」。对照 Claude 后这条可观测结果已改，那次通过不再覆盖现行 AC |
 | 2026-12-10 | AC-UI-146 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_tui_style.py::test_ac_ui_146 tests/unit/test_tui_printer.py tests/unit/test_tui_statusline.py --import-mode=importlib -q` 为 9 passed |
 | 2026-12-10 | AC-UI-147、AC-UI-148 | 通过 | 非可编辑 wheel SHA256 `d86567cf7e9ccea796518388718ff6d114fed84cd171653fc97f9e4a1355c952`。`/tmp/dsh-lua-verify-ui008` 上两项通过。用户底 `#373737`，回复 `⏺` 为 `#dddddd`，成功后灰色 `✻ 用时`。不复制技能附件行和 shift+tab |

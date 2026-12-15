@@ -183,9 +183,12 @@ class TuiState:
             text = committed_text(event, self.session_id)
             if text:
                 lines.append(text)
-        for frame in self.previews.values():
-            mark = theme.REPLY_MARK
-            prefix = f"{mark} " if frame["session_id"] == self.session_id else f"{mark} {frame['session_id'][:8]} "
+        for frame in sorted(self.previews.values(), key=lambda item: item.get("channel") != "thinking"):
+            if frame.get("channel") == "thinking":
+                prefix = "思考 "
+            else:
+                mark = theme.REPLY_MARK
+                prefix = f"{mark} " if frame["session_id"] == self.session_id else f"{mark} {frame['session_id'][:8]} "
             lines.append(prefix + safe_text(frame["text"]))
         return "\n\n".join(lines)
 

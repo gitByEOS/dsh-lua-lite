@@ -203,8 +203,6 @@ def _question_rows(view, width, visible_rows):
         option = options[index]
         mark = "[x] " if option["id"] in view.checked else "[ ] " if question.get("multiple") else ""
         rows.append(_choice_row(mark + option["label"], "", index == view.selected, width))
-    if not options and limit:
-        rows.append(Text("  在下方输入答案，Enter继续", style=theme.MUTED))
     return rows
 
 
@@ -216,8 +214,11 @@ def pop_text(view, width, visible_rows=8):
         return Text("\n").join([text, *_question_rows(view, width, visible_rows)])
     choices = view.choices
     details = pop_detail_lines(view, width)
-    choice_limit = min(len(choices), max(1, visible_rows // 2))
-    detail_limit = max(0, visible_rows - choice_limit)
+    # 先放下条目，剩下的行才给详情。没有的行不留空。
+    budget = max(0, visible_rows)
+    reserve = 1 if details and choices and budget else 0
+    choice_limit = min(len(choices), max(0, budget - reserve))
+    detail_limit = min(len(details), max(0, budget - choice_limit))
     offset = min(max(0, int(view.scroll_y)), max(0, len(details) - detail_limit))
     rows = [Text("  ") + row for row in details[offset:offset + detail_limit]]
     start = max(0, min(view.selected - choice_limit // 2, len(choices) - choice_limit))
@@ -233,6 +234,55 @@ def _fit_line(row, width):
     return row
 
 
+def _take_cells(text, width):
+    if width <= 0:
+        return ""
+    taken = []
+    for char in text:
+        if Text("".join(taken) + char).cell_len > width:
+            break
+        taken.append(char)
+    return "".join(taken)
+
+
+def _ellipsis(text, width):
+    if Text(text).cell_len <= width:
+        return text
+    if width <= 1:
+        return "…"
+    return _take_cells(text, width - 1) + "…"
+
+
+def _command_lines(candidate, picked, width, name_width):
+    """说明放得下就同一行。放不下续到下一行，最多两行。"""
+    prefix = "› " if picked else "  "
+    pad = " " * (name_width - Text(candidate.name).cell_len + 2)
+    tail = candidate.description
+    if candidate.availability and candidate.availability != "可用":
+        tail += " · " + candidate.availability
+    mark = theme.HIGHLIGHT if picked else theme.MUTED
+    name_style = theme.HIGHLIGHT if picked else theme.TEXT
+    tail_style = theme.HIGHLIGHT if picked else theme.MUTED
+    indent = Text(prefix + candidate.name + pad).cell_len
+    first = _take_cells(tail, max(0, width - indent))
+    row = Text(prefix, style=mark)
+    row.append(candidate.name, style=name_style)
+    row.append(pad)
+    if first:
+        row.append(first, style=tail_style)
+    lines = [_fit_line(row, width)]
+    rest = tail[len(first):]
+    if rest:
+        extra = Text(" " * min(indent, max(0, width - 1)))
+        extra.append(_ellipsis(rest, max(1, width - indent)), style=tail_style)
+        lines.append(_fit_line(extra, width))
+    return lines
+
+
+# 斜杠候选和业务弹出层共用。条目多少不改变这块高度。
+POP_PANEL_ROWS = 9
+
+
 def command_text(candidates, selected, width, query, visible_rows=8):
     header = _fit_line(Text("─ 命令 ", style=theme.INPUT_RULE), width)
     gap = width - header.cell_len
@@ -240,18 +290,12 @@ def command_text(candidates, selected, width, query, visible_rows=8):
         header.append("─" * gap, style=theme.INPUT_RULE)
     lines = [header]
     if not candidates:
-        lines.append(_fit_line(Text("  没有匹配的命令", style="#d78700"), width))
+        lines.append(_fit_line(Text("  没有匹配的命令", style=theme.TEXT), width))
         return Text("\n").join(lines)
-    limit = max(1, min(8, visible_rows))
+    limit = max(1, min(8, max(1, visible_rows - 1)))
     start = max(0, min(selected - limit // 2, len(candidates) - limit))
-    for index in range(start, min(len(candidates), start + limit)):
-        candidate = candidates[index]
-        picked = index == selected
-        row = Text("› " if picked else "  ", style=theme.HIGHLIGHT if picked else theme.MUTED)
-        row.append(candidate.name, style=theme.HIGHLIGHT if picked else theme.SUCCESS if query.strip() == candidate.name else "yellow")
-        tail = "  " + candidate.description
-        if candidate.availability:
-            tail += " · " + candidate.availability
-        row.append(tail, style=theme.HIGHLIGHT if picked else theme.MUTED)
-        lines.append(_fit_line(row, width))
+    shown = candidates[start:min(len(candidates), start + limit)]
+    name_width = max(Text(item.name).cell_len for item in shown)
+    for offset, candidate in enumerate(shown):
+        lines.extend(_command_lines(candidate, start + offset == selected, width, name_width))
     return Text("\n").join(lines)

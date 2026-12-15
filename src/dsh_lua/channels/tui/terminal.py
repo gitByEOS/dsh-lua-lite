@@ -123,9 +123,12 @@ class InlineInput(Input):
 
 
 class TerminalBand:
-    def __init__(self, get_panel, get_status, get_hint, on_key, on_change, *, input=None, output=None, height=16):
+    def __init__(self, get_panel, get_status, get_hint, on_key, on_change, *, input=None, output=None, height=16,
+                 panel_open=None, panel_rows=None):
         self._get_panel, self._get_status, self._get_hint = get_panel, get_status, get_hint
         self._on_key, self._on_change = on_key, on_change
+        self._panel_open = panel_open if panel_open is not None else (lambda: True)
+        self._panel_rows = panel_rows
         self._height = height
         self.output = output or get_app_session().output
         self._printing = asyncio.Lock()
@@ -136,16 +139,16 @@ class TerminalBand:
         prompt = Window(self.input_control, height=lambda: _band_row(self.input_height, required=1), wrap_lines=True, dont_extend_height=True)
         bottom_rule = Window(FormattedTextControl(self._rule), height=lambda: _band_row(int(self.height >= 5)), wrap_lines=False)
         hint = Window(FormattedTextControl(self._hint_line),
-                      height=lambda: _band_row(int(self.height >= 4)), wrap_lines=False)
+                      height=lambda: _band_row(self._hint_rows()), wrap_lines=False)
         model = Window(FormattedTextControl(lambda: formatted(self._status_pieces()[0], self.width)),
                        height=lambda: _band_row(self._status_rows()[0]), wrap_lines=False)
         permission = Window(FormattedTextControl(lambda: formatted(self._status_pieces()[1], self.width)),
                             height=lambda: _band_row(self._status_rows()[1]), wrap_lines=False)
         # 两条同色横线只夹输入，模型行与权限行都在底部横线之下。
-        content = HSplit([panel, top_rule, prompt, bottom_rule, hint, model, permission], height=lambda: self.height)
+        content = HSplit([panel, top_rule, prompt, bottom_rule, hint, model, permission], height=lambda: self.used_height)
         # 非全屏根用原生Window约束高度，避免HSplit把整屏空白计入画布。
-        root = FloatContainer(Window(height=lambda: _band_row(self.height, required=1), dont_extend_height=True),
-                              [Float(content, top=0, left=0, width=lambda: self.width, height=lambda: self.height)])
+        root = FloatContainer(Window(height=lambda: _band_row(self.used_height, required=1), dont_extend_height=True),
+                              [Float(content, top=0, left=0, width=lambda: self.width, height=lambda: self.used_height)])
         self.application = Application(layout=Layout(root, focused_element=self.input_control),
                                        input=InlineInput(input or get_app_session().input), output=self.output,
                                        key_bindings=self._bindings(), full_screen=False, mouse_support=False,
@@ -187,12 +190,31 @@ class TerminalBand:
         model, footer = self._status_pieces()
         return int(bool(model.plain)), int(bool(footer.plain))
 
+    def _hint_rows(self):
+        if self.height < 4:
+            return 0
+        return 1 if self._get_hint() else 0
+
+    def _chrome_height(self):
+        model_rows, footer_rows = self._status_rows()
+        return self.input_height + 2 * int(self.height >= 5) + self._hint_rows() + model_rows + footer_rows
+
     @property
     def content_height(self):
-        model_rows, footer_rows = self._status_rows()
-        # 预留含上下两条横线，其余与底带行一致。
-        reserved = self.input_height + 2 * int(self.height >= 5) + int(self.height >= 4) + model_rows + footer_rows
-        return max(0, self.height - reserved)
+        """没有内容时上面不留空行。有内容时只占实际行数，不超过上界剩下的行。"""
+        if not self._panel_open():
+            return 0
+        room = max(0, self.height - self._chrome_height())
+        if room == 0 or self._panel_rows is None:
+            return room
+        wanted = self._panel_rows(self.width, room)
+        if not isinstance(wanted, int) or wanted < 1:
+            return 0
+        return min(room, wanted)
+
+    @property
+    def used_height(self):
+        return max(1, self._chrome_height() + self.content_height)
 
     def _rule(self):
         """横线少画一列。画满终端宽度时，自动换行会把底带多顶出一行。"""

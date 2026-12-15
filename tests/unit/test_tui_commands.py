@@ -97,6 +97,37 @@ def test_text_classification_and_escape_preserve_original():
     assert submitted == ["普通\n文本", "  /help\n正文"]
 
 
+def test_command_rows_align_descriptions_without_the_ready_mark():
+    from dsh_lua.channels.tui.commands import CommandCandidate
+    from dsh_lua.channels.tui.screen import command_text
+
+    short = CommandCandidate("/ask", "短说明", "可用")
+    long = CommandCandidate("/history", "长说明", "当前没有可停止的根轮次")
+    text = command_text([short, long], 0, 80, "/")
+    lines = text.plain.split("\n")
+    ask = lines[1].index("短说明")
+    history = lines[2].index("长说明")
+    assert "" not in lines
+    assert ask == history
+    assert "可用" not in text.plain
+    assert "当前没有可停止的根轮次" in text.plain
+    assert "yellow" not in [str(span.style) for span in text.spans]
+
+
+def test_slash_menu_reopens_after_escape_when_the_text_changes():
+    value = TuiController(ApplicationSpec(profile="backend"), project_id="project")
+    with create_pipe_input() as pipe:
+        screen = TuiApp(value, input=pipe, output=DummyOutput())
+        screen._view_state = "ready"
+        screen.band.buffer.text = "/"
+        assert screen._is_command_open and screen.hint_text() == ""
+        screen.close_popup()
+        assert not screen._is_command_open
+        screen.band.buffer.text = ""
+        screen.band.buffer.text = "/"
+        assert screen._is_command_open
+
+
 def test_command_row_keeps_the_description_on_one_line():
     from rich.cells import cell_len
 
@@ -106,7 +137,8 @@ def test_command_row_keeps_the_description_on_one_line():
     item = CommandCandidate("/switch-chat", "当用户需要切换会话并交接" * 8, "可用")
     text = command_text([item], 0, 24, "/")
     lines = text.plain.split("\n")
-    assert len(lines) == 2 and lines[1].startswith("› /switch-chat")
+    assert len(lines) == 3 and lines[1].startswith("› /switch-chat")
+    assert lines[2].startswith(" ") and lines[2].strip()
     assert all(cell_len(line) <= 24 for line in lines)
     assert "#bce4ff" in [str(span.style) for span in text.spans]
 
@@ -226,7 +258,8 @@ def test_ask_groups_approvals_and_unavailable_questions_and_rechecks_expiry():
     value.state.approvals["approval"] = request
     value.app.approvals["approval"] = request
     popup = run(value.execute_command("/ask")).payload
-    assert "问题" in str(popup.details) and "不支持" in str(popup.details)
+    assert popup.details["lines"] == ()
+    assert any(item.label.startswith("工具确认") for item in popup.items)
     detail = run(value.perform_popup("select", popup.target, "approval")).payload
     assert "秘密凭据" not in str(detail)
     assert detail.details["request_id"] == "approval"
@@ -434,3 +467,35 @@ def test_ac_ui_158():
         assert value.session_route is None
 
     run(case())
+
+
+def test_ac_ui_160():
+    value = TuiController(ApplicationSpec(profile="backend"), project_id="project")
+    with create_pipe_input() as pipe:
+        screen = TuiApp(value, input=pipe, output=DummyOutput())
+        assert screen.band.content_height == 0
+        assert screen.band.used_height < screen.band.height
+        screen._is_command_open = True
+        room = screen.band.height - screen.band._chrome_height()
+        fixed = min(room, 9)
+        assert screen.band.content_height == fixed
+        screen._command_candidates = screen.controller.command_candidates("/q")
+        assert screen.band.content_height == fixed
+        assert screen.band.used_height == screen.band._chrome_height() + fixed
+        assert screen.band.used_height <= screen.band.height
+
+
+def test_ac_ui_161():
+    from dsh_lua.channels.tui.popups import PopData, PopItem
+    from dsh_lua.channels.tui.screen import PopView
+
+    value = TuiController(ApplicationSpec(profile="backend"), project_id="project")
+    with create_pipe_input() as pipe:
+        screen = TuiApp(value, input=pipe, output=DummyOutput())
+        screen._is_command_open = True
+        slash = screen.band.content_height
+        screen._is_command_open = False
+        screen._pop = PopView(PopData("resume", "恢复会话", (PopItem("a", "ping", "08:04"),)))
+        assert screen.band.content_height == slash
+        assert screen.band.content_height == min(screen.band.height - screen.band._chrome_height(), 9)
+        assert screen.band.used_height <= screen.band.height

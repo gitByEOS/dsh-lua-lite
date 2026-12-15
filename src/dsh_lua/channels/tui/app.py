@@ -12,7 +12,9 @@ from rich.text import Text
 from dsh_lua import ApplicationError
 from dsh_lua.channels.tui import theme
 from dsh_lua.channels.tui.printer import FactPrinter
-from dsh_lua.channels.tui.screen import PopView, ViewSnapshot, command_text, pop_detail_lines, pop_text, work_summary
+from dsh_lua.channels.tui.screen import (
+    POP_PANEL_ROWS, PopView, ViewSnapshot, command_text, pop_detail_lines, pop_text, work_summary,
+)
 from dsh_lua.channels.tui.state import safe_text
 from dsh_lua.channels.tui.statusline import build_statusline
 from dsh_lua.channels.tui.terminal import TerminalBand
@@ -54,7 +56,7 @@ class TuiApp:
         if controller.spec.max_context is not None:
             self._model_info["max_context"] = controller.spec.max_context
         self.band = TerminalBand(self.panel_text, self.status_text, self.hint_text, self._on_key, self._input_changed,
-                                 input=input, output=output)
+                                 input=input, output=output, panel_open=self._wants_panel, panel_rows=self._panel_rows)
         self.printer = FactPrinter(self.band.print_above, lambda: self.band.width)
         controller.on_change = self._changed
         controller.state.on_fact = self._fact
@@ -185,6 +187,21 @@ class TuiApp:
         self._refresh_pending()
         self.band.invalidate()
 
+    def _wants_panel(self):
+        """空闲不顶开输入区。弹出层、斜杠候选，或还有预览和进行中的摘要时才占上区。"""
+        if self._pop is not None or self._is_command_open:
+            return True
+        state = self.controller.state
+        return bool(state.previews) or bool(work_summary(state, 0))
+
+    def _panel_rows(self, width, room):
+        """弹出层同一高度。预览和进行中的摘要仍按实际行数。"""
+        if self._pop is not None or self._is_command_open:
+            return min(room, POP_PANEL_ROWS)
+        text = self.panel_text(width, room)
+        lines = text.wrap(Console(width=max(1, width), force_terminal=True, color_system="truecolor"), max(1, width))
+        return min(room, len(lines))
+
     def panel_text(self, width, height):
         if width < 20 or self.band.height < 8:
             return Text("终端尺寸不足，请放大后确认", style=theme.CANCELLED)
@@ -192,11 +209,15 @@ class TuiApp:
             return pop_text(self._pop, width, max(1, height - 1))
         if self._is_command_open:
             return command_text(self._command_candidates, self._command_selected, width, self.band.buffer.text,
-                                visible_rows=max(1, height - 1))
+                                visible_rows=max(1, height))
         rows = work_summary(self.controller.state, time.monotonic() - self._started_at)
-        for frame in self.controller.state.previews.values():
-            mark = theme.REPLY_MARK
-            prefix = mark + " " if frame["session_id"] == self.controller.state.session_id else mark + " " + frame["session_id"][:8] + " "
+        frames = sorted(self.controller.state.previews.values(), key=lambda item: item.get("channel") != "thinking")
+        for frame in frames:
+            if frame.get("channel") == "thinking":
+                prefix = "思考 "
+            else:
+                mark = theme.REPLY_MARK
+                prefix = mark + " " if frame["session_id"] == self.controller.state.session_id else mark + " " + frame["session_id"][:8] + " "
             rows.append(Text(prefix + safe_text(frame["text"]), style=theme.MUTED))
         return Text("\n").join(rows)
 
@@ -279,12 +300,7 @@ class TuiApp:
         if self.band.height < 8 or self.band.width < 20:
             return "终端尺寸不足，请放大后确认"
         if self._pop:
-            question = self._pop.question
-            if question:
-                return "空格勾选 · Enter继续 · Esc隐藏" if question.get("multiple") else "↑↓选择 · Enter继续 · Esc隐藏" if question.get("options") else "输入答案 · Ctrl+J换行 · Enter继续 · Esc隐藏"
-            return "↑↓选择 · Enter确认 · PgUp/PgDn详情 · Esc返回"
-        if self._is_command_open:
-            return "↑↓选择 · Tab补全 · Enter提交 · Esc关闭"
+            return ""
         if self.controller.state.approvals or self.controller.state.questions:
             return "有待答复请求 · /ask查看 · Ctrl+C只停止当前轮"
         if self.controller.is_read_only:
@@ -311,6 +327,8 @@ class TuiApp:
 
     def _refresh_commands(self):
         text = self.band.buffer.text
+        if self._dismissed_command is not None and text != self._dismissed_command:
+            self._dismissed_command = None
         intent = text.lstrip()
         self._is_command_open = intent.startswith("/") and not intent.startswith("//") and not any(char.isspace() for char in intent) and text != self._dismissed_command
         self._command_candidates = self.controller.command_candidates(text) if self._is_command_open else []

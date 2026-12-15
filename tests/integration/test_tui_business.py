@@ -666,11 +666,11 @@ async def test_ac_ui_044(tmp_path):
 @bounded
 async def test_ac_ui_045(tmp_path):
     async with interface(tmp_path) as (app, pipe, controller):
-        assert "Enter" in plain(app.hint_text())
+        assert app.hint_text() == ""
         draft(app, "/")
-        await reached(lambda: "Tab" in plain(app.hint_text()))
+        await reached(lambda: app.hint_text() == "")
         await app.open_popup("help")
-        assert "Esc" in plain(app.hint_text())
+        assert app.hint_text() == ""
         app.close_popup()
         await send(app, "/unknown")
         assert "未知" in plain(app.hint_text())
@@ -822,7 +822,8 @@ async def test_ac_ui_054(tmp_path):
         for item in app.pop.data.items:
             request = await controller.approval(item.id)
             assert request["session_id"] in item.detail and request["turn_id"] in item.detail
-        assert "工具确认" in str(app.pop.data.details) and "问题回答" in str(app.pop.data.details)
+        assert any(item.label.startswith("工具确认") for item in app.pop.data.items)
+        assert app.pop.data.details["lines"] == ()
 
 
 @bounded
