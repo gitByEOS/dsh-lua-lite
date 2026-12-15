@@ -1,6 +1,7 @@
 return {
     plugins = {
         session = require("plugins.session"),
+        ["session-projection"] = require("plugins.session_projection"),
         ["session-persistence-sqlite"] = require("plugins.session_persistence"),
         ["session-query"] = require("plugins.session_query"),
         ["history-application"] = require("plugins.history_application"),

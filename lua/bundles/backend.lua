@@ -2,6 +2,7 @@ return {
     { op = "add", id = "session-persistence-sqlite", plugin = "session-persistence-sqlite" },
     { op = "add", id = "session-query", plugin = "session-query" },
     { op = "add", id = "session", plugin = "session" },
+    { op = "add", id = "session-projection", plugin = "session-projection" },
     { op = "add", id = "agent", plugin = "agent" },
     { op = "add", id = "subagent", plugin = "subagent" },
     { op = "add", id = "subagent-spawn-in-process", plugin = "subagent-spawn-in-process" },

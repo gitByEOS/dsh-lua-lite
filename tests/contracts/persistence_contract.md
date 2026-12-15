@@ -36,6 +36,7 @@
 | AC-PS-030 | F-PS-013 | 项目目录名等于工作区绝对路径换成的横线名；子会话目录在所属根的 `subagents` 下，事件库留在项目目录 | 单元：登记临时工作区并写入根、子 header，核对目录与 `state.sqlite3` 位置 | `tests/unit/test_project_store.py` | `test_ac_ps_030` |
 | AC-PS-031 | F-PS-001 | 兄弟项目持有短暂排他锁时，另一工作区仍登记成功且项目 ID 不同 | 单元：登记后用外部连接独占回滚日志库约 0.3 秒，同时打开另一工作区 | `tests/unit/test_project_store.py` | `test_ac_ps_031` |
 | AC-PS-032 | F-PS-014 | 会话列表的标题是该会话第一条非空输入，后续输入不覆盖。项目标识和目录名不变 | 单元：写入根与子的输入后查询 `list_sessions` | `tests/unit/test_project_store.py` | `test_ac_ps_032` |
+| AC-PS-033 | F-PS-015 | 一个投影键抛错后停在已接受前缀，另一键继续吃完同批 | Lua 5.4：登记两个键，中间事件让第一键失败 | `tests/unit/test_session_projection.py` | `test_ac_ps_033` |
 
 ## 执行要求
 
