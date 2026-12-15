@@ -263,6 +263,32 @@ def _open_database(project, *, is_read_only):
         raise
 
 
+def list_registered_projects(home):
+    """列出这个 home 里已登记的项目。损坏项跳过，不跟随符号链接。"""
+    home = home_path(home)
+    projects = home / "projects"
+    try:
+        private_stat(projects, is_directory=True)
+    except FileNotFoundError:
+        return []
+    found = []
+    for path in sorted(projects.iterdir()):
+        if path.name.startswith("."):
+            continue
+        try:
+            identifier(path.name)
+            private_stat(path, is_directory=True)
+            with _read_project(home, path.name) as (connection, _):
+                info = _metadata(connection, path.name)
+        except ApplicationError:
+            continue
+        except (FileNotFoundError, OSError):
+            continue
+        if isinstance(info.get("workspace_path"), str):
+            found.append(info)
+    return found
+
+
 def _metadata(connection, project_id):
     rows = connection.execute("SELECT project_id, workspace_path FROM project").fetchall()
     if len(rows) != 1 or rows[0]["project_id"] != project_id:
