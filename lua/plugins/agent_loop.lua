@@ -110,13 +110,18 @@ return {
             check_running(turn)
             local response = model(input, function(preview)
                 check_running(turn)
-                if not is_text(preview) then fail("invalid_model_response") end
+                local channel, text = "answer", preview
+                if type(preview) == "table" then
+                    if preview.channel ~= "thinking" or not is_text(preview.text) then fail("invalid_model_response") end
+                    channel, text = "thinking", preview.text
+                elseif not is_text(preview) then fail("invalid_model_response") end
                 if input.purpose == "compaction" then return end
                 turn.preview_revision = (turn.preview_revision or 0) + 1
                 local stream_id = turn.step == 1 and turn.turn_id or (turn.turn_id .. ":" .. turn.step)
-                emit({ kind = "preview", stream_id = stream_id, revision = turn.preview_revision,
+                if channel == "thinking" then stream_id = stream_id .. ":thinking" end
+                emit({ kind = "preview", channel = channel, stream_id = stream_id, revision = turn.preview_revision,
                     session_id = turn.session_id, root_session_id = turn.root_session_id,
-                    turn_id = turn.turn_id, text = preview })
+                    turn_id = turn.turn_id, text = text })
             end)
             if not is_text(response) and (type(response) ~= "table" or type(response.text) ~= "string"
                 or type(response.calls) ~= "table") then fail("invalid_model_response") end

@@ -19,6 +19,8 @@ return { setup = function(ctx)
                     error({ code = "invalid_model_response" }, 0) end
                 identity = { prefix_hash = chunk.prefix_hash, routing_state = chunk.routing_state,
                     cache_key_hash = chunk.cache_key_hash }
+            elseif type(chunk) == "table" and chunk.kind == "thinking" and type(chunk.text) == "string" and chunk.text ~= "" then
+                preview({ channel = "thinking", text = chunk.text })
             elseif type(chunk) == "table" and chunk.kind == "tool_calls" and type(chunk.calls) == "table" then
                 batch = chunk
             elseif type(chunk) == "table" and (chunk.kind == "max_tokens" or chunk.kind == "interrupted") then
