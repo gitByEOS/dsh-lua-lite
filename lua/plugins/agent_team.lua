@@ -414,7 +414,9 @@ return { inject = { session = true, agent = true }, setup = function(ctx, config
 
     local actions = {}
 
-    function actions.claim(agent, state, current)
+    function actions.claim(agent, state, current, request)
+        -- 模型按 schema 带上自己的名字。只接受调用者本人，指给别人仍拒绝。
+        if request.ownerId ~= nil and request.ownerId ~= agent.session_id then fail("TEAM_INVALID_ARGUMENT") end
         if current.ownerId ~= nil and current.ownerId ~= agent.session_id then fail("TEAM_TASK_ALREADY_CLAIMED") end
         if current.status ~= "pending" or not blockers_completed(state.by_id, current) then fail("TEAM_TASK_BLOCKED") end
         local owner_id, owner_name = identity_of(agent)
@@ -519,7 +521,7 @@ return { inject = { session = true, agent = true }, setup = function(ctx, config
         if actions[action] == nil then fail("TEAM_INVALID_ARGUMENT") end
         if type(arguments.task_id) ~= "string" or math.type(arguments.expected_revision) ~= "integer"
             or arguments.expected_revision < 1 then fail("TEAM_INVALID_ARGUMENT") end
-        local allowed = { claim = {}, release = {}, complete = {}, reopen = {}, delete = {},
+        local allowed = { claim = { owner = true }, release = {}, complete = {}, reopen = {}, delete = {},
             edit = { subject = true, description = true, write_scopes = true },
             set_dependencies = { blocked_by = true }, reassign = { owner = true } }
         for _, key in ipairs({ "subject", "description", "blocked_by", "write_scopes", "owner" }) do

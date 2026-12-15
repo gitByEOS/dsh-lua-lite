@@ -21,6 +21,7 @@
 | AC-TM-013 | F-TM-013 | 见 F-TM-013。他人已拥有时 claim 得到 TEAM_TASK_ALREADY_CLAIMED，修订不变 | 单元 | `tests/unit/test_team.lua` | `test_ac_tm_013` |
 | AC-TM-014 | F-TM-014 | 见 F-TM-014。同一修订的两个 claim 只有一个成为所有者 | 单元 | `tests/unit/test_team.lua` | `test_ac_tm_014` |
 | AC-TM-015 | F-TM-015 | 见 F-TM-015。无主或已属于自己的就绪 claim 记下当时会话与名字，修订加 1 | 单元 | `tests/unit/test_team.lua` | `test_ac_tm_015` |
+| AC-TM-038 | F-TM-015 | `claim` 带调用者自己的名字成功并记下本人；带别人的名字得到 `TEAM_INVALID_ARGUMENT`，修订不变 | 单元 | `tests/unit/test_team.lua` | `test_ac_tm_038` |
 | AC-TM-016 | F-TM-016 | 见 F-TM-016。越权、过期修订、已删除三种拒绝都不追加事件 | 单元 | `tests/unit/test_team.lua` | `test_ac_tm_016` |
 | AC-TM-017 | F-TM-017 | 见 F-TM-017。所有者或 Lead 释放进行中任务后回到无主 pending | 单元 | `tests/unit/test_team.lua` | `test_ac_tm_017` |
 | AC-TM-018 | F-TM-018 | 见 F-TM-018。编辑至少改动标题、说明、写入范围之一时追加完整快照 | 单元 | `tests/unit/test_team.lua` | `test_ac_tm_018` |
@@ -60,6 +61,7 @@
 | 2026-12-03 | AC-TM-001–033 | 通过 | `LUA_PATH='./lua/?.lua;./lua/?/init.lua;;' lua5.4 tests/unit/test_team.lua` 退出码 0，输出「团队任务板内部测试通过」 |
 | 2026-12-04 | AC-TM-002–036，001退役不计 | 通过 | Team Lua完整回归及全部15个Lua文件退出0；非编辑最终wheel上新034／035／036与CLI／AP／SA／TL／PM／TUI／ED共163项通过、0skip、212.76秒；默认无配置提供四工具，显式false关闭，历史选择保留，无模式旧根执行初始化一次，只读历史零新增 |
 | 2026-12-08 | AC-TM-037 | 通过 | `LUA_PATH='./lua/?.lua;./lua/?/init.lua;;' lua5.4 tests/unit/test_team.lua` 退出码 0，输出「团队任务板内部测试通过」。连续两次放置后第二次以前一次为前缀，空说明返回原数组 |
+| 2026-12-15 | AC-TM-038 | 通过 | 同上命令退出码 0。`claim` 带 `coder`/`lead` 成功，带 `reviewer` 得到 `TEAM_INVALID_ARGUMENT` 且修订仍为 1 |
 
 ## 本轮安装证据
 

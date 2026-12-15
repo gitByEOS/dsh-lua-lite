@@ -539,6 +539,27 @@ local function test_ac_tm_015()
     assert(latest(fx, task.id).session_id == "root")
 end
 
+local function test_ac_tm_038()
+    local fx = boot()
+    local task = create(fx, fx.turns.root, "自名认领")
+    local events = #fx.state.events
+    expect_error("TEAM_INVALID_ARGUMENT", function()
+        execute(fx, fx.turns.coder, "team_task_update", {
+            task_id = task.id, expected_revision = 1, action = "claim", owner = "reviewer",
+        })
+    end)
+    assert(#fx.state.events == events and get_task(fx, fx.turns.root, task.id).revision == 1)
+    local claimed = update(fx, fx.turns.coder, {
+        task_id = task.id, expected_revision = 1, action = "claim", owner = "coder",
+    })
+    assert(claimed.status == "in_progress" and claimed.owner == "coder" and claimed.revision == 2)
+    local lead_task = create(fx, fx.turns.root, "主会话自名")
+    local lead = update(fx, fx.turns.root, {
+        task_id = lead_task.id, expected_revision = 1, action = "claim", owner = "lead",
+    })
+    assert(lead.status == "in_progress" and lead.owner == "lead" and lead.revision == 2)
+end
+
 local function test_ac_tm_016()
     local fx = boot()
     local task = create(fx, fx.turns.root, "权限")
@@ -929,6 +950,7 @@ test_ac_tm_012()
 test_ac_tm_013()
 test_ac_tm_014()
 test_ac_tm_015()
+test_ac_tm_038()
 test_ac_tm_016()
 test_ac_tm_017()
 test_ac_tm_018()

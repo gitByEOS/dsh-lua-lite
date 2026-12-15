@@ -25,7 +25,7 @@
 | ✓ | F-TM-012 | reviewer 任务的 `blockedBy` 含有尚未 `completed` 的 coder 任务时，reviewer 的 `claim` 失败；reviewer 这个 Agent 仍可以先结束 | D-TM-001 |
 | ✓ | F-TM-013 | 任务已有别的所有者时，另一成员 `claim` 得到 `TEAM_TASK_ALREADY_CLAIMED`，修订不变 | D-TM-001 |
 | ✓ | F-TM-014 | 两个队友用刚读到的同一修订同时 `claim` 同一任务时，只有一个成为所有者 | D-TM-001 |
-| ✓ | F-TM-015 | 调用者对当前无主或已属于自己、且 `pending` 又已就绪的任务执行 `claim` 时，任务变为该调用者的 `in_progress`，记下当时的会话和 Agent 路径，修订加 1，根会话追加完整快照 | D-TM-001 |
+| ✓ | F-TM-015 | 调用者对当前无主或已属于自己、且 `pending` 又已就绪的任务执行 `claim` 时，任务变为该调用者的 `in_progress`，记下当时的会话和 Agent 路径，修订加 1，根会话追加完整快照。`owner` 写成调用者自己的名字或会话时同样成功；写成别人得到 `TEAM_INVALID_ARGUMENT`，修订不变 | D-TM-001 |
 | ✓ | F-TM-016 | 非所有者且非 Lead 执行 `release`、`edit`、`set_dependencies`、`complete`、`reopen` 或 `delete` 时得到 `TEAM_TASK_UNAUTHORIZED`；修订与刚读到的不一致时得到 `TEAM_TASK_STALE_REVISION`，较新快照保持不变；对已删除任务变更得到 `TEAM_TASK_DELETED`；三种拒绝都不改修订、不追加事件 | D-TM-001 |
 | ✓ | F-TM-017 | 所有者或 Lead 对 `in_progress` 任务 `release` 时，任务回到无主 `pending`，修订加 1，根会话追加完整快照 | D-TM-001 |
 | ✓ | F-TM-018 | 所有者或 Lead 执行 `edit` 且至少改动标题、说明、写入范围之一时，根会话追加完整快照，修订加 1 | D-TM-001 |

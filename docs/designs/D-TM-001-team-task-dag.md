@@ -21,7 +21,7 @@
 
 ### 用法与接口
 
-模型侧只有四个任务工具：`team_task_create`、`team_task_get`、`team_task_list`、`team_task_update`。更新动作是 `claim`、`release`、`edit`、`set_dependencies`、`complete`、`reopen`、`reassign`、`delete`。字段、过滤、条数和错误码的可见结果以功能清单为准。
+模型侧只有四个任务工具：`team_task_create`、`team_task_get`、`team_task_list`、`team_task_update`。更新动作是 `claim`、`release`、`edit`、`set_dependencies`、`complete`、`reopen`、`reassign`、`delete`。`claim` 可以带 `owner`，但只能是调用者自己的名字或会话，所有者仍是调用者；写成别人拒绝。把任务指给别人只用 `reassign`。字段、过滤、条数和错误码的可见结果以功能清单为准。
 
 `team/mode` 不是第五个工具，也不是人用斜杠命令。它是根会话上单独保存的选择。R-TM 没有给出模式开关的工具名，本文不补 `/team`，也不把开关塞进任务更新。
 
