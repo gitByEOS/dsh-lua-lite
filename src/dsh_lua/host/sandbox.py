@@ -8,6 +8,7 @@ import shutil
 import signal
 import stat
 import sys
+import tempfile
 
 from dsh_lua.api import ApplicationError
 
@@ -59,6 +60,22 @@ def _plain_directory(path):
     return current
 
 
+def temp_directories():
+    """可写档额外允许的临时目录。`/tmp` 与每用户临时目录解析后相同则只留一处。"""
+    found = []
+    for raw in ("/tmp", tempfile.gettempdir()):
+        try:
+            located = Path(raw).resolve()
+        except OSError:
+            continue
+        if not located.is_dir() or located in found:
+            continue
+        if any(character in str(located) for character in '"\n\\'):
+            continue
+        found.append(located)
+    return found
+
+
 def git_directory(root):
     """链接工作区的 Git 目录在工作区外面。只授权这一处，不跟随符号链接。"""
     marker = root / ".git"
@@ -107,6 +124,10 @@ def launch_profile(root, mode, *, platform=None):
         defines = ["WORKSPACE=" + str(root)]
         if mode == "workspace-write":
             policy += '(allow file-write* (subpath (param "WORKSPACE")))'
+            for index, path in enumerate(temp_directories()):
+                name = f"TEMP{index}"
+                policy += f'(allow file-write* (subpath (param "{name}")))'
+                defines.append(name + "=" + str(path))
         if gitdir is not None:
             policy += '(allow file-write* (subpath (param "GITDIR")))'
             defines.append("GITDIR=" + str(gitdir))
@@ -121,7 +142,7 @@ def launch_profile(root, mode, *, platform=None):
                      "--proc", "/proc", "--remount-ro", "/proc", "--tmpfs", "/dev",
                      "--dev-bind", "/dev/null", "/dev/null", "--remount-ro", "/dev")
         if mode == "workspace-write":
-            arguments += ("--bind", str(root), str(root))
+            arguments += ("--tmpfs", "/tmp", "--bind", str(root), str(root))
         if gitdir is not None:
             arguments += ("--bind", str(gitdir), str(gitdir))
         arguments += ("--chdir", str(root), "--", BASH, "--noprofile", "--norc")

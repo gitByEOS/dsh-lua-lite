@@ -16,6 +16,7 @@
 | ✓ | F-PM-002 | 预设与显式双值等价，执行不读预设名；ask仅对待审请求询问，never自动拒绝待审；非法名、冲突配置或审批拒绝不启动用户命令、不发job_id | D-PM-001 |
 | ✓ | F-PM-003 | CLI与新会话省略权限时为read-only＋ask；审批allow不扩大硬上限，新full宿主也不升级旧只读／可写子 | D-PM-001 |
 | ✓ | F-PM-004 | `workspace-write` 对链接工作区额外允许写它的仓库 `.git`。`read-only` 不追加。符号链接和普通仓库目录不追加 | D-PM-002 |
+| ✓ | F-PM-005 | `workspace-write` 可以在系统临时目录新建文件，`read-only` 不能。macOS 同时包括 `/tmp` 的实路径和每用户临时目录。Linux 的 bwrap 只在容器内挂一块 `/tmp`，不绑定宿主临时目录 | D-PM-003 |
 
 ### 公开配置与边界
 
@@ -26,7 +27,7 @@
 | permission_preset=danger-full-access | 与显式danger-full-access＋never相同 |
 | 预设冲突或非法值 | preset与任一显式双值同时提供、未知名、auto／custom或非法枚举均在用户执行资源创建前拒绝 |
 | ask／never | ask仅对待审请求询问；never自动拒绝待审而非自动允许；CLI与子代理没有可用人工答复时拒绝 |
-| 三态路径写 | read-only拒绝文件路径写（必要/dev/null输出除外），workspace-write允许根内写而拒绝根外写，full不加文件效果限制；workspace档不额外授权临时目录 |
+| 三态路径写 | read-only拒绝文件路径写（必要/dev/null输出除外），workspace-write允许根内写并允许平台临时目录，仍拒绝其余根外路径。full不加文件效果限制 |
 | 进程执行档 | 活full进程不能被后续低档请求复用；新进程不保留旧Shell环境 |
 
 文件工具原路径行为由[工具清单](tools.md)维护，不代替Bash隔离。子权限由[子代理清单](subagents.md)维护；创建不得超父，旧目标不因新full宿主升级，旧full目标在低档新宿主执行拒绝但历史与descriptor不改。三态只描述文件效果，根外读取、网络和外部代理副作用不在承诺内；Linux强制执行仍需实机验收。

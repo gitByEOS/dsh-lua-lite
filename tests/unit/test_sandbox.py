@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shlex
 import sys
+import tempfile
 
 import pytest
 
@@ -110,7 +111,8 @@ def test_bubblewrap_root_is_read_only_and_workspace_is_explicit(tmp_path, monkey
     assert arguments[arguments.index("--ro-bind"):arguments.index("--ro-bind") + 3] == ("--ro-bind", "/", "/")
     assert arguments[arguments.index("--bind"):arguments.index("--bind") + 3] == ("--bind", str(tmp_path.resolve()), str(tmp_path.resolve()))
     assert arguments[arguments.index("--proc"):arguments.index("--proc") + 2] == ("--proc", "/proc")
-    assert arguments[arguments.index("--tmpfs"):arguments.index("--tmpfs") + 2] == ("--tmpfs", "/dev")
+    assert ("--tmpfs", "/tmp") in tuple(zip(arguments, arguments[1:]))
+    assert ("--tmpfs", "/dev") in tuple(zip(arguments, arguments[1:]))
     assert arguments.count("--dev-bind") == 1
     assert arguments[arguments.index("--dev-bind"):arguments.index("--dev-bind") + 3] == ("--dev-bind", "/dev/null", "/dev/null")
     assert arguments[arguments.index("--remount-ro"):arguments.index("--remount-ro") + 2] == ("--remount-ro", "/proc")
@@ -119,9 +121,10 @@ def test_bubblewrap_root_is_read_only_and_workspace_is_explicit(tmp_path, monkey
 
 @pytest.mark.parametrize("mode", ["read-only", "workspace-write", "danger-full-access"])
 def test_real_platform_file_effect_matrix(tmp_path, mode):
-    root = tmp_path / '工作区"root'
-    root.mkdir()
-    outside = tmp_path / "outside"
+    base = Path.home() / f".dsh-lua-sandbox-{os.getpid()}"
+    root = base / '工作区"root'
+    outside = base / "outside"
+    root.mkdir(parents=True)
     outside.mkdir()
     (root / "link").symlink_to(outside, target_is_directory=True)
     paths = [root / "inside", outside / "absolute", root / ".." / "parent", root / "link" / "symbolic"]
@@ -144,4 +147,50 @@ def test_real_platform_file_effect_matrix(tmp_path, mode):
             assert null["exit_code"] == 0
         finally:
             await shells.aclose()
+            for path in base.rglob("*"):
+                if path.is_symlink() or path.is_file():
+                    path.unlink(missing_ok=True)
+            for path in sorted(base.rglob("*"), reverse=True):
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+            base.rmdir()
     asyncio.run(scenario())
+
+
+def test_ac_pm_014(tmp_path):
+    targets = []
+    for directory in (Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()):
+        if directory not in {path.parent for path in targets}:
+            targets.append(directory / f"dsh-lua-pm-014-{os.getpid()}-{len(targets)}")
+
+    async def scenario():
+        shells = ShellProcesses(tmp_path, "danger-full-access")
+        try:
+            for mode, allowed in (("read-only", False), ("workspace-write", True)):
+                assert (await shells.prepare(mode))["state"] == "available"
+                for index, path in enumerate(targets):
+                    path.unlink(missing_ok=True)
+                    result = await shells.execute(
+                        mode, f"{mode}-{index}", f"printf changed > {shlex.quote(str(path))}",
+                        mode, 2000, ignore_output)
+                    assert (result["exit_code"] == 0) is allowed
+                    assert path.exists() is allowed
+        finally:
+            for path in targets:
+                path.unlink(missing_ok=True)
+            await shells.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_ac_pm_015(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/bwrap")
+    root = tmp_path.resolve()
+    writable = sandbox.launch_profile(root, "workspace-write", platform="linux")
+    read_only = sandbox.launch_profile(root, "read-only", platform="linux")
+    assert ("--tmpfs", "/tmp") in tuple(zip(writable.arguments, writable.arguments[1:]))
+    assert ("--tmpfs", "/tmp") not in tuple(zip(read_only.arguments, read_only.arguments[1:]))
+    host_temp = str(Path(tempfile.gettempdir()).resolve())
+    binds = [writable.arguments[index:index + 3] for index, item in enumerate(writable.arguments) if item == "--bind"]
+    assert ("--bind", str(root), str(root)) in binds
+    assert all(item[1] != host_temp for item in binds)
