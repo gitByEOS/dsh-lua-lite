@@ -5,6 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dsh-lua"
 version = "0.1.0"
+description = "DeepSeek Harness 的 Lua 移植：Lua 插件提供业务，Python 负责嵌入与平台原语"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = ["lupa>=2.8,<3"]
 
