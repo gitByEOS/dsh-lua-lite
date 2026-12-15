@@ -45,6 +45,9 @@
 | AC-TL-031 | F-TL-019 | `grep` 返回匹配行的路径、行号和文本；符号链接另一侧的文本不出现 | 工作区 worker：在已有文本上查找一行，并确认区外符号链接内容不在结果里 | `tests/integration/test_tools.py` | `test_ac_tl_031` |
 | AC-TL-032 | F-TL-019 | 只读会话里模型调用 `glob` 和 `grep` 都得到成功结果 | 应用：默认只读回合由回环模型同批调用两者，核对路径和匹配行 | `tests/integration/test_tools.py` | `test_ac_tl_032` |
 | AC-TL-033 | F-TL-020 | `read_skill` 读到 `.dsh/skills` 的正文，同名时不读 `.agents/skills`，也不读 `.claude/skills`。符号链接和其他隐藏路径被拒绝 | 工作区 worker：写入两处技能、旧目录、符号链接和隐藏文件后调用 `read_skill` | `tests/integration/test_tools.py` | `test_ac_tl_033` |
+| AC-TL-034 | F-TL-021 | 工作区没有同名时读到用户主目录技能，工作区同名仍优先，符号链接读不到 | 替换主目录根后调用 `read_skill` | `tests/unit/test_user_agents.py` | `test_ac_tl_034` |
+| AC-TL-035 | F-TL-022 | 规则按文件名进入开发者说明且在团队说明之前，符号链接和非 md 不进入，会话消息不含这段说明 | 替换主目录根后跑一轮，检查模型请求和会话消息 | `tests/unit/test_user_agents.py` | `test_ac_tl_035` |
+| AC-TL-036 | F-TL-023 | 三处规则一起进入开发者说明。同名时 `.dsh/rules` 先于 `.agents/rules`，工作区先于主目录。符号链接和非 md 不进入 | 三处写入同名与不同名规则后跑一轮 | `tests/unit/test_user_agents.py` | `test_ac_tl_036` |
 
 ## 本次控制工具验收
 
@@ -75,4 +78,6 @@ AC-TL-026：2026-12-04，独立非编辑uv wheel的真实worker／发信前后�
 | 2026-12-09 | AC-TL-032 | 通过 | 可编辑环境 `pytest tests/integration/test_tools.py::test_ac_tl_032` 通过。默认只读回合同批调用 `glob` 与 `grep`，路径和匹配行成功。4117 只读会话 `099f7944efee473bba98f81dab18cc92` 复验：`glob` 返回设计文件，`grep` 返回第 25 行。未重跑安装包 |
 | 2026-12-09 | AC-TL-033 | 通过 | `pytest tests/integration/test_tools.py::test_ac_tl_033 -q` 通过。`.claude/skills` 优先于同名 `.agents/skills`，符号链接和其他隐藏路径失败，应用回合把正文交回模型。未重跑安装包 |
 | 2026-12-10 | AC-TL-033 | 通过 | 可编辑环境 `pytest tests/integration/test_tools.py::test_ac_tl_033 -q` 通过。`.dsh/skills` 优先于同名 `.agents/skills`，`.claude/skills` 读不到。4117 运行 `bf7cced194a04983be3e069fd3b97fab` 在 `/tmp/rsi-skill-align` 读到 `.dsh/skills/demo/SKILL.md`，正文是对齐后的正文，退出码 0。未重跑安装包 |
+| 2026-12-11 | AC-TL-034、AC-TL-035 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_user_agents.py -q --import-mode=importlib` 通过。工作区同名优先，主目录技能可读，符号链接读不到。规则按文件名进入开发者说明并位于团队说明之前。未在 4117 复验 |
+| 2026-12-11 | AC-TL-036 | 源码单测通过 | 同上文件 `test_ac_tl_036` 通过。`.dsh/rules` 盖过 `.agents/rules` 与主目录同名，不同名三处都进入开发者说明。未在 4117 复验 |
 | 2026-12-10 | AC-TL-008 | 通过 | 可编辑环境 `pytest tests/integration/test_tools.py::test_ac_tl_008 -q` 通过。工具列表有 `read_file`，没有 `preview_text`。4117 运行 `adb1f504c8984f13ad14e4e845d8b494` 交给模型 20 个工具，含 `read_file`，不含 `preview_text`，退出码 0。未重跑安装包 |

@@ -14,6 +14,7 @@ SEARCH_CAP = 100
 SCAN_CAP = 10_000
 _SKILL_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SKILL_ROOTS = ((".dsh", "skills"), (".agents", "skills"))
+_RULE_ROOTS = ((".dsh", "rules"), (".agents", "rules"))
 
 
 def failure(code):
@@ -264,6 +265,35 @@ class WorkspaceFiles:
                     break
         return {"matches": matches, "truncated": overflow}
 
+    def _open_directory(self, parts):
+        directory, parents = self.root, []
+        try:
+            for part in parts:
+                fd = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=directory)
+                parents.append(fd)
+                directory = fd
+            return parents.pop(), parents
+        except OSError:
+            for fd in parents:
+                os.close(fd)
+            raise
+
+    def rule_blocks(self):
+        if self.root is None:
+            return
+        from dsh_lua.host.user_agents import blocks_from
+        for base in _RULE_ROOTS:
+            try:
+                directory, parents = self._open_directory(base)
+            except OSError:
+                continue
+            try:
+                yield from blocks_from(directory).items()
+            finally:
+                os.close(directory)
+                for fd in parents:
+                    os.close(fd)
+
     def _open_exact(self, parts):
         directory, parents = self.root, []
         try:
@@ -303,6 +333,10 @@ class WorkspaceFiles:
             except UnicodeError:
                 raise FileError("file_not_available") from None
             return {"name": name, "path": "/".join(parts), "text": text}
+        from dsh_lua.host.user_agents import read_home_skill
+        home = read_home_skill(name)
+        if home is not None:
+            return home
         raise FileError("file_not_available")
 
     def execute(self, operation, arguments, *, identity=None):

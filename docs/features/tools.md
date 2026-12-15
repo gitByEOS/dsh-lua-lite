@@ -32,6 +32,9 @@
 | ✓ | F-TL-018 | 工具调用宿主失败时，结果中的 `code` 是 `ApplicationError.code`。未知异常的 `code` 仍是 `host_operation_failed`，并带异常类名，不带异常文本 | D-TL-002 |
 | ✓ | F-TL-019 | 模型可用 `glob` 按相对模式列出工作区内普通文件，并用 `grep` 按正则得到路径、行号和该行文本。各最多 100 条。隐藏段、符号链接、绝对路径和 `..` 不进入结果 | D-TL-003 |
 | ✓ | F-TL-020 | 模型可用 `read_skill` 读取工作区 `.dsh/skills/<name>/SKILL.md`。同名时它优先于 `.agents/skills`。`.claude/skills`、符号链接、越界和其他隐藏文件被拒绝。成功结果带技能名和正文 | D-TL-004 |
+| ✓ | F-TL-021 | 工作区没有同名技能时，`read_skill` 读到 `~/.agents/skills/<name>/SKILL.md`。工作区同名仍优先。主目录这一支是符号链接时读不到 | D-TL-005 |
+| ✓ | F-TL-022 | `~/.agents/rules` 下按文件名排序的普通 `.md` 出现在每次模型请求的开发者说明里，并位于团队说明之前。符号链接和非 `.md` 不出现。这段说明不写入会话消息 | D-TL-005 |
+| ✓ | F-TL-023 | 工作区 `.dsh/rules`、`.agents/rules` 与 `~/.agents/rules` 的普通 `.md` 一起进入开发者说明。同名只留先找到的一份，顺序与技能相同。符号链接和非 `.md` 不出现 | D-TL-005 |
 
 F-TL-010–014 已通过安装包切片验收，证据见工具契约；持久唯一终态 F-TL-004 仍未执行，归 TASK-011。
 

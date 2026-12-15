@@ -214,6 +214,9 @@ class TurnDriver:
             return await self._close()
         if operation == "tool_limits":
             return {"max_parallel_tool_calls": self.tools.max_parallel_tool_calls, "max_batch_tool_calls": 64}
+        if operation == "user_rules":
+            from dsh_lua.host.user_agents import read_rules
+            return read_rules(self.tools.files)
         if operation == "tool_capabilities":
             return self.capabilities()
         if operation == "tool_start":
