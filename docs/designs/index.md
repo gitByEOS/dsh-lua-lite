@@ -87,5 +87,6 @@ Lua Cordis 语义与上游对照 → Lua 后端切片与 Python 嵌入 → 项�
 | 目标与待办 | [D-GL-001](D-GL-001-same-session-goal.md)、[D-GL-002](D-GL-002-goal-team-gate.md)、[D-TD-001](D-TD-001-session-todo.md) | [目标](../features/goal.md)、[待办](../features/todo.md) | |
 | 终端 | [D-UI-001](D-UI-001-event-driven-tui.md) 至 [D-UI-009](D-UI-009-session-model-selection.md) | [终端界面](../features/tui.md) | [终端契约](../../tests/contracts/tui_contract.md) |
 | 工作台 | [D-AW-001](D-AW-001-agent-workbench.md) 至 [D-AW-007](D-AW-007-project-catalog.md) | [工作台](../features/agent-workbench.md) | [工作台契约](../../tests/contracts/agent_workbench_contract.md) |
+| 侧栏 | [D-SB-001](D-SB-001-embeddable-sidebar.md) | [可嵌入侧栏](../features/sidebar.md) | [侧栏契约](../../tests/contracts/sidebar_contract.md) |
 
 终端与工作台的中间编号都在 `docs/designs/` 下，文件名即编号。团队、目标与待办的功能说明分别跟在对应设计文内。若某格没有独立功能页或契约，该列留空。

@@ -1,0 +1,522 @@
+import { renderMarkdown } from "./markdown.js"
+import { toolLine } from "./tools.js"
+import { validateSnapshot } from "./contract.js"
+
+function paintMarkdown(node, text, streaming) {
+  node.classList.add("markdown")
+  node.innerHTML = renderMarkdown(text || "", streaming)
+}
+
+const mounts = new WeakMap()
+
+function labelFold(section) {
+  const fold = section.querySelector(".turn-fold")
+  const steps = section.dataset.steps || "0"
+  fold.textContent = section.classList.contains("collapsed") ? `展开这一轮 · ${steps}` : `收起这一轮 · ${steps}`
+}
+
+export const Sidebar = {
+  mount(container, actions = {}) {
+    if (!(container instanceof HTMLElement) || mounts.has(container)) throw new TypeError("侧栏容器无效或已挂载")
+    for (const name of ["onSay", "onStop", "onNewSession", "onAnswer", "onDecide", "onCapture"]) {
+      if (actions[name] !== undefined && typeof actions[name] !== "function") throw new TypeError(`侧栏动作 ${name} 必须是函数`)
+    }
+    const lifetime = new AbortController()
+    const instance = crypto.randomUUID()
+    const hadClass = container.classList.contains("dsh-sidebar")
+    let isMounted = true
+    let generation = 0
+    let sessionId
+    let pending = null
+    container.classList.add("dsh-sidebar")
+    container.replaceChildren()
+    const header = document.createElement("header")
+    const brand = document.createElement("div")
+    brand.className = "brand"
+    const title = document.createElement("strong")
+    title.textContent = "对话"
+    const workspace = document.createElement("span")
+    workspace.className = "path"
+    brand.append(title, workspace)
+    const status = document.createElement("span")
+    status.className = "status"
+    status.textContent = "连接中"
+    header.append(brand, status)
+    const log = document.createElement("div")
+    log.className = "log"
+    const dock = document.createElement("footer")
+    dock.className = "dock"
+    const tools = document.createElement("div")
+    tools.className = "tools"
+    const shoot = document.createElement("button")
+    shoot.type = "button"
+    shoot.className = "tool"
+    shoot.title = "截图"
+    shoot.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="6" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 8.2 19 18M8 15.8 19 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`
+    const fresh = document.createElement("button")
+    fresh.type = "button"
+    fresh.className = "tool"
+    fresh.textContent = "新会话"
+    const facts = document.createElement("span")
+    facts.className = "facts"
+    const permission = document.createElement("span")
+    permission.className = "fact"
+    const permissionMark = document.createElement("span")
+    permissionMark.className = "icon"
+    permissionMark.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M12 3.2 19 6.1v5.4c0 4.1-2.7 7-7 8.8-4.3-1.8-7-4.7-7-8.8V6.1L12 3.2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="10.4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 12v3.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`
+    const permissionText = document.createElement("span")
+    permission.append(permissionMark, permissionText)
+    const branch = document.createElement("span")
+    branch.className = "fact"
+    const branchMark = document.createElement("span")
+    branchMark.className = "icon"
+    branchMark.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="7" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="19" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="17" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 7v10M7 12.2c2.4-.3 4.6-1.6 6.4-3.1 1-.8 2.2-1.3 3.6-1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`
+    const branchText = document.createElement("span")
+    branch.append(branchMark, branchText)
+    facts.append(permission, branch)
+    tools.append(shoot, fresh, facts)
+    const shots = document.createElement("div")
+    shots.className = "shots"
+    const composer = document.createElement("form")
+    composer.className = "composer"
+    const editor = document.createElement("div")
+    editor.className = "editor"
+    const input = document.createElement("textarea")
+    input.placeholder = "说一句，回车发送"
+    const action = document.createElement("button")
+    action.type = "button"
+    action.textContent = "发送"
+    editor.append(shots, input)
+    composer.append(editor, action)
+    dock.append(tools, composer)
+    container.append(header, log, dock)
+
+    const seen = new Map()
+    const turns = new Map()
+    const toolRows = new Map()
+    const objectUrls = new Set()
+    const captureControllers = new Set()
+
+    function listen(node, name, handler) {
+      node.addEventListener(name, handler, { signal: lifetime.signal })
+    }
+
+    async function invoke(name, args, message) {
+      const mark = generation
+      try {
+        const result = await actions[name](...args)
+        if (!isMounted || mark !== generation) return null
+        return result && typeof result.ok === "boolean" ? result : { ok: false, message }
+      } catch {
+        return isMounted && mark === generation ? { ok: false, message } : null
+      }
+    }
+    let thinking = null
+    let turn = null
+    let running = false
+    let staged = []
+    const images = []
+
+    function sealTurn() {
+      if (!turn) return
+      if (turn.raw) {
+        paintMarkdown(turn.answer, turn.raw, false)
+        turn.answer.hidden = false
+      }
+      if (Number(turn.section.dataset.steps) > 0) {
+        turn.section.classList.add("collapsed")
+        turn.fold.hidden = false
+        labelFold(turn.section)
+      }
+      turn = null
+    }
+
+    function beginTurn(text, turnId) {
+      sealTurn()
+      const section = document.createElement("section")
+      section.className = "turn"
+      section.dataset.steps = "0"
+      const user = document.createElement("div")
+      user.className = "bubble user"
+      user.textContent = text
+      user.hidden = !text
+      for (const url of staged) {
+        const img = document.createElement("img")
+        img.src = url
+        img.alt = "截图"
+        user.append(img)
+        user.hidden = false
+      }
+      staged = []
+      const fold = document.createElement("button")
+      fold.type = "button"
+      fold.className = "turn-fold"
+      fold.hidden = true
+      listen(fold, "click", () => {
+        section.classList.toggle("collapsed")
+        labelFold(section)
+      })
+      const process = document.createElement("div")
+      process.className = "turn-process"
+      const answer = document.createElement("div")
+      answer.className = "bubble markdown turn-answer"
+      answer.hidden = true
+      section.append(user, fold, process, answer)
+      log.append(section)
+      turn = { section, fold, process, answer, raw: "", turnId }
+      turns.set(turnId, turn)
+      log.scrollTop = log.scrollHeight
+    }
+
+    function ensureTurn(turnId) {
+      if (turn && turn.turnId === turnId) return turn
+      const existing = turns.get(turnId)
+      if (existing) return existing
+      beginTurn("", turnId)
+      return turn
+    }
+
+    function closeThinking() {
+      if (!thinking) return
+      const seconds = Math.max(1, Math.round((Date.now() - Number(thinking.dataset.started)) / 1000))
+      thinking.textContent = `思考了 ${seconds}秒`
+      thinking = null
+    }
+
+    function noteThinking(item) {
+      if (thinking) return
+      const current = ensureTurn(item.turn_id)
+      thinking = document.createElement("div")
+      thinking.className = "process"
+      thinking.dataset.started = String(Date.now())
+      thinking.textContent = "思考中"
+      current.process.append(thinking)
+    }
+
+    function noteTool(item) {
+      if (item.name === "ask_user") return
+      closeThinking()
+      const key = JSON.stringify([item.session_id, item.turn_id, item.call_id])
+      const current = ensureTurn(item.turn_id)
+      let row = toolRows.get(key)
+      if (!row) {
+        row = document.createElement("div")
+        row.className = "process"
+        current.process.append(row)
+        toolRows.set(key, row)
+        current.section.dataset.steps = String(Number(current.section.dataset.steps) + 1)
+        current.fold.hidden = false
+        labelFold(current.section)
+      }
+      row.textContent = toolLine(item)
+    }
+
+    function placeCard(card, item) {
+      const current = ensureTurn(item.turn_id)
+      current.section.insertBefore(card, current.answer)
+    }
+
+    function questionBlock(item, question) {
+      const block = document.createElement("div")
+      const prompt = document.createElement("div")
+      prompt.textContent = question.prompt
+      block.append(prompt)
+      for (const option of question.options || []) {
+        const label = document.createElement("label")
+        const choice = document.createElement("input")
+        choice.type = question.multiple ? "checkbox" : "radio"
+        choice.name = `${instance}:${item.id}:${question.id}`
+        choice.dataset.question = question.id
+        choice.value = option.id
+        label.append(choice, document.createTextNode(" " + option.label))
+        block.append(label)
+      }
+      const field = document.createElement("input")
+      field.type = "text"
+      if (question.options) {
+        field.placeholder = "自定义回复"
+        field.dataset.custom = question.id
+      } else field.dataset.question = question.id
+      block.append(field)
+      return block
+    }
+
+    function renderQuestion(item) {
+      const card = document.createElement("div")
+      card.className = "card"
+      for (const question of item.questions) card.append(questionBlock(item, question))
+      const row = document.createElement("div")
+      row.className = "row"
+      const button = document.createElement("button")
+      button.type = "button"
+      button.textContent = "回答"
+      button.disabled = !actions.onAnswer
+      listen(button, "click", () => submitAnswers(item, card, row))
+      row.append(button)
+      card.append(row)
+      placeCard(card, item)
+    }
+
+    async function submitAnswers(item, card, row) {
+      const answers = Object.create(null)
+      for (const question of item.questions || []) {
+        const custom = card.querySelector(`[data-custom="${CSS.escape(question.id)}"]`)
+        const written = custom ? custom.value.trim() : ""
+        if (written) {
+          answers[question.id] = written
+        } else if (question.multiple) {
+          answers[question.id] = [...card.querySelectorAll(`input[data-question="${CSS.escape(question.id)}"]:checked`)].map((node) => node.value)
+          if (!answers[question.id].length) return
+        } else if (question.options) {
+          const picked = card.querySelector(`input[data-question="${CSS.escape(question.id)}"]:checked`)
+          if (!picked) return
+          answers[question.id] = picked.value
+        } else {
+          const text = card.querySelector(`input[data-question="${CSS.escape(question.id)}"]`).value.trim()
+          if (!text) return
+          answers[question.id] = text
+        }
+      }
+      await submitCard("onAnswer", [item.request_id, answers], row, "已回答", "回答失败，请重试")
+    }
+
+    async function submitCard(name, args, row, success, failure) {
+      if (row.dataset.pending === "true") return
+      row.dataset.pending = "true"
+      const buttons = [...row.querySelectorAll("button")]
+      buttons.forEach((button) => { button.disabled = true })
+      const result = await invoke(name, args, failure)
+      if (!result) return
+      row.dataset.pending = "false"
+      if (result.ok) row.replaceChildren(success)
+      else {
+        buttons.forEach((button) => { button.disabled = false })
+        let message = row.querySelector(".action-error")
+        if (!message) { message = document.createElement("span"); message.className = "action-error"; row.append(message) }
+        message.textContent = result.message || failure
+      }
+    }
+
+    function renderApproval(item) {
+      const card = document.createElement("div")
+      card.className = "card"
+      const operation = document.createElement("div")
+      operation.textContent = item.operation || "请求执行操作"
+      card.append(operation)
+      const row = document.createElement("div")
+      row.className = "row"
+      for (const [decision, label] of [["allow", "允许"], ["deny", "拒绝"]]) {
+        const button = document.createElement("button")
+        button.type = "button"
+        button.textContent = label
+        button.disabled = !actions.onDecide
+        listen(button, "click", () => submitCard(
+          "onDecide", [item.request_id, decision], row, decision === "allow" ? "已允许" : "已拒绝", "未能提交，请重试",
+        ))
+        row.append(button)
+      }
+      card.append(row)
+      placeCard(card, item)
+    }
+
+    function render(item) {
+      const previous = seen.get(item.id)
+      if (previous && item.kind !== "draft") return
+      if (previous && item.revision !== undefined && previous.revision >= item.revision) return
+      if (previous && previous.text === item.text
+        && (item.revision !== undefined || turns.get(item.turn_id)?.raw === item.text)) {
+        seen.set(item.id, { text: item.text, revision: item.revision })
+        return
+      }
+      seen.set(item.id, { text: item.text, revision: item.revision })
+      if (item.kind === "user") {
+        closeThinking()
+        beginTurn(item.text, item.turn_id)
+      }
+      if (item.kind === "thinking") noteThinking(item)
+      if (item.kind === "draft") {
+        closeThinking()
+        const current = ensureTurn(item.turn_id)
+        current.raw = item.text
+        paintMarkdown(current.answer, current.raw, running)
+        current.answer.hidden = false
+      }
+      if (item.kind === "tool") noteTool(item)
+      if (item.kind === "question") {
+        closeThinking()
+        renderQuestion(item)
+      }
+      if (item.kind === "approval") {
+        closeThinking()
+        renderApproval(item)
+      }
+      if (item.kind === "settled") {
+        closeThinking()
+        sealTurn()
+        if (item.state === "failed" && typeof item.code === "string" && item.code) note(item.code)
+      }
+    }
+
+    function paintShots() {
+      shots.replaceChildren()
+      for (const item of images) {
+        const img = document.createElement("img")
+        img.src = item.url
+        img.alt = "截图"
+        shots.append(img)
+      }
+    }
+
+    function note(text) {
+      const line = document.createElement("div")
+      line.className = "tool"
+      line.textContent = text
+      log.append(line)
+    }
+
+    async function capture() {
+      if (images.length >= 8 || pending === "capture") return
+      pending = "capture"
+      paintAction()
+      const controller = new AbortController()
+      captureControllers.add(controller)
+      const mark = generation
+      try {
+        const blob = await actions.onCapture(controller.signal)
+        if (!isMounted || mark !== generation || !blob) return
+        if (!(blob instanceof Blob) || !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(blob.type)
+          || blob.size > 10 * 1024 * 1024 || !blob.size) throw new TypeError("图片格式或大小无效")
+        const url = URL.createObjectURL(blob)
+        objectUrls.add(url)
+        images.push({ url, blob })
+        paintShots()
+      } catch {
+        if (isMounted && mark === generation) note("未能获取图片，请重试")
+      } finally {
+        captureControllers.delete(controller)
+        if (isMounted && mark === generation) { pending = null; paintAction() }
+      }
+    }
+
+    function resetView() {
+      sealTurn()
+      log.replaceChildren()
+      seen.clear()
+      toolRows.clear()
+      turns.clear()
+      thinking = null
+      turn = null
+      staged = []
+      images.length = 0
+      for (const url of objectUrls) URL.revokeObjectURL(url)
+      objectUrls.clear()
+      for (const controller of captureControllers) controller.abort()
+      captureControllers.clear()
+      input.value = ""
+      pending = null
+      paintShots()
+    }
+
+    function paintAction() {
+      action.textContent = running ? "停止" : "发送"
+      action.disabled = pending !== null || !(running ? actions.onStop : actions.onSay)
+      input.disabled = pending === "send" || !actions.onSay
+      fresh.hidden = !actions.onNewSession
+      fresh.disabled = running || pending !== null
+      shoot.hidden = !actions.onCapture || !actions.onSay
+      shoot.disabled = pending !== null || images.length >= 8
+    }
+
+    function update(snapshot) {
+      if (!isMounted) return
+      validateSnapshot(snapshot)
+      if (sessionId !== snapshot.session_id) {
+        // 空会话取得正式身份并不切换正在提交的输入与附件
+        if (sessionId !== null) {
+          generation += 1
+          resetView()
+        }
+        sessionId = snapshot.session_id
+      }
+      running = snapshot.running
+      paintAction()
+      status.textContent = snapshot.error ? "连接异常" : (running ? "回复中" : "就绪")
+      workspace.textContent = snapshot.workspace || ""
+      workspace.title = workspace.textContent
+      const permissionLabel = { "workspace-write": "可写", "read-only": "只读", "danger-full-access": "完全访问" }[snapshot.permission] || snapshot.permission || ""
+      permissionText.textContent = permissionLabel
+      permission.hidden = !permissionLabel
+      branchText.textContent = snapshot.branch || ""
+      branch.hidden = !snapshot.branch
+      for (const item of snapshot.events) render(item)
+      if (!running) { closeThinking(); sealTurn() }
+    }
+
+    listen(action, "click", async () => {
+      if (pending !== null) return
+      if (running) {
+        pending = "stop"
+        paintAction()
+        const result = await invoke("onStop", [], "未能停止，请重试")
+        if (!result) return
+        if (!result.ok) note(result.message || "未能停止，请重试")
+        pending = null
+        paintAction()
+        return
+      }
+      const text = input.value.trim() || (images.length ? "请看图片" : "")
+      if (!text || !actions.onSay) return
+      pending = "send"
+      paintAction()
+      const attached = [...images]
+      // 宿主可能在动作返回前同步推送新事件
+      staged = attached.map((item) => item.url)
+      const result = await invoke("onSay", [text, attached.map((item) => item.blob)], "未能发送，请重试")
+      if (!result) return
+      pending = null
+      if (result.ok) {
+        input.value = ""
+        images.splice(0, attached.length)
+        paintShots()
+      } else {
+        staged = []
+        note(result.message || "未能发送，请重试")
+      }
+      paintAction()
+    })
+    listen(shoot, "click", capture)
+    listen(fresh, "click", async () => {
+      if (running || pending !== null || !actions.onNewSession) return
+      pending = "new"
+      paintAction()
+      const result = await invoke("onNewSession", [], "未能新建会话，请重试")
+      if (!result) return
+      pending = null
+      if (!result.ok) note(result.message || "未能新建会话，请重试")
+      paintAction()
+    })
+    listen(input, "keydown", (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
+      event.preventDefault()
+      if (!running && pending === null) action.click()
+    })
+    listen(composer, "submit", (event) => { event.preventDefault() })
+
+    paintAction()
+    const view = {
+      update,
+      unmount() {
+        if (!isMounted) return
+        isMounted = false
+        generation += 1
+        lifetime.abort()
+        resetView()
+        container.replaceChildren()
+        if (!hadClass) container.classList.remove("dsh-sidebar")
+        mounts.delete(container)
+      },
+    }
+    mounts.set(container, view)
+    return view
+  },
+}

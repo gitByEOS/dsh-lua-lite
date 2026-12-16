@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>打字台</title>
+  <link rel="stylesheet" href="/drill.css">
+  <link rel="stylesheet" href="/capture.css">
+  <link rel="stylesheet" href="/sidebar/sidebar.css">
+</head>
+<body>
+  <main class="stage">
+    <div class="top">
+      <h1>打字台</h1>
+      <div class="meter">
+        <span class="timer" id="timer" data-pressure="calm">0.00 s</span>
+        <div class="stats" id="stats"></div>
+      </div>
+    </div>
+    <section class="overlay" id="overlay">
+      <p class="overlay-tag" id="overlay-tag"></p>
+      <p class="overlay-title" id="overlay-title"></p>
+      <p class="overlay-meta" id="overlay-meta"></p>
+      <button type="button" class="overlay-action" id="overlay-action">开始</button>
+    </section>
+    <p class="passage" id="passage"></p>
+    <input class="entry" id="entry" autocomplete="off" spellcheck="false" placeholder="照着上面的句子打">
+    <div class="actions">
+      <button type="button" id="reload">重新载入词库</button>
+      <button type="button" id="fold">&gt;&gt; 收回对话栏</button>
+    </div>
+    <p class="hint">左侧打这一页的句子。右侧对话改的是工作区里的 drills.json，改完点重新载入词库。</p>
+  </main>
+  <aside class="rail">
+    <div id="sidebar"></div>
+  </aside>
+  <script type="module" src="/host.js"></script>
+  <script type="module" src="/drill.js"></script>
+</body>
+</html>

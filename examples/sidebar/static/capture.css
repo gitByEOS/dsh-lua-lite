@@ -1,0 +1,25 @@
+.dsh-snip {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  cursor: crosshair;
+  background: rgba(20, 14, 10, 0.28);
+  outline: none;
+}
+.dsh-snip p {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 10px;
+  color: #f6efe4;
+  background: #241c16;
+  font: 13px/1.4 "Avenir Next", "PingFang SC", sans-serif;
+}
+.dsh-snip-box {
+  position: fixed;
+  border: 1px solid #f6efe4;
+  background: rgba(246, 239, 228, 0.08);
+  box-shadow: 0 0 0 9999px rgba(20, 14, 10, 0.35);
+}

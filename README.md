@@ -72,11 +72,20 @@ python -m pytest tests/unit --import-mode=importlib -q
 
 手动网页验收见[调试说明](tests/e2e/README.md)。
 
+## 在项目中嵌入侧栏
+
+```sh
+python -m dsh_lua.channels.sidebar --assets ./static/sidebar
+```
+
+托管导出的 JS/CSS，调用 `Sidebar.mount(container, actions)`，再用 `view.update(snapshot)` 推送数据；无需示例服务器、Python 后端或前端框架。网络订阅和截图由宿主提供，`view.unmount()` 释放组件资源。完整字段与示例见[侧栏接入](docs/features/sidebar.md)；[打字示例](examples/sidebar/)展示 HTTP 适配。
+
 ## 目录
 
 ```text
 lua/plugins/     轮次、模型、工具、权限、会话
 src/dsh_lua/     Python 嵌入、宿主原语、CLI、TUI、工作台
+examples/sidebar/ 左侧打字、右侧侧栏的最小宿主，不打进安装包
 docs/designs/    设计取舍，从 index.md 进入
 docs/features/   用户能观察到的结果
 tests/contracts/ 验收锚点
