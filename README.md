@@ -91,6 +91,10 @@ docs/features/   用户能观察到的结果
 tests/contracts/ 验收锚点
 ```
 
+## 致谢
+
+架构与插件语义来自 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
+
 ## 开源许可
 
-本项目以 [MIT](LICENSE) 许可开源。
+本项目以 [MIT](LICENSE) 许可开源
