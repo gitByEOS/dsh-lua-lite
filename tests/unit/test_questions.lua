@@ -62,7 +62,7 @@ local function schema_and_answers()
     request.questions[1].prompt = "篡改副本"
     assert(service:get(id).questions[1].prompt == "单选")
     assert(#service:list("other").questions == 0 and #service:list("child").questions == 0)
-    for _, answers in ipairs({ {}, { single = "bad", multiple = { "a" }, text = "说明" },
+    for _, answers in ipairs({ {}, { single = "", multiple = { "a" }, text = "说明" },
         { single = "a", multiple = { "a", "a" }, text = "说明" },
         { single = "a", multiple = Values.array(), text = "说明" },
         { single = "a", multiple = { "a" }, text = "" },
@@ -156,7 +156,17 @@ local function event_failure_still_expires_every_request()
     assert(not is_success and issue.code == "turn_cancelled")
 end
 
+local function custom_text_answers_choice()
+    local service, _, turn = fixture()
+    local task, id = start(service, turn, "custom")
+    local answers = { single = "自己写的", multiple = "两项都不对", text = "补充" }
+    assert(service:respond(id, answers))
+    local is_success, result = coroutine.resume(task)
+    assert(is_success and result.value.answers.single == "自己写的" and result.value.answers.multiple == "两项都不对")
+end
+
 schema_and_answers()
+custom_text_answers_choice()
 rejected_schema_and_child()
 expiry_and_independent_calls()
 waiting_failure_cleans_pending()

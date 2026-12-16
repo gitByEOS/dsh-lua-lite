@@ -80,7 +80,7 @@ async def test_question_answers_schema_and_public_facts(tmp_path):
         descriptor = next(tool for tool in calls[0]["tools"] if tool["name"] == "ask_user")
         assert descriptor["input_schema"]["additionalProperties"] is False
         with pytest.raises(ApplicationError, match="invalid_question_answers"):
-            await app.invoke("respond_question", {"request_id": request["request_id"], "answers": answers() | {"single": "bad"}})
+            await app.invoke("respond_question", {"request_id": request["request_id"], "answers": answers() | {"single": ""}})
         assert await app.invoke("get_question", {"request_id": request["request_id"]}) == request
         assert await app.invoke("respond_question", {"request_id": request["request_id"], "answers": answers()})
         assert (await handle.result())["state"] == "succeeded"

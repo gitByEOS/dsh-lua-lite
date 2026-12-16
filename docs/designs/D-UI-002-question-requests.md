@@ -55,7 +55,7 @@ TUI Pop → application接口 → 校验答案 → answered → question_resolve
 | 类型 | 无options为文本且不允许multiple=true；有options为选择，1–100项；multiple为布尔，默认false | 用数据表达三类问题，不维护互斥布尔状态 |
 | 选项 | 每项仅id/label，选项id在问题内唯一 | 答案不依赖显示文案 |
 | 文本 | 提示、标签、答案为非空有效UTF-8，不含NUL；提示和标签至多16384字节，文本答案至多65536字节；保留答案原文 | 明确外部输入边界且防止无界载荷 |
-| 答案 | answers对象恰好覆盖全部问题id；单选合法id字符串，多选非空无重复合法id数组 | 一次原子结算，非法答案不消耗请求 |
+| 答案 | answers对象恰好覆盖全部问题id；单选是选项id或自定义文本，多选是非空无重复选项id数组或一段自定义文本 | 一次原子结算，非法答案不消耗请求 |
 | 请求 | request_id/session_id/root_session_id/turn_id/call_id/state/questions；公开state=pending | 来源可追溯且只返回副本 |
 | 事实 | question_requested携带完整请求；question_resolved携带request_id/call_id、state=answered或expired；answered另含answers | 不制造approval事件，不把页面返回当业务结算 |
 | 结果 | list返回{questions:[...]}，get返回待决请求或null；respond成功true，未知／重复／过期／跨应用false；非法答案invalid_question_answers | 旧答复不能重开旧任务 |

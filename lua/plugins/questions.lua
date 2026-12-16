@@ -53,6 +53,7 @@ local function validate_answer(question, answer)
     if question.options == nil then return is_text(answer, 65536) end
     local options = {}
     for _, option in ipairs(question.options) do options[option.id] = true end
+    if type(answer) == "string" and options[answer] ~= true then return is_text(answer, 65536) end
     if question.multiple ~= true then return type(answer) == "string" and options[answer] == true end
     if not is_table(answer, "array") or #answer == 0 or #answer > #question.options then return false end
     local seen = {}
