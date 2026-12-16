@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的 Lua 移植版。Lua 5.4 插件提供轮次、模型和工具，Python 只负责嵌入与平台原语。CLI、TUI 和工作台共用这一套后端，彼此不调用。
 
-优先级和验收边界见[四项核心诉求](docs/core-requirements.md)。设计取舍、交付水位和全部设计目录见[设计索引](docs/designs/index.md)。
+设计取舍、交付水位和全部设计目录见[设计索引](docs/designs/index.md)。
 
 ## 本地安装与运行
 

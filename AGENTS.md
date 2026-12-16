@@ -10,7 +10,6 @@
 | [docs/task.md](docs/task.md) | 维护者：任务队列、当前状态和完成证据；唯一任务状态源 | 领取、阻塞、完成或重开时改队列；一次只领取一项 |
 | [docs/task_progress.md](docs/task_progress.md) | 执行代理：当前任务的中途交接与派发说明 | 换会话或把进行中任务交给另一代理时覆盖写入；完成后清空。不写第二份队列 |
 | `CHANGELOG.md` | 发布使用者：按版本归纳用户可感知的变化、破坏性变更和迁移要求 | 准备版本发布时新增或更新；任务记录是素材，不直接复制 |
-| [docs/core-requirements.md](docs/core-requirements.md) | 维护者：核心诉求、优先级与验收边界 | 用户确认调整项目目标或交付范围时 |
 | [docs/capability-seams.md](docs/capability-seams.md) | 集成者与维护者：当前已实现的服务、提供方、消费者及支持边界 | 服务注册、注入、装配或公开入口变化后；按源码与真实入口核对，规划能力不画进已支持链路 |
 | [docs/upstream/dsh-port-map.md](docs/upstream/dsh-port-map.md) | 移植维护者：上游包、条目和本地能力的映射、差异与证据 | 核对上游新增、变更或移除时；审计水位与发布水位分别记录 |
 | [docs/rules/git_commit.md](docs/rules/git_commit.md) | 执行代理：提交格式、范围和分批 | 确定提交说明、范围或分批时；仅在用户明确要求时提交 |
@@ -39,5 +38,5 @@
 2. 任务中途换会话，或把进行中任务派给另一代理时，覆盖写入 [task_progress.md](docs/task_progress.md)：当前任务、目标、已做、未做、工作区、不要动。过程草稿不进 `task.md`，也不进 `.claude/plan.md`。被接走或任务结束后清空该文件各节。
 3. 按 `设计 D → 功能 F → 验收 AC → 测试` 维护引用：`docs/designs/` 写取舍和不变量，`docs/features/` 写用户可观测结果，`tests/contracts/` 写测试位置、方法与证据。行为变化先更新设计与契约；旧编号不复用，不为消除失联而删除。
 4. 实现单测、任务切片验收和首版全量验收分开记录。单项任务可跑其内部单测；尚未具备测试锚点的产品验收不执行、不标通过。Lua 语义用 Lua 5.4 验证；嵌入、CLI 与 TUI 用本地构建并安装的 wheel 验证，不用 `src/` 代替安装包，不用进程内迭代代替真实 CLI 管道或真实终端里的 `dsh-lua-tui`。产品验收先检查锚点并记录匹配数；缺失、跳过或阻塞都不算通过。发布前全量 `feat-verify check` 必须通过。双端对照必须来自实际发布入口，静态轨迹不能放行。不增加仅供测试的产品入口。
-5. 保持[核心边界](docs/core-requirements.md)：Lua 插件提供业务，Python 只负责嵌入及平台原语；CLI、TUI 共用后端但互不调用。不加 Python 业务兜底或 App Server。`lua/cordis/` 不是扩展点。
+5. Lua 插件提供业务，Python 只负责嵌入及平台原语；CLI、TUI 共用后端但互不调用。不加 Python 业务兜底或 App Server。`lua/cordis/` 不是扩展点。
 6. 提交格式、范围和分批见[代理提交](docs/rules/git_commit.md)。执行代理仍不得擅自暂存或提交。

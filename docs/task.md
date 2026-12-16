@@ -1,5 +1,5 @@
 # 任务计划
-按[四项核心诉求](core-requirements.md)递进。进程内后台任务完成前不领取 TUI。本文件只记队列状态。一次只领取一项；中途交接或派发写入 [task_progress.md](task_progress.md)。上游 DSH 仅作只读对照。
+进程内后台任务完成前不领取 TUI。本文件只记队列状态。一次只领取一项；中途交接或派发写入 [task_progress.md](task_progress.md)。上游 DSH 仅作只读对照。
 
 ## 未领取
 - [ ] TASK-013: 对照上游并执行首版全部验收，确认嵌入与独立渠道发布边界
