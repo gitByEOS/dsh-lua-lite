@@ -188,9 +188,14 @@ class WorkspaceFiles:
         parents = []
         directory = self.root
         try:
-            for part in parts:
-                opened = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=directory)
+            for index, part in enumerate(parts):
+                opened = os.open(part, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
                 parents.append(opened)
+                info = os.fstat(opened)
+                if stat.S_ISREG(info.st_mode) and index == len(parts) - 1:
+                    return ["/".join(parts)], False
+                if not stat.S_ISDIR(info.st_mode):
+                    raise OSError
                 directory = opened
             found = []
             truncated = self._files(directory, list(parts), found)
