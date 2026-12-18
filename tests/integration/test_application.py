@@ -229,7 +229,7 @@ async def test_session_history_and_late_observation_are_isolated():
         assert (await first.result())["text"] == "你好"
         next_turn = await app.start_turn(RunInput(prompt="继续", session_id=first.session_id))
         assert (await next_turn.result())["state"] == "succeeded"
-        assert [item for item in messages[1] if item["role"] != "developer"] == [{"role": "user", "text": "开场"},
+        assert [item for item in messages[1] if item["role"] not in {"developer", "system"}] == [{"role": "user", "text": "开场"},
                                {"role": "assistant", "text": "你好"},
                                {"role": "user", "text": "继续"}]
         frames = [frame async for frame in first.frames()]
@@ -256,7 +256,7 @@ async def test_ac_ap_002():
         async with open_application(spec) as app:
             handle = await app.start_turn(RunInput(prompt=f"你好，{label}"))
             assert (await handle.result())["text"] == label
-        assert [[item for item in messages if item["role"] != "developer"] for messages in seen] == [[{"role": "user", "text": f"你好，{label}"}]]
+        assert [[item for item in messages if item["role"] not in {"developer", "system"}] for messages in seen] == [[{"role": "user", "text": f"你好，{label}"}]]
 
     await asyncio.gather(run("甲"), run("乙"))
 
@@ -504,7 +504,7 @@ async def test_transport_failure_releases_session_without_replay():
         assert (await failed.result())["code"] == "host_operation_failed"
         recovered = await app.start_turn(RunInput(prompt="重试", session_id=failed.session_id))
         assert (await recovered.result())["text"] == "成功"
-        assert [item for item in attempts[-1] if item["role"] != "developer"] == [{"role": "user", "text": "首次"}, {"role": "user", "text": "重试"}]
+        assert [item for item in attempts[-1] if item["role"] not in {"developer", "system"}] == [{"role": "user", "text": "首次"}, {"role": "user", "text": "重试"}]
 
 
 def task010_bounded(test):

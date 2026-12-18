@@ -356,7 +356,7 @@ async def test_ac_sa_011():
             assert linked["root_session_id"] == handle.session_id and linked["run_id"]
             child = script.children["worker"][0]
             assert child["session_id"] == linked["child_session_id"]
-            assert len([item for item in child["messages"] if item["role"] != "developer"]) == 1
+            assert len([item for item in child["messages"] if item["role"] not in {"developer", "system"}]) == 1
             first = child["messages"][0]
             assert first["role"] == "user" and CHILD_PREFIX + "worker" in first["text"]
             assert "父私有上下文，不得自动复制" not in str(child["messages"])
@@ -454,7 +454,7 @@ async def test_ac_sa_014():
 
     async def root(request, count):
         counts[request["turn_id"]] += 1
-        last = next(item for item in reversed(request["messages"]) if item["role"] != "developer")
+        last = next(item for item in reversed(request["messages"]) if item["role"] not in {"developer", "system"})
         if counts[request["turn_id"]] > 1 or last.get("source"):
             continued.set()
             return "本轮结束"
@@ -506,7 +506,7 @@ async def test_ac_sa_015(monkeypatch):
 
     async def root(request, count):
         per_turn[request["turn_id"]] += 1
-        last = next(item for item in reversed(request["messages"]) if item["role"] != "developer")
+        last = next(item for item in reversed(request["messages"]) if item["role"] not in {"developer", "system"})
         if per_turn[request["turn_id"]] > 1 or last.get("source"):
             script.parent_continued.set()
             return "父轮结束"
@@ -1096,7 +1096,7 @@ async def test_qa010_child_session_cannot_resume_with_parent_authority(tmp_path)
         requests.append(request)
         if request["messages"][0]["text"].split("\n\n", 1)[0] == CHILD_PREFIX + "worker":
             yield "只读子任务结束"
-        elif len([item for item in request["messages"] if item["role"] != "developer"]) == 1:
+        elif len([item for item in request["messages"] if item["role"] not in {"developer", "system"}]) == 1:
             yield tool_calls(delegation("worker"))
         else:
             yield "父完成"
@@ -1122,7 +1122,7 @@ return catalog
         await tree_wait(app, handle)
         linked = await relation(app, handle, "worker")
         child_request = next(request for request in requests if request["session_id"] == linked["child_session_id"])
-        child_messages = [item for item in child_request["messages"] if item["role"] != "developer"]
+        child_messages = [item for item in child_request["messages"] if item["role"] not in {"developer", "system"}]
         assert len(child_messages) == 1 and child_messages[0]["role"] == "user"
         assert child_messages[0]["text"].split("\n\n", 1)[0] == CHILD_PREFIX + "worker"
         assert "结果和相关证据" in child_messages[0]["text"]

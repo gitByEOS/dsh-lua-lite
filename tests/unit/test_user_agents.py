@@ -69,7 +69,7 @@ def test_ac_tl_035(tmp_path, monkeypatch):
             assert (await handle.result())["state"] == "succeeded"
 
     asyncio.run(asyncio.wait_for(run(), 15))
-    developers = [item["text"] for item in seen[0]["messages"] if item["role"] == "developer"]
+    developers = [item["text"] for item in seen[0]["messages"] if item["role"] == "system"]
     assert developers[0].startswith("<system-reminder>\n[alpha.md]\n甲规则")
     assert developers[0].index("[beta.md]\n乙规则") < developers[0].index("[link.md]\n甲规则")
     assert "本会话可以使用团队任务板" not in developers[0]
@@ -105,7 +105,7 @@ def test_ac_tl_036(tmp_path, monkeypatch):
             assert (await handle.result())["state"] == "succeeded"
 
     asyncio.run(asyncio.wait_for(run(), 15))
-    developers = [item["text"] for item in seen[0]["messages"] if item["role"] == "developer"]
+    developers = [item["text"] for item in seen[0]["messages"] if item["role"] == "system"]
     text = developers[0]
     assert text.startswith("<system-reminder>\n[alpha.md]\n工作区甲")
     assert text.index("[beta.md]\n工作区乙") < text.index("[gamma.md]\n主目录丙")
@@ -227,7 +227,7 @@ def _skill(directory, name, description, body, extra=""):
 
 
 def _developers(request):
-    return [item["text"] for item in request["messages"] if item["role"] == "developer"]
+    return [item["text"] for item in request["messages"] if item["role"] == "system"]
 
 
 def _catalog(request):
@@ -381,7 +381,7 @@ def test_ac_tl_043(tmp_path, monkeypatch):
             assert (await handle.result())["state"] == "succeeded"
 
     asyncio.run(asyncio.wait_for(run(), 15))
-    text = next(item["text"] for item in seen[0]["messages"] if item["role"] == "developer")
+    text = next(item["text"] for item in seen[0]["messages"] if item["role"] == "system")
     assert "[zh.md]\n回复使用简体中文" in text
     assert "[local.md]\n工作区正文" in text
     assert "alwaysApply" not in text and "version:" not in text

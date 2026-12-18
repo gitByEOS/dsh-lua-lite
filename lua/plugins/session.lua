@@ -63,9 +63,23 @@ local function snapshot_of(session, turn, input_seq)
     if not input or input.seq ~= input_seq or input.kind ~= "model_input" or input.purpose == "compaction"
         or input.turn_id ~= turn.turn_id or input.step ~= turn.step then return nil end
     local request = input._private and input._private.request
+    local surface = model_messages(session.messages)
+    local sent = request and request.messages
+    local extra = sent and (#sent - #surface) or -1
+    if extra > 0 then
+        for index = 1, extra do
+            local message = sent[index]
+            if type(message) ~= "table" or (message.role ~= "system" and message.role ~= "developer") then extra = -1 break end
+        end
+    end
+    if extra >= 0 and extra > 0 then
+        local tail = host.array()
+        for index = extra + 1, #sent do tail[#tail + 1] = sent[index] end
+        sent = tail
+    end
     if not request or request.session_id ~= turn.session_id or request.turn_id ~= turn.turn_id
         or type(request.max_context) ~= "number" or not (request.max_context > 0 and request.max_context < math.huge)
-        or not same(request.messages, model_messages(session.messages)) then return nil end
+        or extra < 0 or not same(sent, surface) then return nil end
     local nodes, retained, latest_input, latest_batch = nodes_of(session.messages), {}, nil, nil
     for _, event in ipairs(session.events) do
         if event.kind == "input" or (event.kind == "inbox" and event.source

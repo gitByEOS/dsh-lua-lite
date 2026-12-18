@@ -18,7 +18,7 @@
 
 `--max-steps` 或 `DSH_MAX_STEPS` 可限制本轮模型往返，省略则不限制。多图可重复指定 `--image`。模型也可调用 `read_image`。网关必须实际支持所选模型与图片输入。
 
-配置 `模型名[上限]` 或嵌入 `ApplicationSpec.max_context` 后，网关明确报告上下文超限时，后端在同一会话压缩旧历史，保留当前输入和最近完整工具交换，再重试当前步骤一次。摘要请求有次数及输出上限。原文与图片仍留在日志和附件中。辅助模型记录标记 `purpose=compaction`。见[压缩契约](../../tests/contracts/compaction_contract.md)。
+配置 `模型名[上限]` 或嵌入 `ApplicationSpec.max_context` 后，网关明确报告上下文超限时，后端在同一会话压缩旧历史，保留当前输入和最近完整工具交换，再重试当前步骤一次。已交付的摘要按块请求，有次数及输出上限。[D-CP-002](D-CP-002-single-summary-continuation.md) 的一次摘要已在工作区落地，验收未通过，已交付记录仍是分块摘要。原文与图片仍留在日志和附件中。辅助模型记录标记 `purpose=compaction`。见[压缩契约](../../tests/contracts/compaction_contract.md)。
 
 工具并发默认 10，可用 `--max-parallel-tool-calls` 或 `DSH_MAX_PARALLEL_TOOL_CALLS` 调整。参数优先，非法值在模型请求前拒绝。每批 64 调用预算独立于并发容量。可信嵌入调用方通过 `ApplicationSpec` 传入应用级源码快照，不从工作区加载代码。见[工具设计](D-TL-001-parallel-tools.md)。
 
@@ -78,7 +78,7 @@ Lua Cordis 语义与上游对照 → Lua 后端切片与 Python 嵌入 → 项�
 | 运行时 | [D-RT-001](D-RT-001-host-and-lua.md) | [运行时](../features/runtime.md) | [运行时契约](../../tests/contracts/runtime_contract.md) |
 | 命令行 | [D-CL-001](D-CL-001-standalone-streaming-cli.md)、[D-CL-002](D-CL-002-time-trace.md)、[D-CL-003](D-CL-003-image-input.md)、[D-CL-004](D-CL-004-session-cache-key.md)、[D-CL-005](D-CL-005-cache-identity.md)、[D-CL-006](D-CL-006-thinking-preview.md) | [命令行](../features/cli.md) | [CLI 契约](../../tests/contracts/cli_contract.md) |
 | 持久化 | [D-PS-001](D-PS-001-project-storage.md)、[D-PS-002](D-PS-002-session-title.md)、[D-PS-003](D-PS-003-projection-prefix.md) | [持久化](../features/persistence.md) | [持久化契约](../../tests/contracts/persistence_contract.md) |
-| 上下文切换 | [D-CP-001](D-CP-001-same-session-context-switch.md) | [上下文切换](../features/compaction.md) | [压缩契约](../../tests/contracts/compaction_contract.md) |
+| 上下文切换 | [D-CP-001](D-CP-001-same-session-context-switch.md)、[D-CP-002](D-CP-002-single-summary-continuation.md) | [上下文切换](../features/compaction.md) | [压缩契约](../../tests/contracts/compaction_contract.md) |
 | 工具 | [D-TL-001](D-TL-001-parallel-tools.md)、[D-TL-002](D-TL-002-error-code.md)、[D-TL-003](D-TL-003-workspace-search.md)、[D-TL-004](D-TL-004-workspace-skills.md)、[D-TL-005](D-TL-005-user-agents-home.md)、[D-TL-006](D-TL-006-skill-catalog.md) | [并行工具](../features/tools.md) | [工具契约](../../tests/contracts/tools_contract.md) |
 | 权限 | [D-PM-001](D-PM-001-sandbox-presets.md)、[D-PM-002](D-PM-002-worktree-gitdir.md)、[D-PM-003](D-PM-003-temp-write.md) | [权限](../features/permission.md) | [权限契约](../../tests/contracts/permission_contract.md) |
 | 后台与 Shell | [D-JB-001](D-JB-001-in-process-jobs.md)、[D-JB-002](D-JB-002-persistent-shell.md)、[D-JB-003](D-JB-003-jobs-and-shell-batch.md)、[D-JB-004](D-JB-004-background-shell-isolation.md) | [后台任务](../features/jobs.md) | [Jobs 契约](../../tests/contracts/jobs_contract.md) |

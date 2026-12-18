@@ -48,7 +48,7 @@ async def test_ac_sa_044(project):
         created = await helpers.relation(app, root, "create-repo_investigator")
         assert created["prompt"] == helpers.CHILD_PREFIX + "repo_investigator"
         child = script.children["repo_investigator"][0]
-        inputs = [message for message in child["messages"] if message["role"] != "developer"]
+        inputs = [message for message in child["messages"] if message["role"] not in {"developer", "system"}]
         assert len(inputs) == 1 and inputs[0]["role"] == "user"
         assert inputs[0]["text"].startswith("代理「lead」发送消息：\n" + created["prompt"] + "\n\n")
         for phrase in ("结果和相关证据", "完整会话", "最后动作", "直接父代理", "省略最终回答"):

@@ -532,7 +532,7 @@ async def test_responses_gateway_tool_round_trip(tmp_path):
         assert request["include"] == ["reasoning.encrypted_content"]
         assert any(tool["type"] == "function" and tool["name"] == "create_file" for tool in request["tools"])
         if len(requests) == 1:
-            assert [item for item in request["input"] if item.get("role") != "developer"] == [{"role": "user", "content": "创建文本"}]
+            assert [item for item in request["input"] if item.get("role") not in {"developer", "system"}] == [{"role": "user", "content": "创建文本"}]
             items = [reasoning, call]
             await send(writer, json.dumps({"type": "response.function_call_arguments.delta", "delta": "{"}))
         else:
@@ -614,7 +614,7 @@ async def test_prompt_creates_todo_html(tmp_path):
     async def model(writer):
         request = requests[-1]
         if len(requests) == 1:
-            assert [item for item in request["input"] if item.get("role") != "developer"] == [{"role": "user", "content": prompt}]
+            assert [item for item in request["input"] if item.get("role") not in {"developer", "system"}] == [{"role": "user", "content": prompt}]
             assert any(tool["name"] == "create_file" for tool in request["tools"])
             call = {"type": "function_call", "call_id": "call_todo", "name": "create_file", "arguments": arguments}
             await send(writer, complete(output=[call]))
@@ -662,7 +662,7 @@ async def test_installed_cli_extra_completes_turn(tmp_path):
         assert frames[-1]["session_id"] == frames[0]["session_id"]
         assert process.returncode == 0 and not stderr
         assert len(requests) == 1
-        assert [item for item in requests[0]["input"] if item.get("role") != "developer"] == [{"role": "user", "content": "你好"}]
+        assert [item for item in requests[0]["input"] if item.get("role") not in {"developer", "system"}] == [{"role": "user", "content": "你好"}]
         assert requests[0]["stream"] is True and requests[0]["model"] == "回环模型"
 
 

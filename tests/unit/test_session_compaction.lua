@@ -379,9 +379,30 @@ local function source_watermark()
     assert(session.compaction_snapshot(turn, stale.seq) == nil)
 end
 
+local function nested_open_tag_is_rejected()
+    local session, _, turn, event = prepared()
+    turn.max_context = 4096
+    local context = { session = session }
+    function context:provide(_, service) self.compaction = service end
+    require("plugins.compaction").setup(context)
+    local recorded = {}
+    local status = context.compaction:recover(turn, {
+        code = "context_window_exceeded", model_input_seq = event.seq,
+    }, {
+        invoke = function() return "<summary>\n外层<summary>内层\n</summary>" end,
+        record = function(kind, fields) recorded[#recorded + 1] = { kind = kind, fields = fields } end,
+        publish = function() end,
+        check_running = function() end,
+    })
+    assert(status == "unchanged")
+    assert(recorded[1].kind == "compaction/start")
+    assert(recorded[2].kind == "compaction/end" and recorded[2].fields.state == "failed"
+        and recorded[2].fields.code == "invalid_compaction_summary")
+end
+
 local tests = { deterministic_surface, replacement_and_restore, failure_and_lock, orphan_and_auxiliary_tools,
     corrupted_log, notification_turn_and_system, concurrent_pending_and_commit, partition_and_image_identity,
     cancellation_before_append, invalid_end_never_persists, original_system_header, cancellation_after_append,
-    source_watermark }
+    source_watermark, nested_open_tag_is_rejected }
 for _, test in ipairs(tests) do test() end
 print("会话压缩Lua单测通过：" .. #tests)

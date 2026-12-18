@@ -177,7 +177,7 @@ return {
             local placed = host.array()
             for _, text in ipairs(segments) do
                 local framed = reminder(text)
-                if framed then placed[#placed + 1] = { role = "developer", text = framed } end
+                if framed then placed[#placed + 1] = { role = "system", text = framed } end
             end
             for _, message in ipairs(messages) do placed[#placed + 1] = message end
             return placed

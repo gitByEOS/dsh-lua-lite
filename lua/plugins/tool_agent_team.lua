@@ -106,7 +106,7 @@ return { inject = { tools = true, agent_team = true }, setup = function(ctx)
     function service:place(messages, policy)
         if type(policy) ~= "string" or policy == "" then return messages end
         local placed = host.array()
-        placed[1] = { role = "developer", text = policy }
+        placed[1] = { role = "system", text = policy }
         for _, message in ipairs(messages) do placed[#placed + 1] = message end
         return placed
     end
