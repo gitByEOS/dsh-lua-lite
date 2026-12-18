@@ -1,5 +1,6 @@
 """可取消的模型 HTTP 传输；Lua 决定何时调用和如何结算。"""
 
+import asyncio
 import hashlib
 import json
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -436,15 +437,22 @@ def make_transport(client, endpoint: str, model: str, api_key: str | None, *, ef
                 outbound["x-codex-turn-state"] = state
         payload = _responses_request(request, *_chosen_model(transport, request, model, effort))
         yield {"kind": "model_identity", **_cache_identity(payload, outbound)}
-        async with _post(client, endpoint, outbound, payload) as response:
-            await _check_response(response)
-            state = response.headers.get("x-codex-turn-state")
-            if state is not None and (not 1 <= len(state) <= 16384 or any(not 32 < ord(char) < 127 for char in state)):
-                raise ModelGatewayError("model_routing_state_invalid")
-            if is_routing_scope and state is not None and routing_states[conversation] == (turn_id, None):
-                routing_states[conversation] = (turn_id, state)
-            async for event in _stream_responses(response):
-                yield event
+        for attempt in range(3):
+            async with _post(client, endpoint, outbound, payload) as response:
+                if response.status_code == 503 and attempt < 2:
+                    error = await _http_error(response)
+                    if isinstance(error, dict) and error.get("code") == "account_temporarily_unavailable":
+                        await asyncio.sleep(1)
+                        continue
+                await _check_response(response)
+                state = response.headers.get("x-codex-turn-state")
+                if state is not None and (not 1 <= len(state) <= 16384 or any(not 32 < ord(char) < 127 for char in state)):
+                    raise ModelGatewayError("model_routing_state_invalid")
+                if is_routing_scope and state is not None and routing_states[conversation] == (turn_id, None):
+                    routing_states[conversation] = (turn_id, state)
+                async for event in _stream_responses(response):
+                    yield event
+                return
 
     transport.request_options = {"model": model, **({"effort": effort} if effort is not None else {})}
     transport.delegation_hints = None

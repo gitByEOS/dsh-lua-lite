@@ -191,6 +191,21 @@ class ModelHTTPTest(unittest.IsolatedAsyncioTestCase):
                     await self.run_response(response)
                 self.assertEqual(raised.exception.code, "context_window_exceeded")
 
+    async def test_busy_seat_retries_then_streams(self):
+        responses = [
+            httpx.Response(503, json={"error": {"code": "account_temporarily_unavailable"}}),
+            event_response(completed_packet()),
+        ]
+
+        def handle(request):
+            return responses.pop(0)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            transport = make_transport(client, "https://example.invalid/v1/responses", "test-model", None)
+            events = [event async for event in transport({"messages": [{"role": "user", "text": "问题"}]})]
+        self.assertEqual(events[1:], ["完成"])
+        self.assertEqual(responses, [])
+
     async def test_http_context_errors_require_selected_status(self):
         for status in (401, 403, 404, 408, 429, 500, 503):
             with self.subTest(status=status):
