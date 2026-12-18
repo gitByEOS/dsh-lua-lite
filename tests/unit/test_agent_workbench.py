@@ -690,6 +690,10 @@ assert.equal(typeLabel(rows.find((row)=>row.channel==="thinking")), "思考");
 assert.equal(rows.find((row)=>row.channel==="thinking").text, "先看目录");
 assert.equal(rows.find((row)=>row.kind==="assistant").text, "正文");
 assert.equal(rows.filter((row)=>row.channel==="thinking").length, 1);
+const failed=new Store();
+failed.ingest({...base,kind:"preview",channel:"answer",stream_id:"turn",revision:1,text:"我先读文件"});
+failed.ingest({...base,kind:"terminal",seq:3,state:"failed",code:"context_window_exceeded"});
+assert.equal([...failed.rows.values()].find((row)=>row.event.channel==="answer").event.text, "我先读文件");
 """
     result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -707,7 +711,7 @@ const store=new Store();
 const base={session_id:"root",root_session_id:"root",turn_id:"turn"};
 store.ingest({...base,kind:"input",seq:1,text:"换一题"});
 store.ingest({...base,kind:"model_input",seq:2,step:1,messages:[
-  {role:"developer",text:"规则"},
+  {role:"system",text:"规则"},
   {role:"user",text:"证明题"},
   {role:"user",text:"换一题"},
 ]});
@@ -717,6 +721,26 @@ const line=(row)=>typeLabel(row.event)+" "+(row.event.text||"");
 const spoken=store.list().map(line).filter((item)=>/^(用户|思考|回复)/.test(item));
 assert.deepEqual(spoken, ["用户 证明题","用户 换一题","思考 先想","回复预览 361"]);
 assert.equal(store.list().some((row)=>(row.event.text||"").includes("规则")), false);
+const compact=new Store();
+compact.ingest({...base,kind:"model_input",seq:4,step:2,purpose:"conversation",messages:[
+  {role:"system",text:"规则"},
+  {role:"user",text:"第一句原话"},
+  {role:"user",text:"仍留在尾部的原话"},
+]});
+compact.ingest({...base,kind:"compaction/start",seq:5,model_input_seq:4});
+compact.ingest({...base,kind:"model_input",seq:6,step:2,purpose:"compaction",messages:[
+  {role:"user",text:"把上面的当前会话收成一个摘要"},
+]});
+compact.ingest({...base,kind:"model_input",seq:7,step:3,purpose:"conversation",messages:[
+  {role:"user",text:"以下为历史摘要\\n\\n<summary>\\n要点\\n</summary>"},
+  {role:"user",text:"仍留在尾部的原话"},
+]});
+const after=compact.snapshots.get("root:7");
+const kinds=compact.context(after).map((row)=>row.kind+" "+row.body);
+assert.equal(kinds[0], "历史输入 第一句原话");
+assert.equal(kinds.filter((item)=>item.startsWith("历史输入")).length, 1);
+assert.equal(kinds.includes("用户 仍留在尾部的原话"), true);
+assert.equal(compact.context(compact.snapshots.get("root:6")).some((row)=>row.kind==="历史输入"), false);
 """
     result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

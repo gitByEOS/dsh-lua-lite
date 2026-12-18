@@ -1033,6 +1033,7 @@
             this.exit = null;
             this.sequence = 0;
             this.previews = new Map();
+            this.compactions = [];
           }
           ingest(input) {
             const envelope =
@@ -1109,6 +1110,11 @@
               }
               this.boards.set(root, board);
             }
+            if (event.kind === "compaction/start" && Number.isSafeInteger(event.model_input_seq))
+              this.compactions.push({
+                session_id: event.session_id,
+                model_input_seq: event.model_input_seq,
+              });
             if (event.kind === "model_input")
               this.snapshots.set(`${event.session_id}:${event.seq}`, {
                 id: `${event.session_id}:${event.seq}`,
@@ -1145,11 +1151,7 @@
               );
             }
             if (event.kind === "terminal") {
-              const pending = this.previews.get(
-                `${event.session_id}:${event.turn_id}:answer`,
-              );
-              if (pending && this.rows.get(pending)?.event?.kind === "preview")
-                this.rows.delete(pending);
+              // 失败轮次往往只有回复预览、没有 assistant。终态不删这行，否则左侧看不到助手说过的话。
               this.previews.delete(`${event.session_id}:${event.turn_id}:answer`);
             }
             if (event.kind === "assistant") {
@@ -1307,10 +1309,42 @@
               candidates.at(-1)
             );
           }
+          priorInputs(snapshot) {
+            if (!snapshot || snapshot.event.purpose === "compaction") return [];
+            const session = snapshot.event.session_id;
+            const kept = new Set(
+              (snapshot.event.messages || [])
+                .filter((message) => message.role === "user" && typeof message.text === "string")
+                .map((message) => message.text),
+            );
+            const seen = new Set();
+            const prior = [];
+            for (const anchor of this.compactions) {
+              if (anchor.session_id !== session || !(anchor.model_input_seq < snapshot.event.seq))
+                continue;
+              const source = this.snapshots.get(`${session}:${anchor.model_input_seq}`);
+              if (!source || source.event.purpose === "compaction") continue;
+              for (const message of source.event.messages || []) {
+                if (message.role !== "user" || typeof message.text !== "string" || !message.text)
+                  continue;
+                if (kept.has(message.text) || seen.has(message.text)) continue;
+                seen.add(message.text);
+                prior.push(message);
+              }
+            }
+            return prior;
+          }
           context(snapshot) {
             if (!snapshot) return [];
-            const rows = [],
-              names = new Map();
+            const rows = this.priorInputs(snapshot).map((message, index) => ({
+              index: `前${index + 1}`,
+              message,
+              id: `${snapshot.id}:prior:${index}`,
+              kind: "历史输入",
+              name: "压缩前",
+              body: message.text,
+            }));
+            const names = new Map();
             for (const message of snapshot.event.messages || [])
               for (const call of message.tool_calls || [])
                 names.set(call.id, call.name);
