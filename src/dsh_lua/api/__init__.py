@@ -74,6 +74,7 @@ class ApplicationSpec:
     permission_mode: str | None = None
     approval_policy: str | None = None
     permission_preset: str | None = None
+    extra_writable_dirs: tuple = ()
     max_context: int | None = None
     max_steps: int | None = None
     max_parallel_tool_calls: int = 10

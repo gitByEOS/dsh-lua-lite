@@ -296,8 +296,8 @@ class _Owner:
 
 
 class ShellProcesses:
-    def __init__(self, workspace, permission_mode):
-        self.sandbox = Sandbox(workspace, permission_mode)
+    def __init__(self, workspace, permission_mode, extra_writable_dirs=()):
+        self.sandbox = Sandbox(workspace, permission_mode, extra_writable_dirs)
         self.owners = {}
         self.requests = {}
         self.parked = {}

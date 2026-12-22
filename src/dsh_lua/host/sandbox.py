@@ -111,11 +111,48 @@ def git_directory(root):
         return grant
 
 
-def launch_profile(root, mode, *, platform=None):
+def _unsafe_path(path):
+    text = str(path)
+    return "\x00" in text or any(character in text for character in '"\n\\')
+
+
+def extra_directory(path):
+    """额外可写目录必须是已存在的物理绝对目录，不跟随符号链接。"""
+    try:
+        candidate = Path(path).expanduser()
+    except (TypeError, ValueError, RuntimeError) as error:
+        raise ApplicationError("invalid_writable_root") from error
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    if _unsafe_path(candidate):
+        raise ApplicationError("invalid_writable_root")
+    located = _plain_directory(candidate)
+    if located is None:
+        raise ApplicationError("invalid_writable_root")
+    return located
+
+
+def freeze_extra_writable_dirs(roots):
+    """把额外目录收成去重后的物理路径元组。"""
+    if roots is None:
+        return ()
+    if isinstance(roots, (str, bytes, Path)) or not isinstance(roots, (list, tuple)):
+        raise ApplicationError("invalid_writable_root")
+    found = []
+    for item in roots:
+        located = extra_directory(item)
+        if located not in found:
+            found.append(located)
+    return tuple(found)
+
+
+def launch_profile(root, mode, *, platform=None, extra_writable_dirs=()):
     validate_mode(mode)
     platform = sys.platform if platform is None else platform
     if mode == "danger-full-access":
         return LaunchProfile(root, mode, "bash", (BASH, "--noprofile", "--norc"))
+    extras = freeze_extra_writable_dirs(extra_writable_dirs) if mode == "workspace-write" else ()
+    extras = tuple(path for path in extras if path != root)
     gitdir = git_directory(root) if mode == "workspace-write" else None
     if gitdir is not None and any(character in str(gitdir) for character in '"\n\\'):
         gitdir = None
@@ -126,6 +163,10 @@ def launch_profile(root, mode, *, platform=None):
             policy += '(allow file-write* (subpath (param "WORKSPACE")))'
             for index, path in enumerate(temp_directories()):
                 name = f"TEMP{index}"
+                policy += f'(allow file-write* (subpath (param "{name}")))'
+                defines.append(name + "=" + str(path))
+            for index, path in enumerate(extras):
+                name = f"EXTRA{index}"
                 policy += f'(allow file-write* (subpath (param "{name}")))'
                 defines.append(name + "=" + str(path))
         if gitdir is not None:
@@ -143,6 +184,8 @@ def launch_profile(root, mode, *, platform=None):
                      "--dev-bind", "/dev/null", "/dev/null", "--remount-ro", "/dev")
         if mode == "workspace-write":
             arguments += ("--tmpfs", "/tmp", "--bind", str(root), str(root))
+            for path in extras:
+                arguments += ("--bind", str(path), str(path))
         if gitdir is not None:
             arguments += ("--bind", str(gitdir), str(gitdir))
         arguments += ("--chdir", str(root), "--", BASH, "--noprofile", "--norc")
@@ -192,9 +235,10 @@ async def stop_process_group(process):
 
 
 class Sandbox:
-    def __init__(self, workspace, permission_mode):
+    def __init__(self, workspace, permission_mode, extra_writable_dirs=()):
         validate_mode(permission_mode)
         self.permission_mode = permission_mode
+        self.extra_writable_dirs = freeze_extra_writable_dirs(extra_writable_dirs)
         self.root = None
         if workspace is not None:
             try:
@@ -214,7 +258,8 @@ class Sandbox:
             raise ApplicationError("shell_workspace_required")
         async with self._probe_lock:
             if mode not in self._profiles:
-                profile = launch_profile(self.root, mode)
+                profile = launch_profile(
+                    self.root, mode, extra_writable_dirs=self.extra_writable_dirs)
                 await self._probe(profile)
                 self._profiles[mode] = profile
             return self._profiles[mode]

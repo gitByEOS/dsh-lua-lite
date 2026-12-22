@@ -1,7 +1,7 @@
 # 验收契约：权限三态与预设
 
 > 功能描述来源：[权限](../../docs/features/permission.md)
-> 设计方案来源：[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)
+> 设计方案来源：[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)
 > 每个测试主锚点只绑定一个AC；配置及平台边界以功能和设计为准，契约只维护验证映射。
 
 ## 执行方式与门禁
@@ -27,6 +27,10 @@
 | AC-PM-013 | F-PM-004 | 链接工作区在 `workspace-write` 额外绑定仓库 `.git`，`read-only` 不绑定。符号链接不授权 | 单元：构造 `gitdir:` 文件和符号链接，核对 Seatbelt 与 bwrap 参数 | `tests/unit/test_sandbox.py` | `test_ac_pm_013_linked_worktree_git_directory_is_writable_only_in_workspace_write` |
 | AC-PM-014 | F-PM-005 | `workspace-write` 能在 `/tmp` 实路径和每用户临时目录各新建一个文件，`read-only` 两处都不能 | 本机真实 Bash：两档分别写入这两处，再核对文件是否出现 | `tests/unit/test_sandbox.py` | `test_ac_pm_014` |
 | AC-PM-015 | F-PM-005 | Linux `workspace-write` 的参数包含容器内 `--tmpfs /tmp`，且不绑定宿主临时目录。`read-only` 没有这块临时文件系统 | 单元：核对 bwrap 参数，不启动 bwrap | `tests/unit/test_sandbox.py` | `test_ac_pm_015` |
+| AC-PM-016 | F-PM-006 | `workspace-write` 带两个额外目录时，Bash 能在这两处新建文件，未点名的根外目录不能写 | 本机真实 Bash：写入两个额外目录和一处未点名目录 | `tests/unit/test_sandbox.py` | `test_ac_pm_016` |
+| AC-PM-017 | F-PM-006 | `read-only` 即使带了额外目录，也不能在该目录新建文件 | 本机真实 Bash：只读档写入额外目录 | `tests/unit/test_sandbox.py` | `test_ac_pm_017` |
+| AC-PM-018 | F-PM-006 | 额外目录缺失、是文件或是符号链接时，打开应用前拒绝 | 单元：三类非法路径分别构造 Sandbox | `tests/unit/test_sandbox.py` | `test_ac_pm_018` |
+| AC-PM-019 | F-PM-006 | Linux `workspace-write` 绑定额外目录，`read-only` 不绑定 | 单元：核对 bwrap 参数，不启动 bwrap | `tests/unit/test_sandbox.py` | `test_ac_pm_019` |
 
 旧002拆出007，003拆出008，004拆出009–010，005拆出011–012；旧编号保留原结果域，不复用或删除。父子创建与恢复仅引用[子代理契约](subagents_contract.md)中的本轮新增映射，旧历史节点不在本轮整改范围。
 
@@ -51,5 +55,7 @@
 | 2026-12-02 | AC-PM-011 | 通过 | 非可编辑wheel；`test_ac_pm_011` 全部参数PASSED，0 skip |
 | 2026-12-02 | AC-PM-012 | 通过 | 非可编辑wheel与发布CLI；`test_ac_pm_012` PASSED，0 skip |
 | 2026-12-15 | AC-PM-014、AC-PM-015 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_sandbox.py -q` 11 通过。darwin 真实 Bash：`workspace-write` 写入 `/private/tmp` 与 `/var/folders/.../T`，`read-only` 两处都不出现文件。Linux 只核对参数：可写档有 `--tmpfs /tmp`，不绑定宿主临时目录；只读档没有这块临时文件系统。未重跑安装包，Linux bwrap 无实机 |
+| 2026-12-22 | AC-PM-016–019 | 通过 | 官方 PM 锚点 19/19。可编辑环境 `pytest tests/unit/test_sandbox.py tests/unit/test_chat_web.py` 30 通过。darwin 真实 Bash：可写档写入两个额外目录，未点名的家目录路径不能写；只读档带额外目录仍不能写。非法路径打开前拒绝。Linux 只核对 bwrap 绑定参数。未重跑安装包，Linux bwrap 无实机 |
+| 2026-12-22 | AC-PM-016–019 | 通过 | 字段改为 `extra_writable_dirs` 后重跑同一组测试，30 通过。未重跑安装包 |
 
 此前跨模块61场景及完整475项／172子测试的运行事实保留在原日志，不代替上表。Linux bwrap 没有实机证据，仍是独立环境阻塞，不可由 macOS 或参数单测替代。

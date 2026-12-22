@@ -26,7 +26,7 @@
 | 启动与通知 | [tool-subagent](../../../deepseek-harness/packages/subagent/tool-subagent/src/index.ts)、[manager通知](../../../deepseek-harness/packages/subagent/subagent/src/manager.ts) | 原调用返回activation/name，最终答案另经父收件箱；旧等待式规划退役 |
 | 树与执行期 | [SubagentActivation](../../../deepseek-harness/packages/subagent/subagent/src/types.ts)、[ActivationPool](../../../deepseek-harness/packages/subagent/subagent/src/activation.ts) | 树绑定精确根Agent；turn与activation分开，启动／收尾计活跃容量，默认8；首版深度固定1为范围收窄 |
 | 结果等待 | [SDK wait](../../../deepseek-harness/packages/sdk/server/src/server.ts) | 父可正常结束一轮，通知可唤醒后续轮；请求树wait检查子及通知后再验稳定，不让父tool批次等子答案 |
-| 权限及平台 | [child-agent策略](../../../deepseek-harness/packages/subagent/subagent/src/child-agent.ts) | 复用权限插件与子装配；本地两档文件边界、Lua隔离worker为有意不同，不加grant表或Shell权限档 |
+| 权限及平台 | [child-agent策略](../../../deepseek-harness/packages/subagent/subagent/src/child-agent.ts)、[additionalWritableRoots](../../../deepseek-harness/packages/sandbox/sandbox/src/roots.ts) | 复用权限插件与子装配。可写档接受启动时点名的额外目录数组，工作区根仍只有一个。不加会话级 grant 表或 Shell 权限档。文件工具仍只走工作区相对路径 |
 | 额外预算 | 本次核对subagent／agent-loop模块未见同口径全树请求次数准入 | 不将累计16、在途4、64KiB子答案、5秒收尾固化默认；未来策略另立验收 |
 
 本地spawn异步路径已做动态发布入口对照：上游隔离构建sdk-minimal加正常patch装配subagent／spawn／tool，SDK首轮返回后显式session/wait；本地安装CLI。相同回环任务均4次模型请求，父先得启动回执、子屏障后放行，最终final-answer010且退出0。原始stdout与请求在`/var/folders/tk/v9rhdgr9509_1xpsntfggzq80000gn/T/dsh-lua-task010-mindrg1j`；不代表恢复、远程、完整权限或全部生命周期等价，不推进首版发布水位。TASK-009普通工具完成顺序事件与上游模型顺序提交差异保持已验收现状。

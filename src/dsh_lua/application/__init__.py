@@ -18,7 +18,7 @@ from dsh_lua.application.trace import sample_clock
 from dsh_lua.bootstrap import EmbeddedRuntime, check_text
 from dsh_lua.host.image_input import ImageBudget, validate_images
 from dsh_lua.host.tool_process import ToolProcesses
-from dsh_lua.host.sandbox import MODES
+from dsh_lua.host.sandbox import MODES, freeze_extra_writable_dirs
 from dsh_lua.host.shell_process import ShellProcesses
 from dsh_lua.host.project_store import ProjectStore
 
@@ -65,7 +65,8 @@ class Application:
         self._permission_mode = spec.permission_mode
         self._approval_policy = spec.approval_policy
         self._background = BackgroundTasks()
-        self._shells = ShellProcesses(spec.workspace, spec.permission_mode)
+        self._shells = ShellProcesses(
+            spec.workspace, spec.permission_mode, spec.extra_writable_dirs)
         self._resource_changes = {}
         self._model_slots = asyncio.Semaphore(spec.max_parallel_model_calls)
         self._trees = TreeTasks()
@@ -760,7 +761,8 @@ async def open_application(spec: ApplicationSpec):
             workspace = Path(spec.workspace).expanduser().resolve(strict=True)
         except (OSError, ValueError, TypeError, RuntimeError) as error:
             raise ApplicationError("invalid_workspace") from error
-    spec = replace(spec, workspace=workspace)
+    spec = replace(spec, workspace=workspace,
+                   extra_writable_dirs=freeze_extra_writable_dirs(spec.extra_writable_dirs))
     tools = ToolProcesses(workspace, spec.permission_mode,
                           max_parallel_tool_calls=parallel, tool_modules=spec.tool_modules)
     if spec.max_parallel_capability_calls is not None:

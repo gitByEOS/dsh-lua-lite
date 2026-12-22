@@ -194,3 +194,113 @@ def test_ac_pm_015(tmp_path, monkeypatch):
     binds = [writable.arguments[index:index + 3] for index, item in enumerate(writable.arguments) if item == "--bind"]
     assert ("--bind", str(root), str(root)) in binds
     assert all(item[1] != host_temp for item in binds)
+
+
+def _home_sandbox(name):
+    base = Path.home() / f".dsh-lua-{name}-{os.getpid()}"
+    if base.exists():
+        for path in sorted(base.rglob("*"), reverse=True):
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.is_dir():
+                path.rmdir()
+        base.rmdir()
+    base.mkdir()
+    return base
+
+
+def _drop_home_sandbox(base):
+    for path in sorted(base.rglob("*"), reverse=True):
+        if path.is_symlink() or path.is_file():
+            path.unlink(missing_ok=True)
+        elif path.is_dir():
+            path.rmdir()
+    base.rmdir()
+
+
+def test_ac_pm_016(tmp_path):
+    base = _home_sandbox("pm-016")
+    workspace = tmp_path / "workspace"
+    first = base / "first"
+    second = base / "second"
+    other = base / "other"
+    workspace.mkdir()
+    for path in (first, second, other):
+        path.mkdir()
+    targets = (first / "one", second / "two", other / "three")
+
+    async def scenario():
+        shells = ShellProcesses(workspace, "workspace-write", (first, second))
+        try:
+            assert (await shells.prepare("workspace-write"))["state"] == "available"
+            for index, path in enumerate(targets):
+                result = await shells.execute(
+                    "owner", f"extra-{index}", f"printf changed > {shlex.quote(str(path))}",
+                    "workspace-write", 2000, ignore_output)
+                allowed = index < 2
+                assert (result["exit_code"] == 0) is allowed
+                assert path.exists() is allowed
+        finally:
+            await shells.aclose()
+            _drop_home_sandbox(base)
+
+    asyncio.run(scenario())
+
+
+def test_ac_pm_017(tmp_path):
+    base = _home_sandbox("pm-017")
+    workspace = tmp_path / "workspace"
+    extra = base / "extra"
+    workspace.mkdir()
+    extra.mkdir()
+    target = extra / "denied"
+
+    async def scenario():
+        shells = ShellProcesses(workspace, "read-only", (extra,))
+        try:
+            assert (await shells.prepare("read-only"))["state"] == "available"
+            result = await shells.execute(
+                "owner", "extra", f"printf changed > {shlex.quote(str(target))}",
+                "read-only", 2000, ignore_output)
+            assert result["exit_code"] != 0
+            assert not target.exists()
+        finally:
+            await shells.aclose()
+            _drop_home_sandbox(base)
+
+    asyncio.run(scenario())
+
+
+def test_ac_pm_018(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    missing = tmp_path / "missing"
+    plain = tmp_path / "plain"
+    plain.write_text("file", encoding="utf-8")
+    linked = tmp_path / "linked"
+    real = tmp_path / "real"
+    real.mkdir()
+    linked.symlink_to(real, target_is_directory=True)
+    for path in (missing, plain, linked):
+        with pytest.raises(ApplicationError, match="invalid_writable_root"):
+            Sandbox(workspace, "workspace-write", (path,))
+
+
+def test_ac_pm_019(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/bwrap")
+    root = tmp_path / "workspace"
+    extra = tmp_path / "extra"
+    root.mkdir()
+    extra.mkdir()
+    writable = sandbox.launch_profile(
+        root.resolve(), "workspace-write", platform="linux",
+        extra_writable_dirs=(extra.resolve(),))
+    read_only = sandbox.launch_profile(
+        root.resolve(), "read-only", platform="linux",
+        extra_writable_dirs=(extra.resolve(),))
+    writable_binds = [writable.arguments[index:index + 3]
+                      for index, item in enumerate(writable.arguments) if item == "--bind"]
+    read_only_binds = [read_only.arguments[index:index + 3]
+                       for index, item in enumerate(read_only.arguments) if item == "--bind"]
+    assert ("--bind", str(extra.resolve()), str(extra.resolve())) in writable_binds
+    assert ("--bind", str(extra.resolve()), str(extra.resolve())) not in read_only_binds
