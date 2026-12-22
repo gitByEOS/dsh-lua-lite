@@ -68,6 +68,8 @@ def test_ac_sb_002(tmp_path):
         }''')
         assert page.locator("#one .turn").count() == 2
         assert page.locator("#one .turn-answer").all_text_contents() == ["回答一", "回答二"]
+        assert page.locator("#one .user").first.evaluate("node => getComputedStyle(node).borderRadius") == '8px'
+        assert page.locator("#one .editor").evaluate("node => getComputedStyle(node).borderRadius") == '8px'
         page.evaluate('''() => {
           view.update(snapshot([...replayEvents.slice(0,3), {...replayEvents[3],text:'修订三',revision:3}], 'session', true));
           view.update(snapshot([...replayEvents.slice(0,3), {...replayEvents[3],text:'过期二',revision:2}], 'session', true));
@@ -136,7 +138,8 @@ def test_ac_sb_003(tmp_path):
         assert page.locator('#one button', has_text="回答").is_enabled()
         page.locator('#one button', has_text="回答").click()
         page.wait_for_function("answers.length === 2")
-        assert "已回答" in page.locator('#one').inner_text()
+        assert "选择" in page.locator('#one .card.settled').inner_text()
+        assert "确定" in page.locator('#one .card.settled').inner_text()
         assert "写入 /workspace/file" in page.locator('#one').inner_text()
         page.get_by_role("button", name="允许", exact=True).first.click()
         page.wait_for_function("decisions.length === 1")
@@ -256,6 +259,80 @@ def test_example_host_stops_polling(tmp_path):
         page.wait_for_timeout(100)
         assert page.evaluate('requests === stoppedAt')
         assert page.locator('#two').inner_html() == ''
+
+
+def test_ac_sb_005(tmp_path):
+    with browser_page(tmp_path) as page:
+        page.evaluate('''() => {
+          window.view = Sidebar.mount(document.querySelector('#one'), {
+            onSay: async () => ({ok:true}),
+            onAnswer: async () => ({ok:true}),
+          });
+          window.askEvents = [
+            event('u','user','t',{text:'改等级'}),
+            event('tool','tool','t',{call_id:'c1', name:'bash', display:'grep scratcher', phase:'tool_result'}),
+            event('q','question','t',{request_id:'q', questions:[
+              {id:'q1', prompt:'选哪档', multiple:false, options:[{id:'all', label:'两档都改'}]},
+            ]}),
+          ];
+          view.update(snapshot(askEvents, 'session', true));
+        }''')
+        assert page.locator('#one .turn-process .card').count() == 1
+        assert page.locator('#one .turn > .card').count() == 0
+        page.locator('#one .turn-fold').click()
+        assert page.locator('#one .card').is_visible()
+        assert not page.locator('#one .process').is_visible()
+        page.locator('#one .turn-fold').click()
+        page.locator('#one input[type="radio"]').check()
+        page.locator('#one button', has_text="回答").click()
+        page.wait_for_function("document.querySelector('#one .card.settled')")
+        assert page.locator('#one .card.settled').inner_text() == '选哪档\n两档都改'
+        assert page.locator('#one .card input').count() == 0
+        assert page.locator('#one .card button').count() == 0
+        page.evaluate('''() => {
+          view.update(snapshot([...askEvents, event('a','draft','t',{text:'改完了'})], 'session', false));
+        }''')
+        assert page.locator('#one .turn').evaluate("node => node.classList.contains('collapsed')")
+        assert not page.locator('#one .card.settled').is_visible()
+        page.locator('#one .turn-fold').click()
+        assert page.locator('#one .card.settled').is_visible()
+        assert page.locator('#one .card.settled').inner_text() == '选哪档\n两档都改'
+        page.evaluate('''() => {
+          view.unmount();
+          window.view = Sidebar.mount(document.querySelector('#one'), {onSay: async () => ({ok:true})});
+          view.update(snapshot([
+            event('u','user','t',{text:'改等级'}),
+            event('q','question','t',{request_id:'q', state:'answered', answers:{q1:'all'}, questions:[
+              {id:'q1', prompt:'选哪档', multiple:false, options:[{id:'all', label:'两档都改'}]},
+            ]}),
+            event('a','draft','t',{text:'改完了'}),
+          ]));
+        }''')
+        assert page.locator('#one .turn-fold').is_visible()
+        assert page.locator('#one .turn').evaluate("node => node.classList.contains('collapsed')")
+        assert not page.locator('#one .card.settled').is_visible()
+        page.locator('#one .turn-fold').click()
+        assert page.locator('#one .card.settled').inner_text() == '选哪档\n两档都改'
+        assert page.locator('#one .card.settled').evaluate("node => getComputedStyle(node).borderRadius") == '8px'
+
+
+def test_ac_sb_008(tmp_path):
+    with browser_page(tmp_path) as page:
+        page.evaluate('''() => {
+          window.view = Sidebar.mount(document.querySelector('#one'), {onSay: async () => ({ok:true})});
+          view.update(snapshot([
+            event('u','user','t',{text:'读文件'}),
+            event('r1','tool','t',{call_id:'c1', name:'read_file', display:'src/Scratcher.lua', phase:'tool_started'}),
+            event('r2','tool','t',{call_id:'c2', name:'read_file', display:'src/User.lua:1-20', phase:'tool_result'}),
+            event('r3','tool','t',{call_id:'c3', name:'read_file', display:'src/missing.lua', phase:'tool_result'}),
+          ], 'session', true));
+        }''')
+        lines = page.locator('#one .turn-process .process').all_text_contents()
+        assert lines == [
+            '正在读取 Scratcher.lua',
+            '已读取 User.lua:1-20',
+            '已读取 missing.lua',
+        ]
 
 
 def test_ac_sb_007(tmp_path):

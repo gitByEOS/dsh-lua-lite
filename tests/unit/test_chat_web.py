@@ -509,6 +509,62 @@ def test_ac_cw_014(tmp_path):
     asyncio.run(run())
 
 
+def test_ac_cw_015(tmp_path):
+    async def model(request):
+        tools = [item for item in request.get("messages") or [] if item.get("role") == "tool"]
+        users = [item for item in request.get("messages") or [] if item.get("role") == "user"]
+        if len(users) > 1:
+            yield "续上了"
+            return
+        if tools:
+            yield "收到回答"
+            return
+        yield {"kind": "tool_calls", "calls": [{
+            "id": "ask-1", "name": "ask_user",
+            "arguments": {"questions": [{"id": "pick", "prompt": "选哪个", "options": [
+                {"id": "a", "label": "甲"}, {"id": "b", "label": "乙"},
+            ]}]},
+        }]}
+
+    async def run():
+        desk = await _open(tmp_path, model)
+        try:
+            first = await desk.say("先问", None)
+            request_id = None
+            for _ in range(200):
+                pending = [item for item in desk.events if item["kind"] == "question"]
+                if pending:
+                    request_id = pending[0]["request_id"]
+                    break
+                await asyncio.sleep(0.02)
+            assert request_id
+            assert (await desk.answer(request_id, {"pick": "a"}))["accepted"] is True
+            await _idle(desk)
+            settled = []
+            for _ in range(200):
+                settled = [item for item in desk.snapshot()["events"] if item["kind"] == "question"]
+                if settled and settled[0].get("answers") == {"pick": "a"}:
+                    break
+                await asyncio.sleep(0.02)
+            assert len(settled) == 1 and settled[0]["answers"] == {"pick": "a"}
+            await desk.say("继续", first["session_id"])
+            for _ in range(200):
+                live = [item for item in desk.events if item["kind"] == "question" and item.get("state") != "answered"]
+                if live:
+                    raise AssertionError("续聊又带回了未结算提问")
+                if not desk.running:
+                    break
+                await asyncio.sleep(0.02)
+            await _idle(desk)
+            history = [item for item in desk.snapshot()["events"] if item["kind"] == "question"]
+            assert len(history) == 1 and history[0]["answers"] == {"pick": "a"}
+            assert any(item["kind"] == "draft" and "续上了" in item["text"] for item in desk.snapshot()["events"])
+        finally:
+            await desk._stack.__aexit__(None, None, None)
+
+    asyncio.run(run())
+
+
 def test_ac_cw_016(tmp_path):
     args = web._parser().parse_args(["--workspace", "/tmp"])
     assert args.effort == "high"

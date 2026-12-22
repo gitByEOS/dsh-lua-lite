@@ -55,10 +55,11 @@
   background: var(--sidebar-surface, #2c2c2e);
   padding: 8px 10px;
   max-width: 92%;
+  border-radius: 8px;
 }
 
 .dsh-sidebar .process { color: var(--sidebar-muted, #adb2b8); font-size: 13px; padding: 2px 0; }
-.dsh-sidebar .card { border: 1px solid var(--sidebar-border, rgba(255, 255, 255, 0.12)); padding: 8px; }
+.dsh-sidebar .card { border: 1px solid var(--sidebar-border, rgba(255, 255, 255, 0.12)); padding: 8px; border-radius: 8px; }
 .dsh-sidebar .card .row { display: flex; gap: 8px; margin-top: 8px; }
 .dsh-sidebar .card label { display: block; margin-top: 6px; }
 .dsh-sidebar .card input[type="text"] {
@@ -87,6 +88,12 @@
 
 .dsh-sidebar .turn { display: flex; flex-direction: column; gap: 8px; }
 .dsh-sidebar .turn.collapsed .turn-process { display: none; }
+.dsh-sidebar .turn.collapsed .turn-process:has(.card:not(.settled)) { display: block; }
+.dsh-sidebar .turn.collapsed .turn-process:has(.card:not(.settled)) > :not(.card:not(.settled)) { display: none; }
+.dsh-sidebar .card.settled .answer {
+  color: var(--sidebar-muted, #adb2b8);
+  margin-top: 4px;
+}
 .dsh-sidebar .turn-fold {
   align-self: flex-start;
   color: var(--sidebar-muted, #adb2b8);
@@ -194,6 +201,7 @@
   flex-direction: column;
   background: var(--sidebar-surface, #2c2c2e);
   border: 1px solid var(--sidebar-border, rgba(255, 255, 255, 0.12));
+  border-radius: 8px;
 }
 .dsh-sidebar .editor:focus-within { border-color: var(--sidebar-accent, #7aaaff); }
 .dsh-sidebar .shots { display: flex; gap: 8px; padding: 8px 8px 0; }

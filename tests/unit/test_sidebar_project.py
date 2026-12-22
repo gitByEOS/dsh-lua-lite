@@ -57,6 +57,23 @@ def test_export_contains_every_module(tmp_path):
     assert 'from "./contract.js"' in (tmp_path / "sidebar.js").read_text()
 
 
+def test_ac_sb_006():
+    started = project_event(frame("tool_started", call_id="c1", name="read_file", display="src/Scratcher.lua"))
+    assert started["display"] == "src/Scratcher.lua"
+    done = project_event(frame("tool_result", 2, call_id="c1", name="read_file", display="src/Scratcher.lua", result={
+        "state": "succeeded", "value": {"text": "a\nb\nc\n"},
+    }))
+    assert done["display"] == "src/Scratcher.lua:1-3"
+    failed = project_event(frame("tool_result", 3, call_id="c2", name="read_file", display="src/missing.lua", result={
+        "state": "failed",
+    }))
+    assert failed["display"] == "src/missing.lua"
+    skill = project_event(frame("tool_result", 4, call_id="c3", name="read_skill", display="theme-dev/SKILL.md", result={
+        "state": "succeeded", "value": {"text": "one"},
+    }))
+    assert skill["display"] == "theme-dev/SKILL.md:1-1"
+
+
 def test_tool_result_counts_patch_lines():
     event = project_event(frame("tool_result", **{
         "call_id": "c1",
@@ -84,3 +101,27 @@ def test_history_drops_questions_and_approvals():
         frame("assistant", 4, text="好"),
     ])
     assert [item["kind"] for item in events] == ["user", "draft"]
+
+
+def test_ac_sb_009():
+    events = project_session_events([
+        frame("input", text="你好"),
+        frame("question_requested", 2, request_id="q", questions=[
+            {"id": "pick", "prompt": "选哪个", "options": [{"id": "a", "label": "甲"}]},
+        ]),
+        frame("question_resolved", 3, request_id="q", state="answered", answers={"pick": "a"}),
+        frame("approval_requested", 4, request_id="a", operation="bash"),
+        frame("approval_resolved", 5, request_id="a", decision="allow"),
+        frame("question_requested", 6, request_id="open", questions=[
+            {"id": "later", "prompt": "还问吗", "options": [{"id": "n", "label": "不问"}]},
+        ]),
+        frame("assistant", 7, text="好"),
+    ])
+    assert [item["kind"] for item in events] == ["user", "question", "approval", "draft"]
+    assert events[1]["state"] == "answered"
+    assert events[1]["answers"] == {"pick": "a"}
+    assert events[1]["id"] == project_event(frame("question_requested", 2, request_id="q", questions=[
+        {"id": "pick", "prompt": "选哪个", "options": [{"id": "a", "label": "甲"}]},
+    ]))["id"]
+    assert events[2]["decision"] == "allow"
+    assert events[2]["id"] == project_event(frame("approval_requested", 4, request_id="a", operation="bash"))["id"]

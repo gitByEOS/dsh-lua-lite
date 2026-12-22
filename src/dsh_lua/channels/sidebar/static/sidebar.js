@@ -273,13 +273,19 @@ export const Sidebar = {
     let staged = []
     const images = []
 
+    function settleCard(card, nodes) {
+      card.classList.add("settled")
+      card.replaceChildren(...nodes)
+    }
+
     function sealTurn() {
       if (!turn) return
       if (turn.raw) {
         paintMarkdown(turn.answer, turn.raw, false)
         turn.answer.hidden = false
       }
-      if (Number(turn.section.dataset.steps) > 0) {
+      const pending = turn.section.querySelector(".card:not(.settled)")
+      if (!pending && Number(turn.section.dataset.steps) > 0) {
         turn.section.classList.add("collapsed")
         turn.fold.hidden = false
         labelFold(turn.section)
@@ -369,7 +375,42 @@ export const Sidebar = {
 
     function placeCard(card, item) {
       const current = ensureTurn(item.turn_id)
-      current.section.insertBefore(card, current.answer)
+      current.process.append(card)
+      current.section.dataset.steps = String(Number(current.section.dataset.steps) + 1)
+      current.fold.hidden = false
+      labelFold(current.section)
+    }
+
+    function optionLabel(question, value) {
+      const option = (question.options || []).find((item) => item.id === value)
+      return option ? option.label : value
+    }
+
+    function answerText(question, value) {
+      if (Array.isArray(value)) return value.map((id) => optionLabel(question, id)).join("、")
+      return optionLabel(question, value)
+    }
+
+    function settleQuestion(card, item, answers) {
+      const nodes = []
+      for (const question of item.questions || []) {
+        const prompt = document.createElement("div")
+        prompt.textContent = question.prompt
+        const answer = document.createElement("div")
+        answer.className = "answer"
+        answer.textContent = answerText(question, answers[question.id])
+        nodes.push(prompt, answer)
+      }
+      settleCard(card, nodes)
+    }
+
+    function settleApproval(card, operation, decision) {
+      const prompt = document.createElement("div")
+      prompt.textContent = operation
+      const answer = document.createElement("div")
+      answer.className = "answer"
+      answer.textContent = decision
+      settleCard(card, [prompt, answer])
     }
 
     function questionBlock(item, question) {
@@ -397,9 +438,22 @@ export const Sidebar = {
       return block
     }
 
-    function renderQuestion(item) {
+    function renderSettledQuestion(item) {
       const card = document.createElement("div")
       card.className = "card"
+      card.dataset.kind = "question"
+      card.dataset.request = item.request_id
+      if (item.state === "answered") settleQuestion(card, item, item.answers)
+      else settleQuestion(card, item, Object.fromEntries((item.questions || []).map((question) => [question.id, "未回答"])))
+      placeCard(card, item)
+    }
+
+    function renderQuestion(item) {
+      if (item.state === "answered" || item.state === "expired") return renderSettledQuestion(item)
+      const card = document.createElement("div")
+      card.className = "card"
+      card.dataset.kind = "question"
+      card.dataset.request = item.request_id
       for (const question of item.questions) card.append(questionBlock(item, question))
       const row = document.createElement("div")
       row.className = "row"
@@ -433,10 +487,10 @@ export const Sidebar = {
           answers[question.id] = text
         }
       }
-      await submitCard("onAnswer", [item.request_id, answers], row, "已回答", "回答失败，请重试")
+      await submitCard("onAnswer", [item.request_id, answers], row, (card) => settleQuestion(card, item, answers), "回答失败，请重试")
     }
 
-    async function submitCard(name, args, row, success, failure) {
+    async function submitCard(name, args, row, settle, failure) {
       if (row.dataset.pending === "true") return
       row.dataset.pending = "true"
       const buttons = [...row.querySelectorAll("button")]
@@ -444,7 +498,7 @@ export const Sidebar = {
       const result = await invoke(name, args, failure)
       if (!result) return
       row.dataset.pending = "false"
-      if (result.ok) row.replaceChildren(success)
+      if (result.ok) settle(row.parentElement)
       else {
         buttons.forEach((button) => { button.disabled = false })
         let message = row.querySelector(".action-error")
@@ -456,9 +510,18 @@ export const Sidebar = {
     function renderApproval(item) {
       const card = document.createElement("div")
       card.className = "card"
-      const operation = document.createElement("div")
-      operation.textContent = item.operation || "请求执行操作"
-      card.append(operation)
+      card.dataset.kind = "approval"
+      card.dataset.request = item.request_id
+      const operation = item.operation || "请求执行操作"
+      if (item.decision) {
+        const label = { allow: "已允许", deny: "已拒绝", cancelled: "已取消" }[item.decision]
+        settleApproval(card, operation, label)
+        placeCard(card, item)
+        return
+      }
+      const line = document.createElement("div")
+      line.textContent = operation
+      card.append(line)
       const row = document.createElement("div")
       row.className = "row"
       for (const [decision, label] of [["allow", "允许"], ["deny", "拒绝"]]) {
@@ -467,7 +530,9 @@ export const Sidebar = {
         button.textContent = label
         button.disabled = !actions.onDecide
         listen(button, "click", () => submitCard(
-          "onDecide", [item.request_id, decision], row, decision === "allow" ? "已允许" : "已拒绝", "未能提交，请重试",
+          "onDecide", [item.request_id, decision], row,
+          (card) => settleApproval(card, item.operation || "请求执行操作", decision === "allow" ? "已允许" : "已拒绝"),
+          "未能提交，请重试",
         ))
         row.append(button)
       }
@@ -477,6 +542,24 @@ export const Sidebar = {
 
     function render(item) {
       const previous = seen.get(item.id)
+      if (previous && item.kind === "question" && item.state) {
+        const card = log.querySelector(`.card[data-request="${CSS.escape(item.request_id)}"]`)
+        if (card && !card.classList.contains("settled")) {
+          if (item.state === "answered") settleQuestion(card, item, item.answers)
+          else settleQuestion(card, item, Object.fromEntries((item.questions || []).map((question) => [question.id, "未回答"])))
+        }
+        seen.set(item.id, { text: item.text, revision: item.revision })
+        return
+      }
+      if (previous && item.kind === "approval" && item.decision) {
+        const card = log.querySelector(`.card[data-request="${CSS.escape(item.request_id)}"]`)
+        if (card && !card.classList.contains("settled")) {
+          const label = { allow: "已允许", deny: "已拒绝", cancelled: "已取消" }[item.decision]
+          settleApproval(card, item.operation || "请求执行操作", label)
+        }
+        seen.set(item.id, { text: item.text, revision: item.revision })
+        return
+      }
       if (previous && item.kind !== "draft") return
       if (previous && item.revision !== undefined && previous.revision >= item.revision) return
       if (previous && previous.text === item.text

@@ -21,6 +21,8 @@ class SidebarEvent(TypedDict):
     request_id: NotRequired[str]
     operation: NotRequired[str]
     questions: NotRequired[list[dict]]
+    answers: NotRequired[dict]
+    decision: NotRequired[str]
     state: NotRequired[str]
     code: NotRequired[str | None]
 

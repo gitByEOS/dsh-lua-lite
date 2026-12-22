@@ -24,6 +24,16 @@ function validateQuestions(questions) {
   }
 }
 
+function validateAnswers(answers, questions) {
+  if (!answers || typeof answers !== "object" || Array.isArray(answers)) throw new TypeError("侧栏答案无效")
+  for (const question of questions) {
+    const value = answers[question.id]
+    if (typeof value === "string" && value) continue
+    if (Array.isArray(value) && value.length && value.every((item) => typeof item === "string" && item)) continue
+    throw new TypeError("侧栏答案无效")
+  }
+}
+
 function validateEvent(item) {
   requireText(item?.id, "侧栏事件缺少身份")
   requireText(item.turn_id, "侧栏事件缺少轮次身份")
@@ -32,7 +42,14 @@ function validateEvent(item) {
   if (item.revision !== undefined && (!Number.isInteger(item.revision) || item.revision < 1)) throw new TypeError("侧栏修订必须是正整数")
   if (["question", "approval"].includes(item.kind)) requireText(item.request_id, "侧栏请求缺少身份")
   if (item.kind === "question") validateQuestions(item.questions)
+  if (item.kind === "question" && item.state !== undefined && !["answered", "expired"].includes(item.state)) {
+    throw new TypeError("侧栏提问状态无效")
+  }
+  if (item.kind === "question" && item.state === "answered") validateAnswers(item.answers, item.questions)
   if (item.kind === "approval") requireText(item.operation, "侧栏审批缺少操作内容")
+  if (item.kind === "approval" && item.decision !== undefined && !["allow", "deny", "cancelled"].includes(item.decision)) {
+    throw new TypeError("侧栏审批决定无效")
+  }
   if (item.kind === "tool") {
     requireText(item.call_id, "侧栏工具缺少调用身份")
     if (!["tool_started", "tool_queued", "tool_result"].includes(item.phase)) throw new TypeError("侧栏工具阶段无效")

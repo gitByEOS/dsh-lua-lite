@@ -23,14 +23,34 @@ def _diff_stat(patch):
     return added, removed
 
 
+def _line_span(text):
+    if not isinstance(text, str) or text == "":
+        return None
+    lines = text.count("\n") + (0 if text.endswith("\n") else 1)
+    return f"1-{lines}"
+
+
+def _read_display(name, display, frame, phase):
+    if name not in ("read_file", "read_skill") or phase != "tool_result" or not display:
+        return display
+    result = frame.get("result")
+    if not isinstance(result, dict) or result.get("state") != "succeeded":
+        return display
+    value = result.get("value")
+    span = _line_span(value.get("text") if isinstance(value, dict) else None)
+    return f"{display}:{span}" if span else display
+
+
 def _tool(frame, phase):
     display = frame.get("display")
+    name = frame.get("name") if isinstance(frame.get("name"), str) else "工具"
+    display = display if isinstance(display, str) else ""
     item = {
         "kind": "tool",
         "phase": phase,
         "call_id": frame.get("call_id"),
-        "name": frame.get("name") if isinstance(frame.get("name"), str) else "工具",
-        "display": display if isinstance(display, str) else "",
+        "name": name,
+        "display": _read_display(name, display, frame, phase),
     }
     stat = _diff_stat(frame.get("patch"))
     if stat:
@@ -100,10 +120,50 @@ def project_event(frame):
     return item
 
 
+def _answered_question(asked, frame):
+    if frame.get("state") == "answered" and isinstance(frame.get("answers"), dict):
+        return {**asked, "state": "answered", "answers": frame["answers"]}
+    if frame.get("state") == "expired":
+        return {**asked, "state": "expired"}
+    return None
+
+
+def _resolved_approval(asked, frame):
+    decision = frame.get("decision")
+    if decision not in {"allow", "deny", "cancelled"}:
+        return None
+    return {**asked, "decision": decision}
+
+
 def project_session_events(events):
-    """铺回一段历史。提问和批准不重放。"""
+    """铺回一段历史。未结算的提问和审批不重放，已结算的留下题目和答案。"""
     projected = []
+    questions = {}
+    approvals = {}
     for frame in events:
+        kind = frame.get("kind") if isinstance(frame, dict) else None
+        if kind == "question_requested":
+            item = project_event(frame)
+            if item:
+                questions[item["request_id"]] = item
+            continue
+        if kind == "question_resolved":
+            asked = questions.pop(frame.get("request_id"), None)
+            settled = _answered_question(asked, frame) if asked else None
+            if settled:
+                projected.append(settled)
+            continue
+        if kind == "approval_requested":
+            item = project_event(frame)
+            if item:
+                approvals[item["request_id"]] = item
+            continue
+        if kind == "approval_resolved":
+            asked = approvals.pop(frame.get("request_id"), None)
+            settled = _resolved_approval(asked, frame) if asked else None
+            if settled:
+                projected.append(settled)
+            continue
         item = project_event(frame)
         if item and item["kind"] not in _SKIPPED:
             projected.append(item)

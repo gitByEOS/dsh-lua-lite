@@ -366,8 +366,12 @@ class Desk:
             return
         self._take_usage(frame)
         item = project_event(frame)
-        if item:
-            self._push(item)
+        if not item:
+            return
+        # 观察从会话开头重放。旧提问和审批不能再进当前快照
+        if item["kind"] in ("question", "approval") and item.get("turn_id") != self.turn_id:
+            return
+        self._push(item)
 
     async def sessions(self):
         try:
