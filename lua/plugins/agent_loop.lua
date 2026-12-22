@@ -256,7 +256,8 @@ return {
                 end
                 local rules = host.await("turn.user_rules")
                 local catalog = host.await("turn.skill_catalog")
-                local segments = { rules, team_text, catalog }
+                local instructions = host.await("turn.agent_instructions")
+                local segments = { rules, team_text, catalog, instructions }
                 local tools = host.array()
                 for _, descriptor in ipairs(registry:list(ctx)) do
                     if access(descriptor.name) then
