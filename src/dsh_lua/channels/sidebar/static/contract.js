@@ -44,7 +44,7 @@ export function validateSnapshot(snapshot) {
     || !(snapshot.session_id === null || typeof snapshot.session_id === "string" && snapshot.session_id)) {
     throw new TypeError("侧栏快照缺少会话、运行状态或事件列表")
   }
-  for (const name of ["workspace", "permission", "branch", "error"]) {
+  for (const name of ["workspace", "permission", "branch", "error", "model", "effort"]) {
     if (snapshot[name] != null && typeof snapshot[name] !== "string") throw new TypeError(`侧栏 ${name} 必须是文本`)
   }
   if (snapshot.changes != null) {
@@ -52,6 +52,12 @@ export function validateSnapshot(snapshot) {
     if (!Number.isInteger(added) || added < 0 || !Number.isInteger(deleted) || deleted < 0) {
       throw new TypeError("侧栏更改统计必须是非负整数")
     }
+  }
+  if (snapshot.max_context != null && (!Number.isInteger(snapshot.max_context) || snapshot.max_context < 1)) {
+    throw new TypeError("侧栏窗口必须是正整数")
+  }
+  if (snapshot.usage != null && (typeof snapshot.usage !== "object" || Array.isArray(snapshot.usage))) {
+    throw new TypeError("侧栏用量必须是对象")
   }
   const ids = new Set()
   for (const item of snapshot.events) {

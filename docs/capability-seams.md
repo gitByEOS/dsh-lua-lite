@@ -108,7 +108,7 @@ flowchart LR
 | 安装版 POSIX CLI | 已通过真实管道首帧、中断与写出超时的切片验收，未通过首版全量验收 |
 | [Agent工作台](features/agent-workbench.md) | `channels/agent_workbench`提供本机工作入口，标准库HTTP桥接已安装CLI，并用 `--reply-fd` 代答审批与提问。名单列出当前 home 里多个项目的根会话；顶栏只复述未结束的子会话、工具和待审。公开日志写满32MiB一段后封存并续写下一段，运行继续。不直接嵌入后端，不新增业务循环或远程App Server |
 | [可嵌入侧栏](features/sidebar.md) | `channels/sidebar`只投影公开事件和导出静态资源；浏览器接收完整快照与动作，不持有应用、HTTP或宿主截图实现。`examples/sidebar`自行装配Application和轮询，不打进安装包；跨项目静态接入见侧栏契约 |
-| [本机聊天网页](features/chat-web.md) | `channels/web`提供 `dsh-lua-web`。进程内打开 Application，页面挂载侧栏。名单只列当前工作区根会话。默认只读、只听本机；`--listen` 可改绑定地址。`--permission-mode` 可选只读、工作区可写和离开隔离。`workspace-write` 可用 `--extra-writable-dir` 重复点名额外可写目录。有 Git 头时工具条显示更改行数；点击提交后由当前会话提交，宿主不直接写 Git。不调用 CLI、TUI 或工作台，不提供远程 App Server |
+| [本机聊天网页](features/chat-web.md) | `channels/web`提供 `dsh-lua-web`。进程内打开 Application，页面挂载侧栏。名单只列当前工作区根会话。默认只读、只听本机；`--listen` 可改绑定地址。`--permission-mode` 可选只读、工作区可写和离开隔离。省略档位时按 `high` 启动。`workspace-write` 可用 `--extra-writable-dir` 重复点名额外可写目录。工具条显示当前模型、档位和上下文环；未声明窗口时读取网关公布的 `context_length`。有 Git 头时显示更改行数。点击提交后由当前会话提交，宿主不直接写 Git。不调用 CLI、TUI 或工作台，不提供远程 App Server |
 | [行为与耗时轨迹](designs/D-CL-002-time-trace.md) | 从会话事实投影步骤、文件目标、许可、结果和耗时，按 seq／调用 ID 核对；不含供应商首 token、历史存储或界面 |
 | [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码。用户附图与读图写入同一对象库，公开轨迹只有摘要 |
 | Lua 工具注册与执行 | 按服务域发现工具，模型按原调用顺序收到结果；默认 10 槽滚动并发、独立 64 调用预算与常驻 worker 已通过安装包切片验收 |

@@ -2,6 +2,7 @@
 
 import asyncio
 from http.client import HTTPConnection
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,10 +21,12 @@ def _args(workspace, home):
     ), home
 
 
-async def _open(tmp_path, model, overlay=None):
+async def _open(tmp_path, model, overlay=None, **fields):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     args, home = _args(workspace, tmp_path / "home")
+    for key, value in fields.items():
+        setattr(args, key, value)
     desk = await web.open_desk(args, model_transport=model, project_home_path=home, caller_overlay=overlay)
     return desk
 
@@ -504,3 +507,175 @@ def test_ac_cw_014(tmp_path):
             extra.rmdir()
 
     asyncio.run(run())
+
+
+def test_ac_cw_016(tmp_path):
+    args = web._parser().parse_args(["--workspace", "/tmp"])
+    assert args.effort == "high"
+    assert web.parse_model("fake[128k]") == ("fake", 128000)
+    script = (web.SIDEBAR / "sidebar.js").read_text(encoding="utf-8")
+    assert 'text === "extra high" || text === "xhigh" ? "xhigh"' in script
+    assert "Extra High" not in script
+    assert "changesLabel.textContent = \"更改\"" in script
+    assert 'commitText.textContent = "提交"' in script
+    assert "permissionLabel" in script and "branchText" in script
+
+    async def model(_request):
+        yield "好"
+
+    async def run():
+        desk = await _open(tmp_path, model)
+        try:
+            snap = desk.snapshot()
+            assert snap["model"] == "fake" and snap["effort"] == "high"
+        finally:
+            await desk._stack.__aexit__(None, None, None)
+        other = tmp_path / "xhigh"
+        other.mkdir()
+        desk = await _open(other, model, effort="xhigh")
+        try:
+            assert desk.snapshot()["effort"] == "xhigh"
+        finally:
+            await desk._stack.__aexit__(None, None, None)
+
+    asyncio.run(run())
+
+
+def test_ac_cw_017(tmp_path):
+    script = (web.SIDEBAR / "sidebar.js").read_text(encoding="utf-8")
+    css = (web.SIDEBAR / "sidebar.css").read_text(encoding="utf-8")
+    assert "input_tokens / max_context" in script or "used * 100 / maximum" in script
+    assert "已使用 ${fill.percent}% 上下文" in script
+    assert "${formatTokens(fill.used)} / ${formatTokens(fill.maximum)} token" in script
+    assert "缓存命中 ${hit}%" in script
+    assert "formatCacheHitPercent(usage.cache_read_input_tokens, usage.input_tokens, 1)" in script
+    assert "超限" in script
+    assert "Math.min(Math.round(used * 100 / maximum), 100)" in script
+    assert "model-percent" not in script
+    assert "context-tip" in script
+    assert ".context-tip" in css
+    assert "border-radius: 8px" in css
+
+    async def model(_request):
+        yield {"kind": "model_usage", "usage": {
+            "input_tokens": 25600, "output_tokens": 10, "total_tokens": 25610,
+            "input_includes_cache": True, "cache_read_input_tokens": 12800,
+        }}
+        yield "好"
+
+    async def run():
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        args, home = _args(workspace, tmp_path / "home")
+        args.model = "fake[128k]"
+        desk = await web.open_desk(args, model_transport=model, project_home_path=home)
+        try:
+            await desk.say("计量", None)
+            await _idle(desk)
+            snap = desk.snapshot()
+            assert snap["max_context"] == 128000
+            assert snap["usage"]["input_tokens"] == 25600
+            assert snap["usage"]["input_includes_cache"] is True
+            assert snap["usage"]["cache_read_input_tokens"] == 12800
+        finally:
+            await desk._stack.__aexit__(None, None, None)
+
+    asyncio.run(run())
+
+
+def test_ac_cw_018(tmp_path):
+    script = (web.SIDEBAR / "sidebar.js").read_text(encoding="utf-8")
+    css = (web.SIDEBAR / "sidebar.css").read_text(encoding="utf-8")
+    assert "未声明窗口" in script
+    assert "窗口 ${formatTokens(snapshot.max_context)}" in script
+    assert "0%" not in script
+    assert "context-tip" in script
+    assert ".model.empty .ring-fill" in css
+    assert "stroke: #6b6f76" in css
+    assert ".context-tip" in css
+
+    async def model(_request):
+        yield "好"
+
+    async def run():
+        desk = await _open(tmp_path, model)
+        try:
+            snap = desk.snapshot()
+            assert snap["max_context"] is None
+            assert snap["usage"] is None
+            await desk.say("无计量", None)
+            await _idle(desk)
+            snap = desk.snapshot()
+            assert snap["max_context"] is None
+            assert snap["usage"] is None
+        finally:
+            await desk._stack.__aexit__(None, None, None)
+
+    asyncio.run(run())
+
+
+def test_ac_cw_019(tmp_path):
+    seen = []
+
+    class Show(web.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            seen.append(payload.get("name"))
+            body = json.dumps({"model_info": {"fake.context_length": 353000}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = web.ThreadingHTTPServer(("127.0.0.1", 0), Show)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert web.advertised_context("fake", base) == 353000
+        assert seen == ["fake"]
+
+        async def model(_request):
+            yield "好"
+
+        async def run():
+            desk = await _open(tmp_path, model)
+            try:
+                web.fill_display_window(desk, base)
+                snap = desk.snapshot()
+                assert snap["max_context"] == 353000
+                assert desk.app._max_context is None
+            finally:
+                await desk._stack.__aexit__(None, None, None)
+            other = tmp_path / "declared"
+            other.mkdir()
+            workspace = other / "workspace"
+            workspace.mkdir()
+            args, home = _args(workspace, other / "home")
+            args.model = "fake[128k]"
+            desk = await web.open_desk(args, model_transport=model, project_home_path=home)
+            try:
+                web.fill_display_window(desk, base)
+                assert desk.snapshot()["max_context"] == 128000
+                assert desk.app._max_context == 128000
+            finally:
+                await desk._stack.__aexit__(None, None, None)
+
+        asyncio.run(run())
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_ac_cw_020():
+    script = (web.SIDEBAR / "sidebar.js").read_text(encoding="utf-8")
+    assert 'listen(input, "paste", pasteImages)' in script
+    assert '["image/png", "image/jpeg"]' in script
+    assert "5 * 1024 * 1024" in script
+    assert "if (!files.length) return" in script

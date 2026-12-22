@@ -12,7 +12,7 @@
 
 会话名单只列当前工作区项目库里的根会话。子会话不出现，也不能续聊。选定根会话后先 `resume_session`，再按 `read_events` 铺历史；提问和审批不重放。续聊把同一 `session_id` 交给 `start_turn`。新会话在首句被接纳后才有身份。
 
-默认 `read-only` 与 `ask`。调用方可传入 `workspace-write` 或 `danger-full-access`。页面可以答复审批和提问。模型与凭据只从启动环境读取，不进网页配置。默认只监听 `127.0.0.1`，校验 Host／Origin，写操作还要同源自定义头。显式局域网监听见 [D-CW-002](D-CW-002-lan-listen.md)。
+默认 `read-only` 与 `ask`。调用方可传入 `workspace-write` 或 `danger-full-access`。页面可以答复审批和提问。模型与凭据只从启动环境读取，不进网页配置。工具栏上的模型、档位和上下文占用见 [D-CW-003](D-CW-003-toolbar-model-usage.md)。默认只监听 `127.0.0.1`，校验 Host／Origin，写操作还要同源自定义头。显式局域网监听见 [D-CW-002](D-CW-002-lan-listen.md)。
 
 策划改完代码后要把产物写到工作区外的本地服务器目录。启动方在 `workspace-write` 下用额外可写目录数组点名这些目录，见 [D-PM-004](D-PM-004-extra-writable-dirs.md)。不把服务器目录加成可写档的特例路径。
 

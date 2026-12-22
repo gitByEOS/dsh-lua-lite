@@ -9,6 +9,112 @@ function paintMarkdown(node, text, streaming) {
 
 const mounts = new WeakMap()
 const BRANCH_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="7" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="19" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="17" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 7v10M7 12.2c2.4-.3 4.6-1.6 6.4-3.1 1-.8 2.2-1.3 3.6-1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`
+const RING_ICON = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle class="ring-track" cx="8" cy="8" r="6" pathLength="100"/><circle class="ring-fill" cx="8" cy="8" r="6" pathLength="100"/></svg>`
+
+function formatTokens(value) {
+  const unit = value >= 1000000 ? 1000000 : value >= 1000 ? 1000 : 0
+  if (!unit) return String(value)
+  const scaled = Math.round(value / unit * 10) / 10
+  const text = Number.isInteger(scaled) ? String(scaled) : scaled.toFixed(1)
+  return `${text}${unit === 1000000 ? "m" : "k"}`
+}
+
+function roundedPercentUnits(cacheReadTokens, denominator, decimalPlaces) {
+  const unitsPerPercent = decimalPlaces === 0 ? 1 : 10
+  const scale = unitsPerPercent * 100
+  const doubledScale = scale * 2
+  const denominatorQuotient = Math.floor(denominator / doubledScale)
+  const denominatorRemainder = denominator % doubledScale
+  let lower = 0
+  let upper = scale
+  while (lower < upper) {
+    const candidate = Math.floor((lower + upper + 1) / 2)
+    const factor = candidate * 2 - 1
+    const threshold = factor * denominatorQuotient
+      + Math.ceil(factor * denominatorRemainder / doubledScale)
+    if (cacheReadTokens >= threshold) lower = candidate
+    else upper = candidate - 1
+  }
+  return lower
+}
+
+function displayPercentUnits(units, decimalPlaces) {
+  if (decimalPlaces === 0) return String(units)
+  const whole = Math.floor(units / 10)
+  const tenths = units % 10
+  return tenths === 0 ? String(whole) : `${whole}.${tenths}`
+}
+
+function formatCacheHitPercent(cacheReadTokens, promptTokens, decimalPlaces = 1) {
+  if (promptTokens === 0) return null
+  const missedInputTokens = promptTokens - cacheReadTokens
+  if (missedInputTokens === 0) return "100"
+  const roundedUnits = roundedPercentUnits(cacheReadTokens, promptTokens, decimalPlaces)
+  const fullHitUnits = decimalPlaces === 0 ? 100 : 1000
+  if (roundedUnits < fullHitUnits) return displayPercentUnits(roundedUnits, decimalPlaces)
+  let distinguishingPlaces = 1
+  let scaledDoubleGap = missedInputTokens * 200
+  const denominatorTens = Math.floor(promptTokens / 10)
+  while (scaledDoubleGap <= denominatorTens) {
+    scaledDoubleGap *= 10
+    distinguishingPlaces += 1
+  }
+  const denominatorOnes = promptTokens % 10
+  let roundedLoss = 5
+  for (let loss = 1; loss < 5; loss += 1) {
+    const factor = loss * 2 + 1
+    const threshold = factor * denominatorTens + Math.floor(factor * denominatorOnes / 10)
+    if (scaledDoubleGap <= threshold) {
+      roundedLoss = loss
+      break
+    }
+  }
+  return `99.${"9".repeat(distinguishingPlaces - 1)}${10 - roundedLoss}`
+}
+
+function contextTipText(snapshot) {
+  const fill = contextFill(snapshot)
+  if (fill) {
+    const lines = [
+      `已使用 ${fill.percent}% 上下文${fill.over ? " · 超限" : ""}`,
+      `${formatTokens(fill.used)} / ${formatTokens(fill.maximum)} token`,
+    ]
+    const usage = shownUsage(snapshot.usage)
+    if (usage && Object.prototype.hasOwnProperty.call(usage, "cache_read_input_tokens")) {
+      const hit = formatCacheHitPercent(usage.cache_read_input_tokens, usage.input_tokens, 1)
+      if (hit !== null) lines.push(`缓存命中 ${hit}%`)
+    }
+    return lines.join("\n")
+  }
+  if (Number.isInteger(snapshot.max_context) && snapshot.max_context > 0) {
+    return `窗口 ${formatTokens(snapshot.max_context)}`
+  }
+  return "未声明窗口"
+}
+
+function effortLabel(value) {
+  if (typeof value !== "string" || !value.trim()) return ""
+  const text = value.trim().toLowerCase().replace(/[_-]+/g, " ")
+  return text === "extra high" || text === "xhigh" ? "xhigh" : value.trim()
+}
+
+function shownUsage(usage) {
+  if (!usage || usage.input_includes_cache !== true) return null
+  const fields = ["input_tokens", "output_tokens", "total_tokens"]
+  if (fields.some((key) => !Number.isInteger(usage[key]) || usage[key] < 0)) return null
+  if (usage.total_tokens < Math.max(usage.input_tokens, usage.output_tokens)) return null
+  const cached = usage.cache_read_input_tokens ?? 0
+  if (!Number.isInteger(cached) || cached < 0 || cached > usage.input_tokens) return null
+  return usage
+}
+
+function contextFill(snapshot) {
+  const maximum = snapshot.max_context
+  const usage = shownUsage(snapshot.usage)
+  if (!Number.isInteger(maximum) || maximum < 1 || !usage) return null
+  const used = usage.input_tokens
+  return { used, maximum, percent: Math.min(Math.round(used * 100 / maximum), 100), over: used > maximum }
+}
 
 function mountId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16))
@@ -78,6 +184,18 @@ export const Sidebar = {
     commit.append(commitMark, commitText)
     const facts = document.createElement("span")
     facts.className = "facts"
+    const model = document.createElement("span")
+    model.className = "fact model empty"
+    model.hidden = true
+    const modelName = document.createElement("span")
+    modelName.className = "model-name"
+    const modelEffort = document.createElement("span")
+    modelEffort.className = "model-effort"
+    const modelRing = document.createElement("span")
+    modelRing.className = "icon ring"
+    modelRing.innerHTML = RING_ICON
+    const ringFill = modelRing.querySelector(".ring-fill")
+    model.append(modelName, modelEffort, modelRing)
     const changes = document.createElement("span")
     changes.className = "fact changes"
     changes.hidden = true
@@ -102,13 +220,17 @@ export const Sidebar = {
     branchMark.innerHTML = BRANCH_ICON
     const branchText = document.createElement("span")
     branch.append(branchMark, branchText)
-    facts.append(changes, permission, branch)
+    facts.append(model, changes, permission, branch)
     const commitTip = document.createElement("div")
     commitTip.className = "commit-tip"
     commitTip.hidden = true
     commitTip.setAttribute("role", "status")
     commitTip.textContent = "无任何修改可提交"
-    tools.append(commitTip, shoot, fresh, commit, facts)
+    const contextTip = document.createElement("div")
+    contextTip.className = "context-tip"
+    contextTip.hidden = true
+    contextTip.setAttribute("role", "tooltip")
+    tools.append(commitTip, contextTip, shoot, fresh, commit, facts)
     const shots = document.createElement("div")
     shots.className = "shots"
     const composer = document.createElement("form")
@@ -401,10 +523,51 @@ export const Sidebar = {
       }
     }
 
+    function addImage(blob) {
+      if (images.length >= 8) {
+        note("最多八张图片")
+        return false
+      }
+      if (!(blob instanceof Blob) || !["image/png", "image/jpeg"].includes(blob.type)
+        || blob.size > 5 * 1024 * 1024 || !blob.size) {
+        note("图片格式或大小无效")
+        return false
+      }
+      const url = URL.createObjectURL(blob)
+      objectUrls.add(url)
+      images.push({ url, blob })
+      paintShots()
+      return true
+    }
+
+    function pasteImages(event) {
+      const transfer = event.clipboardData
+      if (!transfer) return
+      const files = []
+      for (const item of transfer.items) {
+        if (item.kind !== "file") continue
+        const file = item.getAsFile()
+        if (file) files.push(file)
+      }
+      if (!files.length) return
+      event.preventDefault()
+      for (const file of files) addImage(file)
+    }
+
     let commitTipTimer = 0
+    let lastSnapshot = { max_context: null, usage: null }
+    let contextTipOpen = false
     function hideCommitTip() {
       commitTip.hidden = true
       window.clearTimeout(commitTipTimer)
+    }
+    function placeTip(tip, anchor) {
+      const toolsBox = tools.getBoundingClientRect()
+      const anchorBox = anchor.getBoundingClientRect()
+      const center = anchorBox.left - toolsBox.left + anchorBox.width / 2
+      const left = Math.max(0, Math.min(center - tip.offsetWidth / 2, tools.clientWidth - tip.offsetWidth))
+      tip.style.left = `${left}px`
+      tip.style.setProperty("--tip-arrow", `${center - left}px`)
     }
     function showCommitTip() {
       commitTip.hidden = false
@@ -414,6 +577,17 @@ export const Sidebar = {
       commitTip.style.setProperty("--tip-arrow", `${commit.offsetLeft + commit.offsetWidth / 2 - left}px`)
       window.clearTimeout(commitTipTimer)
       commitTipTimer = window.setTimeout(hideCommitTip, 2600)
+    }
+    function hideContextTip() {
+      contextTipOpen = false
+      contextTip.hidden = true
+    }
+    function showContextTip() {
+      if (model.hidden) return hideContextTip()
+      contextTipOpen = true
+      contextTip.hidden = false
+      contextTip.textContent = contextTipText(lastSnapshot)
+      placeTip(contextTip, modelRing)
     }
     function note(text) {
       const line = document.createElement("div")
@@ -497,6 +671,19 @@ export const Sidebar = {
       permission.hidden = !permissionLabel
       branchText.textContent = snapshot.branch || ""
       branch.hidden = !snapshot.branch
+      const modelLabel = snapshot.model || ""
+      model.hidden = !modelLabel
+      modelName.textContent = modelLabel
+      const effort = effortLabel(snapshot.effort)
+      modelEffort.textContent = effort
+      modelEffort.hidden = !effort
+      const fill = contextFill(snapshot)
+      model.classList.toggle("empty", !fill)
+      model.classList.toggle("over", Boolean(fill?.over))
+      ringFill.style.strokeDasharray = fill ? `${fill.percent} 100` : "0 100"
+      lastSnapshot = snapshot
+      if (model.hidden) hideContextTip()
+      else if (contextTipOpen) showContextTip()
       const diff = snapshot.changes
       changes.hidden = !diff
       commit.hidden = !actions.onCommit || !diff
@@ -540,6 +727,8 @@ export const Sidebar = {
       }
       paintAction()
     })
+    listen(modelRing, "mouseenter", showContextTip)
+    listen(modelRing, "mouseleave", hideContextTip)
     listen(shoot, "click", capture)
     listen(commit, "click", async () => {
       if (running || pending !== null || !actions.onCommit) return
@@ -568,6 +757,7 @@ export const Sidebar = {
       event.preventDefault()
       if (!running && pending === null) action.click()
     })
+    listen(input, "paste", pasteImages)
     listen(composer, "submit", (event) => { event.preventDefault() })
 
     paintAction()

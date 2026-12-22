@@ -256,3 +256,40 @@ def test_example_host_stops_polling(tmp_path):
         page.wait_for_timeout(100)
         assert page.evaluate('requests === stoppedAt')
         assert page.locator('#two').inner_html() == ''
+
+
+def test_ac_sb_007(tmp_path):
+    png = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    with browser_page(tmp_path) as page:
+        page.evaluate('''() => {
+          window.sent = [];
+          window.view = Sidebar.mount(document.querySelector('#one'), {
+            onSay: async (text, images) => { sent.push({text, count: images.length, type: images[0] && images[0].type}); return {ok:true}; },
+          });
+          view.update(snapshot());
+        }''')
+        page.locator('#one textarea').click()
+        page.evaluate('''(png) => {
+          const input = document.querySelector('#one textarea');
+          const binary = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
+          const transfer = new DataTransfer();
+          transfer.items.add(new File([binary], 'paste.png', {type: 'image/png'}));
+          input.dispatchEvent(new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true}));
+        }''', png)
+        assert page.locator('#one .shots img').count() == 1
+        page.locator('#one textarea').fill('看图')
+        page.locator('#one button', has_text='发送').click()
+        page.wait_for_function('window.sent.length === 1')
+        assert page.evaluate('window.sent[0]') == {'text': '看图', 'count': 1, 'type': 'image/png'}
+        prevented = page.evaluate('''() => {
+          const input = document.querySelector('#one textarea');
+          const transfer = new DataTransfer();
+          transfer.setData('text/plain', '只贴文字');
+          const event = new ClipboardEvent('paste', {clipboardData: transfer, bubbles: true, cancelable: true});
+          input.dispatchEvent(event);
+          return event.defaultPrevented;
+        }''')
+        assert prevented is False
+        assert page.locator('#one .shots img').count() == 0

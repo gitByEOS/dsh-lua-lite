@@ -5,17 +5,21 @@ import asyncio
 import base64
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.error import URLError
+from urllib.parse import urlparse, urlsplit, urlunsplit
+from urllib.request import Request, urlopen
 
 from dsh_lua import ApplicationError, ApplicationSpec, ImageInput, RunInput, open_application
+from dsh_lua.api import MAX_CONTEXT
 from dsh_lua.channels.sidebar import project_event, project_session_events
-from dsh_lua.host.model_http import make_transport, model_client_timeout, responses_endpoint
+from dsh_lua.host.model_http import EFFORTS, make_transport, model_client_timeout, responses_endpoint, validate_endpoint
 
 PAGE = Path(__file__).resolve().parent / "static"
 SIDEBAR = Path(__file__).resolve().parents[1] / "sidebar" / "static"
@@ -47,10 +51,96 @@ def parse_model(value):
         raise ApplicationError("invalid_model")
     if "[" not in name and "]" not in name:
         return name, None
-    suffix = name.find("[")
-    if not name.endswith("]") or suffix < 1:
+    suffix = re.fullmatch(r"([^\[\]]+)\[([0-9]+)([kKmM]?)\]", name)
+    if suffix is None or not (name := suffix[1].strip()):
         raise ApplicationError("invalid_max_context")
-    return name[:suffix].strip(), None
+    digits = suffix[2].lstrip("0")
+    if not digits or len(digits) > 19:
+        raise ApplicationError("invalid_max_context")
+    limit = int(digits) * {"": 1, "k": 1_000, "m": 1_000_000}[suffix[3].lower()]
+    if limit > MAX_CONTEXT:
+        raise ApplicationError("invalid_max_context")
+    return name, limit
+
+
+def chosen_effort(value):
+    effort = value or "high"
+    if effort not in EFFORTS:
+        raise ApplicationError("invalid_effort")
+    return effort
+
+
+def _show_urls(base_url):
+    validate_endpoint(base_url)
+    url = urlsplit(base_url)
+    path = url.path.rstrip("/")
+    if path.endswith("/v1"):
+        path = path[:-3]
+    show_path = f"{path}/api/show" if path else "/api/show"
+    target = urlunsplit(url._replace(path=show_path, query="", fragment=""))
+    if url.scheme == "http" and url.hostname == "localhost":
+        port = f":{url.port}" if url.port is not None else ""
+        return [urlunsplit(url._replace(netloc=host + port, path=show_path, query="", fragment=""))
+                for host in ("[::1]", "127.0.0.1")]
+    return [target]
+
+
+def _context_length(payload, model):
+    info = payload.get("model_info") if isinstance(payload, dict) else None
+    if not isinstance(info, dict):
+        return None
+    value = info.get(f"{model}.context_length")
+    if type(value) is int and 1 <= value <= MAX_CONTEXT:
+        return value
+    found = [item for key, item in info.items()
+             if isinstance(key, str) and key.endswith(".context_length")
+             and type(item) is int and 1 <= item <= MAX_CONTEXT]
+    return found[0] if len(found) == 1 else None
+
+
+def advertised_context(model, base_url):
+    """读网关公布的窗口。读不到就空着，不补默认容量。"""
+    if not model or not base_url:
+        return None
+    try:
+        targets = _show_urls(base_url)
+    except ApplicationError:
+        return None
+    body = json.dumps({"name": model}).encode()
+    for target in targets:
+        try:
+            request = Request(target, data=body, headers={"Content-Type": "application/json"})
+            with urlopen(request, timeout=2) as response:
+                payload = json.loads(response.read().decode())
+        except (URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+            continue
+        length = _context_length(payload, model)
+        if length is not None:
+            return length
+    return None
+
+
+def fill_display_window(desk, base_url):
+    if desk.max_context is None:
+        desk.max_context = advertised_context(desk.model, base_url)
+
+
+def public_usage(usage):
+    if not isinstance(usage, dict) or usage.get("input_includes_cache") is not True:
+        return None
+    fields = ("input_tokens", "output_tokens", "total_tokens")
+    if any(type(usage.get(key)) is not int or not 0 <= usage[key] <= MAX_CONTEXT for key in fields):
+        return None
+    if usage["total_tokens"] < max(usage["input_tokens"], usage["output_tokens"]):
+        return None
+    cached = usage.get("cache_read_input_tokens", 0)
+    if type(cached) is not int or not 0 <= cached <= usage["input_tokens"]:
+        return None
+    shown = {key: usage[key] for key in fields}
+    shown["input_includes_cache"] = True
+    if "cache_read_input_tokens" in usage:
+        shown["cache_read_input_tokens"] = cached
+    return shown
 
 
 def project_home():
@@ -208,10 +298,14 @@ def resolve_asset(url_path):
 class Desk:
     """当前进程里的聊天状态。名单只含根会话。"""
 
-    def __init__(self, app, workspace, permission):
+    def __init__(self, app, workspace, permission, *, model, effort, max_context):
         self.app = app
         self.workspace = Path(workspace)
         self.permission = permission
+        self.model = model
+        self.effort = effort
+        self.max_context = max_context
+        self.usage = None
         self.session_id = None
         self.turn_id = None
         self.events = []
@@ -237,6 +331,10 @@ class Desk:
             "branch": workspace_branch(self.workspace),
             "changes": self._workspace_changes(),
             "events": list(self.events),
+            "model": self.model,
+            "effort": self.effort,
+            "max_context": self.max_context,
+            "usage": self.usage,
         }
 
     def _workspace_changes(self):
@@ -254,9 +352,19 @@ class Desk:
         else:
             self.events[index] = item
 
+    def _take_usage(self, frame):
+        if frame.get("session_id") != self.session_id or frame.get("purpose") == "compaction":
+            return
+        kind = frame.get("kind")
+        if kind == "model_input":
+            self.usage = None
+        elif kind == "model_output":
+            self.usage = public_usage(frame.get("usage"))
+
     def _record(self, frame):
         if frame.get("session_id") != self.session_id:
             return
+        self._take_usage(frame)
         item = project_event(frame)
         if item:
             self._push(item)
@@ -296,6 +404,9 @@ class Desk:
             cursor = nxt
         self.session_id = session_id
         self.events = project_session_events(frames)
+        self.usage = None
+        for frame in frames:
+            self._take_usage(frame)
         self.error = None
 
     async def select(self, session_id):
@@ -314,6 +425,7 @@ class Desk:
             self.session_id = None
             self.turn_id = None
             self.events = []
+            self.usage = None
             self.error = None
             return {"cleared": True}
 
@@ -332,6 +444,7 @@ class Desk:
             self.session_id = handle.session_id
             self.turn_id = handle.turn_id
             self.running = True
+            self.usage = None
             self.error = None
             self._follow = asyncio.create_task(self._watch(handle.session_id))
             return {"session_id": self.session_id, "turn_id": self.turn_id}
@@ -413,7 +526,7 @@ def _parser():
                         help="可写档额外允许写入的目录，可重复指定")
     parser.add_argument("--approval-policy", choices=("ask", "never"), default="ask", help="待审操作，默认询问")
     parser.add_argument("--model", default=os.environ.get("MODEL"), help="模型名称，默认读取 MODEL")
-    parser.add_argument("--effort", default=os.environ.get("EFFORT"), help="推理档位，默认读取 EFFORT")
+    parser.add_argument("--effort", default=os.environ.get("EFFORT") or "high", help="推理档位，默认 high")
     return parser
 
 
@@ -421,6 +534,8 @@ async def open_desk(args, *, model_transport=None, project_home_path=None, calle
     workspace = args.workspace.expanduser().resolve()
     if not workspace.is_dir():
         raise ApplicationError("invalid_workspace")
+    model, maximum = parse_model(getattr(args, "model", None))
+    effort = chosen_effort(getattr(args, "effort", None))
     spec = ApplicationSpec(
         workspace=workspace,
         project_home=project_home_path or project_home(),
@@ -429,10 +544,11 @@ async def open_desk(args, *, model_transport=None, project_home_path=None, calle
         approval_policy=args.approval_policy,
         extra_writable_dirs=tuple(args.extra_writable_dir),
         caller_overlay=caller_overlay,
+        max_context=maximum,
     )
     stack = open_application(spec)
     app = await stack.__aenter__()
-    desk = Desk(app, workspace, args.permission_mode)
+    desk = Desk(app, workspace, args.permission_mode, model=model, effort=effort, max_context=maximum)
     desk._stack = stack
     await desk.prepare()
     return desk
@@ -553,6 +669,7 @@ def main(argv=None):
     try:
         import httpx
         model, _maximum = parse_model(args.model)
+        effort = chosen_effort(args.effort)
         endpoint = responses_endpoint(os.environ.get("DSH_BASE_URL"))
         loop = asyncio.new_event_loop()
         threading.Thread(target=loop.run_forever, name="dsh-lua-web", daemon=True).start()
@@ -560,9 +677,10 @@ def main(argv=None):
         async def boot():
             client = httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=model_client_timeout())
             transport = make_transport(
-                client, endpoint, model, os.environ.get("DSH_API_KEY"), effort=args.effort or None,
+                client, endpoint, model, os.environ.get("DSH_API_KEY"), effort=effort,
             )
             desk = await open_desk(args, model_transport=transport)
+            fill_display_window(desk, os.environ.get("DSH_BASE_URL"))
             desk._client = client
             return desk
 

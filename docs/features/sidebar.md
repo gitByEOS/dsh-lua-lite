@@ -7,6 +7,7 @@
 | ✓ | F-SB-001 | 切换会话与重放历史时，每轮问题和回答独立，流式更新不重复、不倒退 | D-SB-001 |
 | ✓ | F-SB-002 | 同页多个侧栏独立工作；发送、提问与审批失败后可重试，关闭后不继续更新 | D-SB-001 |
 | ✓ | F-SB-003 | 任意项目托管导出资源即可接入，无需打字示例或专用服务，可定制主题与截图 | D-SB-001 |
+| ✓ | F-SB-006 | 用户在输入框粘贴 JPEG 或 PNG 后，输入区出现预览；发送时图片交给宿主。纯文本粘贴仍进入草稿 | D-SB-001 |
 
 ## 接入
 
@@ -29,7 +30,7 @@ view.unmount()
 
 ### 快照与事件
 
-`snapshot` 必填 `session_id: string|null`、`running: boolean`、`events: SidebarEvent[]`；可选 `error: string|null`、`workspace`、`permission`、`branch`、`changes`（`added` 与 `deleted` 为非负整数）。事件按到达顺序排列；同会话中已出现的事件不能删除、换序或复用身份，草稿允许更新文本，修订递增。新会话使用不同 session_id。
+`snapshot` 必填 `session_id: string|null`、`running: boolean`、`events: SidebarEvent[]`；可选 `error: string|null`、`workspace`、`permission`、`branch`、`changes`（`added` 与 `deleted` 为非负整数）、`model`、`effort`、`max_context`、`usage`。有 `model` 时工具条显示模型名；有 `effort` 时跟在模型名后。有合格 `usage` 和 `max_context` 时环形进度按 `round(input_tokens / max_context * 100)` 填充，环旁不写百分比。指向圆环时弹出与提交提示同样式的气泡；有占用时写已使用百分比和 k/m token，有缓存读取字段时再写一位小数的缓存命中率，否则有窗口写窗口，没有写未声明窗口。缺用量或窗口时画灰色空环。事件按到达顺序排列；同会话中已出现的事件不能删除、换序或复用身份，草稿允许更新文本，修订递增。新会话使用不同 session_id。
 
 每个事件必填非空字符串 `id`、`kind`；`turn_id` 关联轮次，工具另有 `call_id`，提问与审批另有 `request_id`。Python 的正式事件身份使用公开帧的 session_id/seq，预览使用 session_id/turn_id/stream_id，故须传入完整公开帧而非剥掉身份的正文。未知公开帧返回 None；已知帧缺身份显式报错。
 

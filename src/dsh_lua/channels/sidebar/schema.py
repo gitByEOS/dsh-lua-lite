@@ -34,3 +34,7 @@ class SidebarSnapshot(TypedDict):
     permission: NotRequired[str]
     branch: NotRequired[str]
     changes: NotRequired[dict]
+    model: NotRequired[str]
+    effort: NotRequired[str]
+    max_context: NotRequired[int | None]
+    usage: NotRequired[dict | None]

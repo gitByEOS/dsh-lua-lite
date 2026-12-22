@@ -1,6 +1,6 @@
 # 验收契约：本机聊天网页
 
-功能来源：[本机聊天网页](../../docs/features/chat-web.md)；设计：[D-CW-001](../../docs/designs/D-CW-001-local-chat-web.md)、[D-CW-002](../../docs/designs/D-CW-002-lan-listen.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)。
+功能来源：[本机聊天网页](../../docs/features/chat-web.md)；设计：[D-CW-001](../../docs/designs/D-CW-001-local-chat-web.md)、[D-CW-002](../../docs/designs/D-CW-002-lan-listen.md)、[D-CW-003](../../docs/designs/D-CW-003-toolbar-model-usage.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)。
 
 | 编号 | 功能 | 验收结果 | 方法 | 文件 | 测试 |
 |---|---|---|---|---|---|
@@ -18,6 +18,11 @@
 | AC-CW-012 | F-CW-012 | 有改动时快照给出新增和删除行数。点击提交后当前会话出现固定提交请求，宿主不写 Git 提交。没有改动时拒绝且不启动轮次。侧栏脚本里提交按钮在「提交」文字前挂上与分支名相同的图标，无改动提示为「无任何修改可提交」，并且不再询问说明 | 临时 Git 仓库读快照并触发提交轮次，并读侧栏脚本 | `tests/unit/test_chat_web.py` | `test_ac_cw_012` |
 | AC-CW-013 | F-CW-013 | 解析 `danger-full-access` 成功；省略仍是 `read-only`；非法权限名被拒绝。该档启动后 Bash 能写工作区外的文件 | 解析参数，并以该档跑一条写到工作区外的命令 | `tests/unit/test_chat_web.py` | `test_ac_cw_013` |
 | AC-CW-014 | F-CW-014 | 重复额外目录被收成数组；`workspace-write` 启动后 Bash 能写该目录，快照权限仍是 `workspace-write` | 解析参数，并以可写档跑一条写到额外目录的命令 | `tests/unit/test_chat_web.py` | `test_ac_cw_014` |
+| AC-CW-016 | F-CW-015 | 省略档位时解析结果和快照都是 `high`；传入 `xhigh` 时快照仍是 `xhigh`。`模型名[128k]` 解析出裸名。侧栏脚本把 Extra High 收成 `xhigh`，工具条保留更改、提交、权限、分支 | 解析参数、假模型读快照，并读侧栏脚本 | `tests/unit/test_chat_web.py` | `test_ac_cw_016` |
+| AC-CW-017 | F-CW-016 | 声明窗口且假模型给出公开用量后，快照带 `usage` 与 `max_context`。侧栏按 `round(input_tokens / max_context * 100)` 填环，环旁不写百分比。脚本在指向圆环时写出与提交提示同类的气泡文案：已使用百分比，以及已用和窗口的 k/m token；有缓存读取时再写一位小数命中率，部分命中不写成 100%；超过窗口仍按 100% 并标超限 | 假模型带 usage 跑一轮后读快照，并读侧栏脚本和样式 | `tests/unit/test_chat_web.py` | `test_ac_cw_017` |
+| AC-CW-018 | F-CW-017 | 声明和网关都没有窗口，或没有公开用量时，快照不写默认窗口、不写假 0。侧栏脚本在缺值时画灰色空环，不写 `0%`。空环悬停仍走同一气泡：有窗口写窗口，没有写未声明窗口 | 无窗口启动并读快照，并读侧栏脚本和样式 | `tests/unit/test_chat_web.py` | `test_ac_cw_018` |
+| AC-CW-019 | F-CW-016 | 未声明窗口时，网关 `/api/show` 给出的 `context_length` 进入快照 `max_context`；显式 `模型名[窗口]` 覆盖网关值。网关窗口不写入应用压缩阈值 | 本地假网关返回 context_length 后读快照和应用窗口 | `tests/unit/test_chat_web.py` | `test_ac_cw_019` |
+| AC-CW-020 | F-CW-018 | 侧栏脚本在输入框粘贴时接收 JPEG／PNG，并走与截图相同的预览；纯文本粘贴不拦截 | 读侧栏脚本 | `tests/unit/test_chat_web.py` | `test_ac_cw_020` |
 
 ## 执行记录
 
@@ -34,3 +39,7 @@
 | 2026-12-22 | AC-CW-012 | 通过 | 官方 CW 锚点 14/14。`pytest tests/unit/test_chat_web.py` 14 通过。`launch-web.sh master` 以 `workspace-write` 打开 `http://127.0.0.1:4180/`，工具条显示「可写」、`planner-master`、`更改 +1 -0`，提交按钮文字前有分支图标。取消说明后仍是未提交。填入 `planner commit button probe` 后，`planner-master` 得到 `d59e70f914`，页面变为 `更改 +0 -0`。未跑独立安装包 |
 | 2026-12-22 | AC-CW-012 | 通过 | 提交改为当前会话执行后重跑。官方 CW 锚点 14/14。同上 14 通过。假模型下点击提交只出现固定请求，Git 头仍是 `seed`。`http://127.0.0.1:4180/` 点击提交后没有说明框，会话出现该请求。真实模型 `qwen3.8-flash` 查看 status／diff／log 后提交 `src/Common.lua`，得到 `10648a3207`，说明为 `planner agent commit probe`，未推送，页面变为 `更改 +0 -0`。未跑独立安装包 |
 | 2026-12-22 | AC-CW-012 | 通过 | 无改动提示改到按钮上方后重跑。官方 CW 锚点 14/14。`pytest tests/unit/test_chat_web.py` 14 通过。`http://127.0.0.1:4180/` 在 `更改 +0 -0` 时点击「提交」，按钮上方出现「无任何修改可提交」，提示留在对话栏内，对话里不再出现 `nothing_to_commit`。未跑独立安装包 |
+| 2026-12-22 | AC-CW-016–018 | 通过 | 官方 CW 锚点 18/18。`pytest tests/unit/test_chat_web.py` 18 通过。省略档位快照为 `high`；`fake[128k]` 带公开用量后快照有 `25600/128000`。侧栏假快照把 Extra High 显示成 `xhigh`，环填 20%，悬停 `25600 / 128000 · 20%`；超限满环并标超限。重启后的 `http://127.0.0.1:4181/` 显示 `qwen3.8-flash high`、灰色空环，悬停「未声明窗口」，更改 `+5 -8`、可写、`scratcher-retest` 仍在。该页 `MODEL` 未声明窗口，历史用量 `33688` 不画比例。本机 `11434` 当时未在听，未再跑真实模型新轮。未跑独立安装包 |
+| 2026-12-22 | AC-CW-016–019 | 通过 | 官方 CW 锚点 19/19。`pytest tests/unit/test_chat_web.py` 19 通过。未声明窗口时假网关 `/api/show` 的 `353000` 进入快照；显式 `[128k]` 覆盖网关值，且不写入压缩阈值。百分比按 `round`。重启后的 `http://127.0.0.1:4181/` 快照 `max_context` 为网关 `qwen3.8-flash.context_length` `353000`。未选会话时灰空环，悬停「窗口 353k」，不写 `0%`。选定历史会话后用量 `33688`，环旁 `10%`，悬停 `33688 / 353000 · 10%`，环 `10, 100`。更改 `+5 -8`、可写、`scratcher-retest` 仍在。真实模型历史用量，未再发新轮。工作台 `4117` 当时未在听，未重启。未跑独立安装包 |
+| 2026-12-22 | AC-CW-017–018 | 通过 | 官方 CW 锚点 19/19。`pytest tests/unit/test_chat_web.py` 19 通过。环旁不再写百分比。`http://127.0.0.1:4181/` 先读到 `qwen3.8-flash high`、环 `10, 100`、无 `model-percent`。指向圆环后气泡为「已使用 10% 上下文」和「33.7k / 353k token」。新会话空环气泡为「窗口 353k」。随后选回原会话。静态资源刷新，未重启。未跑独立安装包 |
+| 2026-12-22 | AC-CW-017、AC-CW-020 | 通过 | 官方 CW 锚点 20/20。`pytest tests/unit/test_chat_web.py` 20 通过。`http://127.0.0.1:4181/` 先读到原会话用量 `33688`、缓存读取 `32768`。指向圆环后气泡三行：「已使用 10% 上下文」「33.7k / 353k token」「缓存命中 97.3%」。输入框粘贴 PNG 后出现预览，发送按钮仍在。验收后刷新清掉预览，会话仍是原会话。静态资源刷新，未重启。文档附件未做。未跑独立安装包 |
