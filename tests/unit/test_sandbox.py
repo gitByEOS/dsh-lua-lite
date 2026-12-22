@@ -304,3 +304,32 @@ def test_ac_pm_019(tmp_path, monkeypatch):
                        for index, item in enumerate(read_only.arguments) if item == "--bind"]
     assert ("--bind", str(extra.resolve()), str(extra.resolve())) in writable_binds
     assert ("--bind", str(extra.resolve()), str(extra.resolve())) not in read_only_binds
+
+
+def test_ac_cl_045(tmp_path):
+    from dsh_lua import ApplicationSpec, open_application
+    from dsh_lua.channels.cli import _parser
+
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    args = _parser().parse_args([
+        "run", "--workspace", str(tmp_path),
+        "--extra-writable-dir", str(extra),
+        "--extra-writable-dir", str(extra),
+        "核对额外目录",
+    ])
+    assert args.extra_writable_dir == [extra, extra]
+
+    async def model(_request):
+        yield "不应请求"
+
+    async def scenario():
+        with pytest.raises(ApplicationError, match="invalid_writable_root"):
+            async with open_application(ApplicationSpec(
+                workspace=tmp_path, project_home=tmp_path / "home",
+                model_transport=model, permission_mode="workspace-write",
+                extra_writable_dirs=(tmp_path / "missing",),
+            )):
+                pass
+
+    asyncio.run(scenario())

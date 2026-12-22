@@ -62,6 +62,7 @@ _MESSAGES = {
     "asset_integrity_error": "会话附件校验失败，无法完整读取或导出",
     "permission_denied": "没有执行该操作的权限",
     "invalid_permission_mode": "文件权限无效，请选择只读、工作区可写或不限制文件访问",
+    "invalid_writable_root": "额外可写目录必须是已存在的物理目录",
     "invalid_approval_policy": "审批策略无效，请选择请求批准或直接拒绝待审操作",
     "invalid_permission_preset": "权限预设无效",
     "permission_configuration_conflict": "权限预设不能与文件权限或审批策略同时指定",
@@ -111,6 +112,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--image", type=Path, action="append", default=[], help="随提示词提交的本地 JPEG／PNG，可重复指定")
     run.add_argument("--permission-mode", choices=("read-only", "workspace-write", "danger-full-access"),
                      help="文件权限：只读、工作区可写或不限制文件访问；默认只读")
+    run.add_argument("--extra-writable-dir", type=Path, action="append", default=[],
+                     help="可写档额外允许写入的目录，可重复指定")
     run.add_argument("--approval-policy", choices=("ask", "never"),
                      help="待审操作：请求批准或直接拒绝；默认请求批准。没有答复管道时立即拒绝")
     run.add_argument("--reply-fd", type=int, default=None, help="从该文件描述符读一行 JSON 答复，不读终端")
@@ -333,6 +336,7 @@ async def _turn(args, client, output, interrupted):
                                permission_mode=args.permission_mode, approval_policy=args.approval_policy,
                                permission_preset=args.permission_preset, max_context=args.max_context,
                                max_steps=args.max_steps, max_parallel_tool_calls=args.max_parallel_tool_calls,
+                               extra_writable_dirs=tuple(args.extra_writable_dir),
                                **args.assembly)
         async with open_application(spec) as app:
             handle = await app.start_turn(RunInput(prompt=args.prompt, session_id=args.session, images=args.image_inputs))
@@ -354,6 +358,7 @@ _INPUT_ERRORS = {"invalid_turn_input", "invalid_value", "invalid_workspace", "se
                  "invalid_auth_token", "invalid_max_steps", "invalid_max_parallel_tool_calls",
                  "invalid_project_home", "invalid_project_id", "invalid_session_id", "invalid_max_bytes",
                  "invalid_request", "invalid_storage_path", "invalid_permission_mode",
+                 "invalid_writable_root",
                  "invalid_approval_policy", "invalid_permission_preset", "permission_configuration_conflict",
                  "project_not_found", "project_in_use", "session_project_mismatch", "subagent_not_resumable"}
 
