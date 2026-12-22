@@ -47,6 +47,12 @@ export function validateSnapshot(snapshot) {
   for (const name of ["workspace", "permission", "branch", "error"]) {
     if (snapshot[name] != null && typeof snapshot[name] !== "string") throw new TypeError(`侧栏 ${name} 必须是文本`)
   }
+  if (snapshot.changes != null) {
+    const { added, deleted } = snapshot.changes
+    if (!Number.isInteger(added) || added < 0 || !Number.isInteger(deleted) || deleted < 0) {
+      throw new TypeError("侧栏更改统计必须是非负整数")
+    }
+  }
   const ids = new Set()
   for (const item of snapshot.events) {
     validateEvent(item)

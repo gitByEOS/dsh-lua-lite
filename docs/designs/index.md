@@ -4,7 +4,7 @@
 
 ## 当前交付水位
 
-构建包版本 `0.1.0`。已交付的是可嵌入后端与 POSIX CLI 的初始实现，另有本地非全屏 TUI 和工作台。任务状态以[任务队列](../task.md)为准。
+构建包版本 `0.1.0`。已交付的是可嵌入后端与 POSIX CLI 的初始实现，另有本地非全屏 TUI、工作台和本机聊天网页。任务状态以[任务队列](../task.md)为准。
 
 已有：Lua 插件装配、轮次与流式模型、工作区文件和图片工具、同批只读并行、取消、会话事实轨迹、可配置的模型步数上限。本地一级子代理可返回启动回执，并在完成后通知父代理。CLI 等待本请求的树稳定后结束。项目会话、附件、显式历史查询及可继续子代理冷恢复已交付。进程内后台任务、持久 Shell 与权限三态已在 macOS 安装包通过产品验收。活工作不跨重启。Linux bwrap 仍无实机。独立 TUI 已提供本地输入、历史、预览、工具与子代理状态、审批与取消，尚非全部研究需求。
 
@@ -14,7 +14,7 @@
 
 ### 权限、压缩与工具并发
 
-`read-only` 拒绝路径写，`workspace-write` 允许工作区路径写，并按平台允许临时目录，`danger-full-access` 原样启动。后两档不会扩大有限文件工具的路径模型。macOS 依赖系统 Seatbelt，Linux 依赖系统 bwrap。受限执行不可用则拒绝，不降级裸 Bash。这不是根外禁读或禁网承诺。`--approval-policy never` 直接拒绝待审请求。`--permission-preset` 不能与显式权限或审批同时指定。完整状态见[权限契约](../../tests/contracts/permission_contract.md)。
+`read-only` 拒绝路径写，`workspace-write` 允许工作区路径写，并按平台允许临时目录；调用方还可给出额外可写目录数组。`danger-full-access` 原样启动。后两档不会扩大有限文件工具的路径模型。macOS 依赖系统 Seatbelt，Linux 依赖系统 bwrap。受限执行不可用则拒绝，不降级裸 Bash。这不是根外禁读或禁网承诺。`--approval-policy never` 直接拒绝待审请求。`--permission-preset` 不能与显式权限或审批同时指定。完整状态见[权限契约](../../tests/contracts/permission_contract.md)。
 
 `--max-steps` 或 `DSH_MAX_STEPS` 可限制本轮模型往返，省略则不限制。多图可重复指定 `--image`。模型也可调用 `read_image`。网关必须实际支持所选模型与图片输入。
 
@@ -79,8 +79,8 @@ Lua Cordis 语义与上游对照 → Lua 后端切片与 Python 嵌入 → 项�
 | 命令行 | [D-CL-001](D-CL-001-standalone-streaming-cli.md)、[D-CL-002](D-CL-002-time-trace.md)、[D-CL-003](D-CL-003-image-input.md)、[D-CL-004](D-CL-004-session-cache-key.md)、[D-CL-005](D-CL-005-cache-identity.md)、[D-CL-006](D-CL-006-thinking-preview.md) | [命令行](../features/cli.md) | [CLI 契约](../../tests/contracts/cli_contract.md) |
 | 持久化 | [D-PS-001](D-PS-001-project-storage.md)、[D-PS-002](D-PS-002-session-title.md)、[D-PS-003](D-PS-003-projection-prefix.md) | [持久化](../features/persistence.md) | [持久化契约](../../tests/contracts/persistence_contract.md) |
 | 上下文切换 | [D-CP-001](D-CP-001-same-session-context-switch.md)、[D-CP-002](D-CP-002-single-summary-continuation.md) | [上下文切换](../features/compaction.md) | [压缩契约](../../tests/contracts/compaction_contract.md) |
-| 工具 | [D-TL-001](D-TL-001-parallel-tools.md)、[D-TL-002](D-TL-002-error-code.md)、[D-TL-003](D-TL-003-workspace-search.md)、[D-TL-004](D-TL-004-workspace-skills.md)、[D-TL-005](D-TL-005-user-agents-home.md)、[D-TL-006](D-TL-006-skill-catalog.md) | [并行工具](../features/tools.md) | [工具契约](../../tests/contracts/tools_contract.md) |
-| 权限 | [D-PM-001](D-PM-001-sandbox-presets.md)、[D-PM-002](D-PM-002-worktree-gitdir.md)、[D-PM-003](D-PM-003-temp-write.md) | [权限](../features/permission.md) | [权限契约](../../tests/contracts/permission_contract.md) |
+| 工具 | [D-TL-001](D-TL-001-parallel-tools.md)、[D-TL-002](D-TL-002-error-code.md)、[D-TL-003](D-TL-003-workspace-search.md)、[D-TL-004](D-TL-004-workspace-skills.md)、[D-TL-005](D-TL-005-user-agents-home.md)、[D-TL-006](D-TL-006-skill-catalog.md)、[D-TL-007](D-TL-007-agent-instructions.md) | [并行工具](../features/tools.md) | [工具契约](../../tests/contracts/tools_contract.md) |
+| 权限 | [D-PM-001](D-PM-001-sandbox-presets.md)、[D-PM-002](D-PM-002-worktree-gitdir.md)、[D-PM-003](D-PM-003-temp-write.md)、[D-PM-004](D-PM-004-extra-writable-dirs.md) | [权限](../features/permission.md) | [权限契约](../../tests/contracts/permission_contract.md) |
 | 后台与 Shell | [D-JB-001](D-JB-001-in-process-jobs.md)、[D-JB-002](D-JB-002-persistent-shell.md)、[D-JB-003](D-JB-003-jobs-and-shell-batch.md)、[D-JB-004](D-JB-004-background-shell-isolation.md) | [后台任务](../features/jobs.md) | [Jobs 契约](../../tests/contracts/jobs_contract.md) |
 | 子代理 | [D-SA-001](D-SA-001-local-delegation.md)、[D-SA-002](D-SA-002-continuable-subagents.md)、[D-SA-003](D-SA-003-subagent-model-selection.md)、[D-SA-004](D-SA-004-inbox-claim.md) | [子代理](../features/subagents.md) | [子代理契约](../../tests/contracts/subagents_contract.md) |
 | 团队 | [D-TM-001](D-TM-001-team-task-dag.md)、[D-TM-002](D-TM-002-stable-policy-prefix.md) | [团队](../features/team.md) | |
@@ -88,5 +88,7 @@ Lua Cordis 语义与上游对照 → Lua 后端切片与 Python 嵌入 → 项�
 | 终端 | [D-UI-001](D-UI-001-event-driven-tui.md) 至 [D-UI-009](D-UI-009-session-model-selection.md) | [终端界面](../features/tui.md) | [终端契约](../../tests/contracts/tui_contract.md) |
 | 工作台 | [D-AW-001](D-AW-001-agent-workbench.md) 至 [D-AW-007](D-AW-007-project-catalog.md) | [工作台](../features/agent-workbench.md) | [工作台契约](../../tests/contracts/agent_workbench_contract.md) |
 | 侧栏 | [D-SB-001](D-SB-001-embeddable-sidebar.md) | [可嵌入侧栏](../features/sidebar.md) | [侧栏契约](../../tests/contracts/sidebar_contract.md) |
+| 聊天网页 | [D-CW-001](D-CW-001-local-chat-web.md)、[D-CW-002](D-CW-002-lan-listen.md) | [本机聊天网页](../features/chat-web.md) | [聊天网页契约](../../tests/contracts/chat_web_contract.md) |
+| 网页样式 | [ui-styling.md](ui-styling.md) | | |
 
-终端与工作台的中间编号都在 `docs/designs/` 下，文件名即编号。团队、目标与待办的功能说明分别跟在对应设计文内。若某格没有独立功能页或契约，该列留空。
+终端与工作台的中间编号都在 `docs/designs/` 下，文件名即编号。团队、目标与待办的功能说明分别跟在对应设计文内。若某格没有独立功能页或契约，该列留空。网页样式规范不占用 D 编号。

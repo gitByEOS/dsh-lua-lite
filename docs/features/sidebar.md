@@ -29,7 +29,7 @@ view.unmount()
 
 ### 快照与事件
 
-`snapshot` 必填 `session_id: string|null`、`running: boolean`、`events: SidebarEvent[]`；可选 `error: string|null`、`workspace`、`permission`、`branch`。事件按到达顺序排列；同会话中已出现的事件不能删除、换序或复用身份，草稿允许更新文本，修订递增。新会话使用不同 session_id。
+`snapshot` 必填 `session_id: string|null`、`running: boolean`、`events: SidebarEvent[]`；可选 `error: string|null`、`workspace`、`permission`、`branch`、`changes`（`added` 与 `deleted` 为非负整数）。事件按到达顺序排列；同会话中已出现的事件不能删除、换序或复用身份，草稿允许更新文本，修订递增。新会话使用不同 session_id。
 
 每个事件必填非空字符串 `id`、`kind`；`turn_id` 关联轮次，工具另有 `call_id`，提问与审批另有 `request_id`。Python 的正式事件身份使用公开帧的 session_id/seq，预览使用 session_id/turn_id/stream_id，故须传入完整公开帧而非剥掉身份的正文。未知公开帧返回 None；已知帧缺身份显式报错。
 
@@ -45,6 +45,7 @@ view.unmount()
 | onAnswer | requestId, answers | 回答问题 |
 | onDecide | requestId, decision | 审批，decision 为 allow/deny |
 | onCapture | AbortSignal | 可选截图，返回 Blob 或 null；中止时清理宿主覆盖层 |
+| onCommit | 无 | 可选提交；点击后由宿主把提交请求交给当前会话 |
 
 未配置的动作不提供按钮或显示只读状态；onCapture 不使用通用动作回执，而直接返回图片。图片限制为最多八张、单图不超过 10 MiB，使用 image/png、image/jpeg、image/webp、image/gif。宿主上传协议与后端仍须进行自己的输入校验。
 

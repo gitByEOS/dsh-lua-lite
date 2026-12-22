@@ -24,19 +24,22 @@ e2e = [{ include-group = "dev" }, "playwright>=1.58,<2"]
 dsh-lua = "dsh_lua.channels.cli:main"
 dsh-lua-tui = "dsh_lua.channels.tui:main"
 dsh-lua-workbench = "dsh_lua.channels.agent_workbench:main"
+dsh-lua-web = "dsh_lua.channels.web:main"
 
 [tool.setuptools]
 include-package-data = false
 packages = [
     "dsh_lua", "dsh_lua.api", "dsh_lua.application", "dsh_lua.bootstrap", "dsh_lua._lua",
     "dsh_lua.channels", "dsh_lua.channels.cli", "dsh_lua.channels.tui",
-    "dsh_lua.channels.agent_workbench", "dsh_lua.channels.sidebar", "dsh_lua.host",
+    "dsh_lua.channels.agent_workbench", "dsh_lua.channels.sidebar",
+    "dsh_lua.channels.web", "dsh_lua.host",
 ]
 package-dir = { "" = "src", "dsh_lua._lua" = "lua" }
 
 [tool.setuptools.package-data]
 "dsh_lua.channels.agent_workbench" = ["index.html"]
 "dsh_lua.channels.sidebar" = ["static/*.js", "static/*.css"]
+"dsh_lua.channels.web" = ["static/*.js", "static/*.css", "static/*.html"]
 "dsh_lua._lua" = ["bridge/*.lua", "cordis/*.lua", "plugins/*.lua", "bundles/*.lua", "profiles/*.lua", "tools/*.lua"]
 
 [tool.pytest.ini_options]

@@ -6,7 +6,7 @@
   --good: #2f6b4f;
   --bad: #a33b24;
   --caret: #c4552a;
-  --rail: #241c16;
+  --rail: #151517;
   --line: #e4d8c4;
 }
 
@@ -144,7 +144,7 @@ button {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  border-left: 1px solid #3a2e24;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 #sidebar { flex: 1; min-height: 0; }

@@ -1,0 +1,64 @@
+:root {
+  color-scheme: dark;
+  --bg: #151517;
+  --panel: #1b1b1c;
+  --line: rgba(255, 255, 255, 0.12);
+  --text: #f9fafb;
+  --muted: #adb2b8;
+  --accent: #7aaaff;
+  --fill: #2c2c2e;
+  --hover: #353638;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+body { display: grid; grid-template-columns: 260px 1fr; }
+aside {
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+aside header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+}
+aside h1 { margin: 0; font-size: 15px; letter-spacing: 0.04em; }
+button {
+  border: 1px solid var(--line);
+  background: var(--fill);
+  color: inherit;
+  border-radius: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+button:hover { background: var(--hover); }
+#sessions { list-style: none; margin: 0; padding: 8px; overflow: auto; }
+#sessions li { margin: 0 0 6px; }
+#sessions button {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+}
+#sessions button[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--fill);
+}
+#sessions .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sessions .id { display: block; color: var(--muted); font-size: 12px; }
+main { min-width: 0; min-height: 0; }
+#chat { height: 100%; }
+#notice {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  background: #3c1f1b;
+  color: #f28b82;
+  padding: 8px 12px;
+  border-radius: 8px;
+}

@@ -33,3 +33,4 @@ class SidebarSnapshot(TypedDict):
     workspace: NotRequired[str]
     permission: NotRequired[str]
     branch: NotRequired[str]
+    changes: NotRequired[dict]

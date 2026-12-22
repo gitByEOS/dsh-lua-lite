@@ -8,6 +8,15 @@ function paintMarkdown(node, text, streaming) {
 }
 
 const mounts = new WeakMap()
+const BRANCH_ICON = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="7" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="19" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="17" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 7v10M7 12.2c2.4-.3 4.6-1.6 6.4-3.1 1-.8 2.2-1.3 3.6-1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`
+
+function mountId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
 
 function labelFold(section) {
   const fold = section.querySelector(".turn-fold")
@@ -18,11 +27,11 @@ function labelFold(section) {
 export const Sidebar = {
   mount(container, actions = {}) {
     if (!(container instanceof HTMLElement) || mounts.has(container)) throw new TypeError("侧栏容器无效或已挂载")
-    for (const name of ["onSay", "onStop", "onNewSession", "onAnswer", "onDecide", "onCapture"]) {
+    for (const name of ["onSay", "onStop", "onNewSession", "onAnswer", "onDecide", "onCapture", "onCommit"]) {
       if (actions[name] !== undefined && typeof actions[name] !== "function") throw new TypeError(`侧栏动作 ${name} 必须是函数`)
     }
     const lifetime = new AbortController()
-    const instance = crypto.randomUUID()
+    const instance = mountId()
     const hadClass = container.classList.contains("dsh-sidebar")
     let isMounted = true
     let generation = 0
@@ -57,8 +66,28 @@ export const Sidebar = {
     fresh.type = "button"
     fresh.className = "tool"
     fresh.textContent = "新会话"
+    const commit = document.createElement("button")
+    commit.type = "button"
+    commit.className = "tool"
+    commit.hidden = true
+    const commitMark = document.createElement("span")
+    commitMark.className = "icon"
+    commitMark.innerHTML = BRANCH_ICON
+    const commitText = document.createElement("span")
+    commitText.textContent = "提交"
+    commit.append(commitMark, commitText)
     const facts = document.createElement("span")
     facts.className = "facts"
+    const changes = document.createElement("span")
+    changes.className = "fact changes"
+    changes.hidden = true
+    const changesLabel = document.createElement("span")
+    changesLabel.textContent = "更改"
+    const plus = document.createElement("span")
+    plus.className = "plus"
+    const minus = document.createElement("span")
+    minus.className = "minus"
+    changes.append(changesLabel, plus, minus)
     const permission = document.createElement("span")
     permission.className = "fact"
     const permissionMark = document.createElement("span")
@@ -70,11 +99,16 @@ export const Sidebar = {
     branch.className = "fact"
     const branchMark = document.createElement("span")
     branchMark.className = "icon"
-    branchMark.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="7" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="19" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="17" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 7v10M7 12.2c2.4-.3 4.6-1.6 6.4-3.1 1-.8 2.2-1.3 3.6-1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`
+    branchMark.innerHTML = BRANCH_ICON
     const branchText = document.createElement("span")
     branch.append(branchMark, branchText)
-    facts.append(permission, branch)
-    tools.append(shoot, fresh, facts)
+    facts.append(changes, permission, branch)
+    const commitTip = document.createElement("div")
+    commitTip.className = "commit-tip"
+    commitTip.hidden = true
+    commitTip.setAttribute("role", "status")
+    commitTip.textContent = "无任何修改可提交"
+    tools.append(commitTip, shoot, fresh, commit, facts)
     const shots = document.createElement("div")
     shots.className = "shots"
     const composer = document.createElement("form")
@@ -367,6 +401,20 @@ export const Sidebar = {
       }
     }
 
+    let commitTipTimer = 0
+    function hideCommitTip() {
+      commitTip.hidden = true
+      window.clearTimeout(commitTipTimer)
+    }
+    function showCommitTip() {
+      commitTip.hidden = false
+      const room = tools.clientWidth - commitTip.offsetWidth
+      const left = Math.max(0, Math.min(commit.offsetLeft, room))
+      commitTip.style.left = `${left}px`
+      commitTip.style.setProperty("--tip-arrow", `${commit.offsetLeft + commit.offsetWidth / 2 - left}px`)
+      window.clearTimeout(commitTipTimer)
+      commitTipTimer = window.setTimeout(hideCommitTip, 2600)
+    }
     function note(text) {
       const line = document.createElement("div")
       line.className = "tool"
@@ -425,6 +473,7 @@ export const Sidebar = {
       fresh.disabled = running || pending !== null
       shoot.hidden = !actions.onCapture || !actions.onSay
       shoot.disabled = pending !== null || images.length >= 8
+      commit.disabled = running || pending !== null
     }
 
     function update(snapshot) {
@@ -448,6 +497,13 @@ export const Sidebar = {
       permission.hidden = !permissionLabel
       branchText.textContent = snapshot.branch || ""
       branch.hidden = !snapshot.branch
+      const diff = snapshot.changes
+      changes.hidden = !diff
+      commit.hidden = !actions.onCommit || !diff
+      if (diff) {
+        plus.textContent = `+${diff.added}`
+        minus.textContent = `-${diff.deleted}`
+      }
       for (const item of snapshot.events) render(item)
       if (!running) { closeThinking(); sealTurn() }
     }
@@ -485,6 +541,18 @@ export const Sidebar = {
       paintAction()
     })
     listen(shoot, "click", capture)
+    listen(commit, "click", async () => {
+      if (running || pending !== null || !actions.onCommit) return
+      pending = "commit"
+      paintAction()
+      const result = await invoke("onCommit", [], "未能提交，请重试")
+      if (!result) return
+      pending = null
+      if (!result.ok && result.message === "nothing_to_commit") showCommitTip()
+      else if (!result.ok) note(result.message || "未能提交，请重试")
+      else hideCommitTip()
+      paintAction()
+    })
     listen(fresh, "click", async () => {
       if (running || pending !== null || !actions.onNewSession) return
       pending = "new"

@@ -60,6 +60,7 @@ flowchart LR
 
   subgraph Entry["调用入口与宿主"]
     workbench["dsh-lua-workbench<br/>本机工作入口 · 运行／上下文／日志"]
+    chatweb["dsh-lua-web<br/>本机聊天页 · 会话名单 · 侧栏"]
     cli["dsh-lua run（POSIX）<br/>文本／JSONL · SIGINT · 写出超时"]
     tui["dsh-lua-tui（POSIX）<br/>主屏幕追加打印 · 非全屏底带 · 树观察 · 审批"]
     python["Python 嵌入<br/>提交轮次 · 观察流 · 独立等待终态"]
@@ -70,6 +71,7 @@ flowchart LR
     workbench -.-> cli
     cli -.-> python
     tui -.-> python
+    chatweb -.-> python
     python -.-> bridge
     bridge -.-> transport
     bridge -.-> worker
@@ -106,10 +108,11 @@ flowchart LR
 | 安装版 POSIX CLI | 已通过真实管道首帧、中断与写出超时的切片验收，未通过首版全量验收 |
 | [Agent工作台](features/agent-workbench.md) | `channels/agent_workbench`提供本机工作入口，标准库HTTP桥接已安装CLI，并用 `--reply-fd` 代答审批与提问。名单列出当前 home 里多个项目的根会话；顶栏只复述未结束的子会话、工具和待审。公开日志写满32MiB一段后封存并续写下一段，运行继续。不直接嵌入后端，不新增业务循环或远程App Server |
 | [可嵌入侧栏](features/sidebar.md) | `channels/sidebar`只投影公开事件和导出静态资源；浏览器接收完整快照与动作，不持有应用、HTTP或宿主截图实现。`examples/sidebar`自行装配Application和轮询，不打进安装包；跨项目静态接入见侧栏契约 |
+| [本机聊天网页](features/chat-web.md) | `channels/web`提供 `dsh-lua-web`。进程内打开 Application，页面挂载侧栏。名单只列当前工作区根会话。默认只读、只听本机；`--listen` 可改绑定地址。`--permission-mode` 可选只读、工作区可写和离开隔离。`workspace-write` 可用 `--extra-writable-dir` 重复点名额外可写目录。有 Git 头时工具条显示更改行数；点击提交后由当前会话提交，宿主不直接写 Git。不调用 CLI、TUI 或工作台，不提供远程 App Server |
 | [行为与耗时轨迹](designs/D-CL-002-time-trace.md) | 从会话事实投影步骤、文件目标、许可、结果和耗时，按 seq／调用 ID 核对；不含供应商首 token、历史存储或界面 |
 | [图片输入与读图工具](designs/D-CL-003-image-input.md) | 重复 `--image` 提交多图，模型可 `read_image`；共用校验与视觉编码。用户附图与读图写入同一对象库，公开轨迹只有摘要 |
 | Lua 工具注册与执行 | 按服务域发现工具，模型按原调用顺序收到结果；默认 10 槽滚动并发、独立 64 调用预算与常驻 worker 已通过安装包切片验收 |
-| 工作区文件工具 | 保留原有限路径模型；`glob` 与 `grep` 只在该边界内查找。`read_skill` 先读工作区 `.dsh/skills` 与 `.agents/skills`，没有同名才读 `~/.agents/skills` 的 `SKILL.md`。规则按同样三处读取 `.dsh/rules`、`.agents/rules`、`~/.agents/rules`，同名只留先找到的一份，进入开发者说明。技能目录名和最后一级文件可以跟随，工作区目标留在工作区内，主目录目标留在家目录且避开当前工作区。`~/.agents`、`skills` 和规则目录不跟随，不扫描 `~/.claude/skills`。每次模型请求把规则、团队说明和技能目录分成独立的 `<system-reminder>`。规则文件开头成对的 YAML 头不进入说明。目录只含名字和描述，正文仍由 `read_skill` 读取。Bash由独立生产方和宿主原语执行，不由文件工具扩权。前台缺省等待120秒，上限600秒，到期转入后台；登记失败则取消该命令。可写档另允许平台临时目录。三态见[权限清单](features/permission.md)，macOS安装包已验收，Linux bwrap仍无实机 |
+| 工作区文件工具 | 保留原有限路径模型；`glob` 与 `grep` 只在该边界内查找。`read_skill` 先读工作区 `.dsh/skills` 与 `.agents/skills`，没有同名才读 `~/.agents/skills` 的 `SKILL.md`。规则按同样三处读取 `.dsh/rules`、`.agents/rules`、`~/.agents/rules`，同名只留先找到的一份，进入开发者说明。技能目录名和最后一级文件可以跟随，工作区目标留在工作区内，主目录目标留在家目录且避开当前工作区。`~/.agents`、`skills` 和规则目录不跟随，不扫描 `~/.claude/skills`。每次模型请求把规则、团队说明、技能目录和工作区指令分成独立的 `<system-reminder>`。规则文件开头成对的 YAML 头不进入说明。目录只含名字和描述，正文仍由 `read_skill` 读取。工作区指令读取用户全局 `AGENTS.md`，以及项目根到工作区的 `AGENTS.md`／`CLAUDE.md` 与对应 `.local.md`。Bash由独立生产方和宿主原语执行，不由文件工具扩权。前台缺省等待120秒，上限600秒，到期转入后台；登记失败则取消该命令。可写档另允许平台临时目录，以及调用方点名的额外可写目录。三态见[权限清单](features/permission.md)，macOS安装包已验收，Linux bwrap仍无实机 |
 | 可配置模型步数 | `--max-steps`／`DSH_MAX_STEPS`／`ApplicationSpec.max_steps`；省略不限制 |
 | [同会话上下文切换](designs/D-CP-001-same-session-context-switch.md) | backend 新装配 `compaction`，agent_loop 在明确超限后调用；保留当前意图及最近完整工具交换，最多 64 次辅助请求与同一步一次恢复；session 原子替换并可冷重放。优菈独立验收Pass，53个压缩场景及完整安装包322项通过；不包含阈值预压 |
 | 本地一级子代理 | 启动回执、子清理后通知、父后续turn、活跃8／深度1、树wait／来源停止；新增默认spawn prepare_continuable、同session消息续聊与新activation、持久descriptor/catalog及冷恢复，TASK-015 已通过。根 `start_turn` 对子仍拒绝，一次性 provider 不可续聊 |
@@ -131,7 +134,7 @@ TASK-010优菈第5轮Pass：完整安装包独立回归171项、41子测试，22
 
 backend 同时装配待办、同会话目标与团队任务板。`todo` 以 `allowParallelInProgress=true` 加载，`tool-todo` 注册 `todo_write`。`goal`、`tool-goal` 与 `goal-round-driver` 提供 `create_goal`、`get_goal`、`update_goal`，轮次结束且条件齐备时向原会话续跑。`agent-team`默认开启；无已存`team/mode`的根（包括执行续聊的旧根）按`defaultEnabled`初始化一次，显式false可关闭，历史true／false不覆盖；只读历史查询不初始化。准备步骤才挂上 `team_task_create`、`team_task_get`、`team_task_list`、`team_task_update` 和固定 `team:policy`。这些工具在权限表里都是 compute。
 
-后台任务、持久Shell与权限三态已接入当前装配。`workspace-write` 对链接工作区额外授权仓库 `.git`，不跟随符号链接。`session-projection` 按键折叠，一个键失败停在自己的已接受前缀。JB/PM模块门禁与 macOS 安装包验收已通过；全仓历史失联仍不放行首版，Linux bwrap仍无实机。实际边界见[后台任务](features/jobs.md)、[权限](features/permission.md)与对应契约。
+后台任务、持久Shell与权限三态已接入当前装配。`workspace-write` 对链接工作区额外授权仓库 `.git`，不跟随符号链接。调用方给出的额外可写目录只在这一档生效。`session-projection` 按键折叠，一个键失败停在自己的已接受前缀。JB/PM模块门禁与 macOS 安装包验收已通过；全仓历史失联仍不放行首版，Linux bwrap仍无实机。实际边界见[后台任务](features/jobs.md)、[权限](features/permission.md)与对应契约。
 
 CLI `run --config` 与 TUI 执行模式 `--config` 共用宿主 `read_configuration`，只接受显式 JSON 的 `user_overlay`／`caller_overlay`，仍由现有 Lua Loader 校验及装配。TUI 的 `--project` 不加载该文件。`permission-policy.config.tools` 可声明已知工具的许可／拒绝／待审策略，不改变宿主文件硬上限。JSONL 后续根／子接纳使用顶层 `turn_accepted`，不再包装为普通 `event`。本轮实现单测与产品验收分开记录，见 [TUI 前核验](upstream/tui-readiness.md)。
 
