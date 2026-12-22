@@ -220,6 +220,9 @@ class TurnDriver:
         if operation == "skill_catalog":
             from dsh_lua.host.user_agents import skill_catalog
             return skill_catalog(self.tools.files)
+        if operation == "agent_instructions":
+            from dsh_lua.host.agent_instructions import render_instructions
+            return render_instructions(self.tools.files)
         if operation == "tool_capabilities":
             return self.capabilities()
         if operation == "tool_start":

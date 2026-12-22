@@ -1,6 +1,6 @@
 # 验收契约：并行工具
 
-> 功能来源：[并行工具](../../docs/features/tools.md)；设计：[D-TL-001](../../docs/designs/D-TL-001-parallel-tools.md)、[D-TL-002](../../docs/designs/D-TL-002-error-code.md)、[D-TL-003](../../docs/designs/D-TL-003-workspace-search.md)
+> 功能来源：[并行工具](../../docs/features/tools.md)；设计：[D-TL-001](../../docs/designs/D-TL-001-parallel-tools.md)、[D-TL-002](../../docs/designs/D-TL-002-error-code.md)、[D-TL-003](../../docs/designs/D-TL-003-workspace-search.md)、[D-TL-007](../../docs/designs/D-TL-007-agent-instructions.md)
 > 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`
 
 ## 验收清单
@@ -55,6 +55,9 @@
 | AC-TL-041 | F-TL-024 | `disable-model-invocation: true` 的技能不进入目录，`read_skill` 返回 `skill_not_model_invocable`。低优先级同名不顶上 | 单测：高优先级标不可调用，低优先级同名有描述 | `tests/unit/test_user_agents.py` | `test_ac_tl_041` |
 | AC-TL-042 | F-TL-024 | 描述超过 500 个字符时，目录保留前 497 个字符并接 `...`，连续空白收成一个空格 | 单测：写入超长且含连续空白的描述后跑一轮 | `tests/unit/test_user_agents.py` | `test_ac_tl_042` |
 | AC-TL-043 | F-TL-022、F-TL-023 | 规则文件开头成对的 YAML 头不进入开发者说明，其后正文仍在。没有结束行的文件整篇进入。去掉头后没有正文的文件不进入 | 单测：主目录和工作区各放一份带 YAML 头的规则，另放一份未闭合的头和一份只有头的文件，跑一轮 | `tests/unit/test_user_agents.py` | `test_ac_tl_043` |
+| AC-TL-044 | F-TL-025 | 第一次模型请求在技能目录之后出现工作区指令。顺序是用户全局、项目根、工作区。会话消息不含这段说明。没有指令文件时不出现该段 | 单测：写入家目录与项目指令后跑一轮，再在空工作区跑一轮 | `tests/unit/test_agent_instructions.py` | `test_ac_tl_044` |
+| AC-TL-045 | F-TL-025 | 工作区是仓库子目录时读到项目根指令。同目录 `AGENTS.local.md` 出现在 `AGENTS.md` 之后。家目录根是符号链接、家目录文件指向当前工作区、项目文件指向项目根外时，这些文件不进入 | 单测：构造子目录工作区、本地 overlay 和三类越界链接后跑一轮 | `tests/unit/test_agent_instructions.py` | `test_ac_tl_045` |
+| AC-TL-046 | F-TL-026 | 同组后一份与前一份去掉首尾空白后相同则不重复。用户全局或项目链超过 65536 字节时，更宽泛的整文件先省略，仍超出则截断最具体的一份 | 单测：写入重复正文和超预算文件后渲染指令 | `tests/unit/test_agent_instructions.py` | `test_ac_tl_046` |
 
 ## 本次控制工具验收
 
@@ -94,3 +97,4 @@ AC-TL-026：2026-12-04，独立非编辑uv wheel的真实worker／发信前后�
 | 2026-12-15 | AC-TL-035、AC-TL-036、AC-TL-039–042 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py tests/unit/test_shell_process.py -q` 32 通过。规则、团队说明、技能目录各一段 `<system-reminder>`。第二次请求仍有目录，正文只在工具结果。`description: \|` 不进目录。未重跑安装包，未在 4117 复验 |
 | 2026-12-15 | AC-TL-043 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py::test_ac_tl_043 tests/unit/test_user_agents.py::test_ac_tl_035 tests/unit/test_user_agents.py::test_ac_tl_036 tests/unit/test_user_agents.py::test_ac_tl_037 -q` 4 通过。成对 YAML 头不进开发者说明，正文仍在。未闭合的头整篇进入，只有头的文件不进入。未重跑安装包，未在 4117 复验 |
 | 2026-12-15 | AC-TL-039 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py::test_ac_tl_039 -q` 1 通过。目录框内说明为简体中文，标签仍是 `<available_skills>` 与 `read_skill`。未在 4117 复验 |
+| 2026-12-22 | AC-TL-044–046 | 通过 | `feat_check.sh . TL` 46/46。可编辑环境 `.venv/bin/python -m pytest tests/unit/test_agent_instructions.py tests/unit/test_user_agents.py -q --import-mode=importlib` 13 通过。用户全局、项目根、工作区按序进入独立 `<system-reminder>`，会话用户消息不含这段。子目录工作区读到根指令和 `.local.md`。家目录根符号链接、指向当前工作区的家目录文件、指向项目根外的项目文件不进入。同组重复正文只留先一份。超预算时先省略更宽文件再截断最具体一份。未重跑安装包，未在 4117 复验 |
