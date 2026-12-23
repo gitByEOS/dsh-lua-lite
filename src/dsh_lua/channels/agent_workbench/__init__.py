@@ -17,8 +17,10 @@ import urllib.request
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 import uuid
 
+from dsh_lua.api import ApplicationError
 from dsh_lua.host.model_http import EFFORTS
 from dsh_lua.host.project_store import workspace_project_id
+from dsh_lua.host.sandbox import freeze_extra_writable_dirs
 
 
 PAGE = Path(__file__).with_name("index.html")
@@ -152,6 +154,8 @@ class Run:
             command += ["--session", self.session_id]
         if manager.config:
             command += ["--config", str(manager.config)]
+        for directory in manager.extra_writable_dirs:
+            command += ["--extra-writable-dir", str(directory)]
         read_fd, write_fd = os.pipe()
         os.set_inheritable(read_fd, True)
         command += ["--reply-fd", str(read_fd), "--", payload["prompt"]]
@@ -350,7 +354,8 @@ class Run:
 
 
 class Manager:
-    def __init__(self, cli, workspace, logs, config=None, environment=None):
+    def __init__(self, cli, workspace, logs, config=None, environment=None,
+                 extra_writable_dirs=()):
         self.cli = Path(cli).expanduser().resolve(strict=True)
         self.workspace = Path(workspace).expanduser().resolve(strict=True)
         if not self.cli.is_file() or not os.access(self.cli, os.X_OK) or not self.workspace.is_dir():
@@ -358,6 +363,10 @@ class Manager:
         self.config = Path(config).expanduser().resolve(strict=True) if config else None
         if self.config and not self.config.is_file():
             raise ValueError("装配文件必须是普通文件")
+        try:
+            self.extra_writable_dirs = freeze_extra_writable_dirs(tuple(extra_writable_dirs or ()))
+        except ApplicationError:
+            raise ValueError("额外可写目录必须是已存在的物理目录") from None
         self.logs = Path(logs).expanduser().resolve()
         self.logs.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.environment = dict(os.environ if environment is None else environment)
@@ -434,7 +443,6 @@ class Manager:
                              for session_id, (path, title) in roots.items()]}
 
     def catalog(self):
-        from dsh_lua.api import ApplicationError
         from dsh_lua.host.project_store import list_registered_projects
         home = self.environment.get("DSH_LUA_HOME", "")
         sessions = []
@@ -632,6 +640,8 @@ def _parser():
                         help="固定的CLI路径，默认同一安装环境")
     parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="任务所在工作区")
     parser.add_argument("--config", type=Path, help="固定的显式JSON装配文件")
+    parser.add_argument("--extra-writable-dir", type=Path, action="append", default=[],
+                        help="可写档额外允许写入的目录，可重复指定")
     parser.add_argument("--logs", type=Path, default=Path(".claude/agent-workbench"), help="公开日志保存目录")
     parser.add_argument("--port", type=int, default=0, help="本机监听端口，默认自动分配")
     return parser
@@ -641,7 +651,8 @@ def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
     try:
-        manager = Manager(args.cli, args.workspace, args.logs, args.config)
+        manager = Manager(args.cli, args.workspace, args.logs, args.config,
+                          extra_writable_dirs=args.extra_writable_dir)
         with WorkbenchServer(manager, args.port) as server:
             print(f"打开 http://127.0.0.1:{server.server_port}/", flush=True)
             print("默认只读；模型及凭据继承启动环境，Ctrl+C停止本工作台启动的运行", flush=True)

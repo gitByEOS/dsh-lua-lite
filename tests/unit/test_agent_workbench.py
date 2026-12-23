@@ -1,9 +1,11 @@
 """安装版工作台的默认路径、入口参数和静态资源。"""
 
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -803,3 +805,61 @@ assert.deepEqual([...store.rows.values()].map((row)=>row.event.text), ["前","�
 """
     result = subprocess.run(["node", "-e", script.group(1) + code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def _stub_cli(tmp_path):
+    stub_dir = tmp_path / "stub"
+    stub_dir.mkdir()
+    cli = tmp_path / "cli"
+    cli.write_text(f"""#!{sys.executable}
+import json, os, sys, time
+args = sys.argv[1:]
+home = os.environ["STUB_DIR"]
+if args[:2] == ["history", "list"]:
+    print(json.dumps({{"kind": "result", "state": "succeeded", "sessions": []}}))
+    raise SystemExit(0)
+session = args[args.index("--session") + 1] if "--session" in args else f"{{os.getpid():032x}}"
+open(os.path.join(home, "argv"), "w").write("\\n".join(args))
+print(json.dumps({{"version": 1, "kind": "accepted", "session_id": session, "root_session_id": session, "turn_id": "turn", "project_id": "project"}}), flush=True)
+time.sleep(0.2)
+""")
+    cli.chmod(0o755)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    return cli, workspace, stub_dir
+
+
+def _await_argv(manager, stub_dir):
+    started = manager.start({"prompt": "看参数", "model": "stub", "permission_mode": "workspace-write"})
+    deadline = time.monotonic() + 5
+    path = stub_dir / "argv"
+    while time.monotonic() < deadline and not path.exists():
+        time.sleep(0.05)
+    assert path.exists()
+    manager.require(started["run_id"]).stop()
+    return path.read_text(encoding="utf-8").splitlines()
+
+
+def test_ac_aw_026(tmp_path):
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    cli, workspace, stub_dir = _stub_cli(tmp_path)
+    args = agent_workbench._parser().parse_args([
+        "--cli", str(cli), "--workspace", str(workspace),
+        "--extra-writable-dir", str(extra), "--extra-writable-dir", str(extra),
+    ])
+    assert args.extra_writable_dir == [extra, extra]
+    manager = agent_workbench.Manager(
+        cli, workspace, tmp_path / "logs",
+        environment={"PATH": os.environ["PATH"], "STUB_DIR": str(stub_dir)},
+        extra_writable_dirs=args.extra_writable_dir,
+    )
+    try:
+        argv = _await_argv(manager, stub_dir)
+        assert argv.count("--extra-writable-dir") == 1
+        assert str(extra.resolve()) in argv
+    finally:
+        manager.close()
+    missing = tmp_path / "missing"
+    with pytest.raises(ValueError, match="额外可写目录"):
+        agent_workbench.Manager(cli, workspace, tmp_path / "logs-missing", extra_writable_dirs=[missing])

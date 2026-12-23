@@ -12,7 +12,7 @@
 
 ## 关联功能
 
-[权限](../features/permission.md)、[命令行](../features/cli.md)、[本机聊天网页](../features/chat-web.md)
+[权限](../features/permission.md)、[命令行](../features/cli.md)、[本机聊天网页](../features/chat-web.md)、[Agent工作台](../features/agent-workbench.md)
 
 ## 架构设计
 
@@ -30,6 +30,8 @@ ApplicationSpec(
 dsh-lua run --workspace "$PWD" --permission-mode workspace-write \
   --extra-writable-dir /abs/server --extra-writable-dir /abs/cache -- '推送'
 dsh-lua-web --workspace "$PWD" --permission-mode workspace-write \
+  --extra-writable-dir /abs/server
+dsh-lua-workbench --workspace "$PWD" \
   --extra-writable-dir /abs/server
 ```
 
@@ -54,6 +56,9 @@ CLI / 聊天页 / 嵌入方
   → ApplicationSpec.extra_writable_dirs
   → 打开时校验并冻结
   → Sandbox 只在 workspace-write 写入 Seatbelt / bwrap
+工作台
+  → 启动时收下同一旗帜
+  → 每次运行转给 CLI `--extra-writable-dir`
 文件工具
   → 仍只接受工作区相对路径
 ```
@@ -78,7 +83,7 @@ CLI / 聊天页 / 嵌入方
 | 会话运行中再 `registerWritableRoot` | 本地不加 grant 表；本切片只接受启动时点名 |
 | 文件工具也写额外目录 | 会打破工作区 `dir_fd` 路径模型 |
 | 额外目录跟随符号链接 | 链接可以指到未点名的目录 |
-| 本切片改 TUI 和工作台 | TUI 任务进行中；工作台只转发 CLI，不另做权限界面 |
+| 本切片改 TUI | TUI 任务进行中；工作台后来只转发 CLI，不另做权限界面 |
 | 对外沿用 `additionalWritableRoots`／`--additional-writable-root` | `root` 和工作区根撞名，命令行也不像调用方用语 |
 | 同时保留新旧旗帜 | 兼容别名会留下两套公开名字 |
 
@@ -99,3 +104,4 @@ CLI / 聊天页 / 嵌入方
 |---|---|---|
 | 2026-12-22 | 对齐上游可写档的额外目录 | 单根加数组；只扩 Bash 沙箱；启动时点名 |
 | 2026-12-22 | 公开名字与单根冲突 | 旗帜改为 `--extra-writable-dir`，字段改为 `extra_writable_dirs`，不留旧名 |
+| 2026-12-23 | 工作台要把额外目录交给 CLI | 工作台启动收下 `--extra-writable-dir` 并转发给每次 `dsh-lua run` |

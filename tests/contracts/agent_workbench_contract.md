@@ -1,6 +1,6 @@
 # 验收契约：Agent工作台
 
-功能来源：[Agent工作台](../../docs/features/agent-workbench.md)；设计：[D-AW-001](../../docs/designs/D-AW-001-agent-workbench.md)、[D-AW-003](../../docs/designs/D-AW-003-model-catalog.md)、[D-AW-004](../../docs/designs/D-AW-004-session-runs.md)、[D-AW-005](../../docs/designs/D-AW-005-persisted-roots.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)
+功能来源：[Agent工作台](../../docs/features/agent-workbench.md)；设计：[D-AW-001](../../docs/designs/D-AW-001-agent-workbench.md)、[D-AW-003](../../docs/designs/D-AW-003-model-catalog.md)、[D-AW-004](../../docs/designs/D-AW-004-session-runs.md)、[D-AW-005](../../docs/designs/D-AW-005-persisted-roots.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)
 
 先运行官方`feat_check.sh . AW`，通过后按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后手动运行`python -m pytest tests/e2e/test_agent_workbench.py --import-mode=importlib -v`；真实CLI节点必须指定非可编辑安装命令`DSH_LUA_EXECUTABLE`及匹配解释器，浏览器使用本机Chromium。缺失、跳过和环境阻塞均非通过，不进入常规产品目录。
 
@@ -34,6 +34,7 @@
 | AC-AW-023 | F-AW-020 | 当前 home 的多个项目根会话出现在同一名单，子会话不出现。两个工作区时选项带目录名 | 登记两个临时项目后调用 `catalog`；Node 执行选项文案 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_023` |
 | AC-AW-024 | F-AW-021 | 未结束的子会话、已开始的工具和未结算审批出现在活状态。结束后这三项都消失。排队中的工具不出现 | Node 执行网页内 `liveFacts` | `tests/unit/test_agent_workbench.py` | `test_ac_aw_024` |
 | AC-AW-025 | F-AW-022 | 段满后封存并打开下一段，帧顺序保持，运行不停止。分段标记不进时间线。放不进一段的单帧拒绝写入 | 直接调用分段写入；Node 执行网页内投影 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_025` |
+| AC-AW-026 | F-AW-023 | 重复额外目录进入每次 CLI 命令；缺失目录在工作台打开前拒绝 | 桩 CLI 记下参数；非法目录构造 Manager | `tests/unit/test_agent_workbench.py` | `test_ac_aw_026` |
 
 ## 执行记录
 
@@ -64,6 +65,7 @@
 | 2026-12-11 | AC-AW-021 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_021 -q --import-mode=importlib` 通过。思考行标成「思考」，回复不覆盖它。未在 4117 页面复验 |
 | 2026-12-11 | AC-AW-022 | 源码单测通过，4117 页面核对 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_022 -q --import-mode=importlib` 通过。4117 会话 `ed77c5de36e94c1db5a0e293aab72d4f` 左侧顺序为证明题、换一题、思考、回复 |
 | 2026-12-15 | AC-AW-025 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_025 -q --import-mode=importlib` 为 1 passed。段满后换文件，帧序保持，超长单帧不写入。分段标记不进时间线。未在 4117 复验 |
+| 2026-12-23 | AC-AW-026 | 通过 | 官方 AW 锚点 26/26。`test_ac_aw_026` 通过。重启后的 4117 带物理额外目录，运行 `fdc8a216399d4b759375c5151f7f0951` 的 CLI 收到 `--extra-writable-dir`，会话 `e48721b364db4637b9fe01ed2e29b859` 写入 `probe.txt`。未重跑独立安装包 |
 
 工作台wheel SHA256 `42a10814422d97cefb2035a74880d1c38f74c12c944dd7ce5ceca65cfb15186d`，85个Python／Lua／HTML文件与源码及独立安装包一致；解释器`/tmp/dsh-lua-agent-workbench-verify/bin/python`，完整证据`.claude/agent-workbench-acceptance/README.md`。下方旧安装与原始日志路径是历史证据，不改写为新入口。
 
