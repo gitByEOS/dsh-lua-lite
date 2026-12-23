@@ -650,6 +650,10 @@ def test_ac_tl_030(tmp_path):
         nested = tmp_path / "pkg" / "src"
         nested.mkdir(parents=True)
         (nested / "manager.lua").write_text("notifySettlement\n", encoding="utf-8")
+        docs = tmp_path / "docs" / "designs"
+        docs.mkdir(parents=True)
+        (tmp_path / "docs" / "task.md").write_text("task\n", encoding="utf-8")
+        (docs / "index.md").write_text("index\n", encoding="utf-8")
         hidden = tmp_path / ".secret"
         hidden.mkdir()
         (hidden / "hidden.lua").write_text("notifySettlement\n", encoding="utf-8")
@@ -664,6 +668,12 @@ def test_ac_tl_030(tmp_path):
             }, nullcontext())
             assert listed["state"] == "succeeded"
             assert listed["value"]["paths"] == ["pkg/src/manager.lua"]
+            nested = await reader.run({
+                "id": "nested", "name": "glob", "arguments": {"pattern": "docs/**", "path": "."},
+                "executor": {"module": "tools.workspace", "export": "glob"},
+            }, nullcontext())
+            assert nested["state"] == "succeeded"
+            assert nested["value"]["paths"] == ["docs/designs/index.md", "docs/task.md"]
             rejected = await reader.run({
                 "id": "bad", "name": "glob", "arguments": {"pattern": "../out.lua"},
                 "executor": {"module": "tools.workspace", "export": "glob"},

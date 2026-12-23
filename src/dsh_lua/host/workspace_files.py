@@ -1,10 +1,10 @@
 """基于已打开工作区的文件描述符执行有限文本 I/O。"""
 
+import fnmatch
 import hashlib
 import os
 import re
 import stat
-from pathlib import PurePosixPath
 from uuid import uuid4
 
 
@@ -49,6 +49,22 @@ def pattern_parts(value):
         if part in ("", ".", "..") or part.startswith(".") or len(os.fsencode(part)) > 255:
             return None
     return parts
+
+
+def glob_matches(path, pattern):
+    """按 globstar 匹配相对路径。不含斜杠的模式匹配任意深度的文件名。"""
+    if "/" not in pattern:
+        return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
+    return _glob_parts(path.split("/"), pattern.split("/"))
+
+
+def _glob_parts(names, patterns):
+    if not patterns:
+        return not names
+    head, rest = patterns[0], patterns[1:]
+    if head == "**":
+        return _glob_parts(names, rest) or (bool(names) and _glob_parts(names[1:], patterns))
+    return bool(names) and fnmatch.fnmatchcase(names[0], head) and _glob_parts(names[1:], rest)
 
 
 class FileError(Exception):
@@ -208,8 +224,12 @@ class WorkspaceFiles:
         if set(arguments) - {"pattern", "path"} or type(arguments.get("pattern")) is not str:
             raise FileError("invalid_tool_arguments")
         raw = arguments.get("path", "")
-        if raw == "":
+        if raw == "" or raw == ".":
             return []
+        if type(raw) is str and raw.startswith("./"):
+            raw = raw[2:]
+            if raw == "" or raw == ".":
+                return []
         parts = path_parts(raw)
         if parts is None:
             raise FileError("invalid_tool_arguments")
@@ -224,7 +244,7 @@ class WorkspaceFiles:
         matched = []
         for path in found:
             relative = path[len(prefix):] if prefix else path
-            if PurePosixPath(relative).match(arguments["pattern"]):
+            if glob_matches(relative, arguments["pattern"]):
                 matched.append(path)
         matched.sort()
         return {"paths": matched[:SEARCH_CAP], "truncated": scanned or len(matched) > SEARCH_CAP}

@@ -257,14 +257,26 @@ return {
                 local rules = host.await("turn.user_rules")
                 local catalog = host.await("turn.skill_catalog")
                 local instructions = host.await("turn.agent_instructions")
-                local segments = { rules, team_text, catalog, instructions }
                 local tools = host.array()
+                local visible = {}
                 for _, descriptor in ipairs(registry:list(ctx)) do
                     if access(descriptor.name) then
                         tools[#tools + 1] = { name = descriptor.name, description = descriptor.description,
                             input_schema = descriptor.input_schema }
+                        visible[descriptor.name] = true
                     end
                 end
+                local guidance = {}
+                if visible.read_file then
+                    guidance[#guidance + 1] = "阅读文本用 read_file，不要用 bash 的 cat、sed、head 或 tail。"
+                end
+                if visible.glob then
+                    guidance[#guidance + 1] = "查找文件用 glob，不要用 bash 的 find 或 ls。"
+                end
+                if visible.grep then
+                    guidance[#guidance + 1] = "搜索正文用 grep，不要用 bash 的 grep 或 rg。需要上下文时再用 read_file。"
+                end
+                local segments = { rules, team_text, catalog, instructions, table.concat(guidance, "\n") }
                 return tools, segments
             end
             local options = {

@@ -178,3 +178,29 @@ def test_ac_tl_046(tmp_path, monkeypatch):
     assert specific not in fitted
     user_chain = "说明来自：~/.agents/AGENTS.md" + fitted.split("说明来自：~/.agents/AGENTS.md", 1)[1].split("说明来自：AGENTS.md", 1)[0]
     assert len(user_chain.encode("utf-8")) <= INSTRUCTION_LIMIT
+
+
+def test_ac_tl_048(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "AGENTS.md").write_text("工具用法之前的工作区说明", encoding="utf-8")
+    request = _run(workspace, "看工具用法")
+    developers = _developers(request)
+    instructions_at = next(
+        index for index, text in enumerate(developers) if "工具用法之前的工作区说明" in text
+    )
+    guidance_at = next(index for index, text in enumerate(developers) if "查找文件用 glob" in text)
+    assert instructions_at < guidance_at
+    guidance = developers[guidance_at]
+    assert guidance.startswith("<system-reminder>\n")
+    assert "阅读文本用 read_file" in guidance
+    assert "查找文件用 glob" in guidance
+    assert "搜索正文用 grep" in guidance
+    assert "不要用 bash 的 cat、sed、head 或 tail" in guidance
+    assert "不要用 bash 的 find 或 ls" in guidance
+    assert "不要用 bash 的 grep 或 rg" in guidance
+    assert "需要上下文时再用 read_file" in guidance
+    assert guidance.rstrip().endswith("</system-reminder>")
+    assert all(item["role"] != "user" or "查找文件用 glob" not in item.get("text", "")
+               for item in request["messages"])

@@ -41,7 +41,7 @@
 | AC-TL-027 | F-TL-016 | 子目录相对路径读到原文与摘要；越界、隐藏、链接被拒绝 | 安装版 worker：写入子目录文本后读取，再逐项注入越界与链接路径 | `tests/integration/test_tools.py` | `test_ac_tl_027` |
 | AC-TL-028 | F-TL-017 | 同一相对路径可新建、编辑和读图；父目录不存在、绝对路径、`..`、隐藏段和符号链接被拒绝 | 工作区 worker：在已有子目录写入、改写和读取图片，再注入拒绝路径 | `tests/integration/test_tools.py` | `test_ac_tl_028` |
 | AC-TL-029 | F-TL-018 | 工具宿主失败时结果码等于 `ApplicationError.code`；未知异常为 `host_operation_failed` 加类名且不含异常文本 | 嵌入应用：一次已知错误和一次带密钥文本的未知异常，核对返回码、类名和文本缺失 | `tests/unit/test_application.py` | `test_ac_tl_029` |
-| AC-TL-030 | F-TL-019 | `glob` 列出工作区内匹配的普通文件；隐藏段、符号链接和 `..` 不出现 | 工作区 worker：写入子目录文件、隐藏文件和指向区外的符号链接后按模式列出 | `tests/integration/test_tools.py` | `test_ac_tl_030` |
+| AC-TL-030 | F-TL-019 | `glob` 列出工作区内匹配的普通文件；隐藏段、符号链接和 `..` 不出现。`docs/**` 含嵌套文件，`path` 为 `.` 时从根查找 | 工作区 worker：写入嵌套文件、隐藏文件和指向区外的符号链接后，用 `docs/**` 与 `path=.` 列出 | `tests/integration/test_tools.py` | `test_ac_tl_030` |
 | AC-TL-031 | F-TL-019 | `grep` 返回匹配行的路径、行号和文本；符号链接另一侧的文本不出现 | 工作区 worker：在已有文本上查找一行，并确认区外符号链接内容不在结果里 | `tests/integration/test_tools.py` | `test_ac_tl_031` |
 | AC-TL-032 | F-TL-019 | 只读会话里模型调用 `glob` 和 `grep` 都得到成功结果 | 应用：默认只读回合由回环模型同批调用两者，核对路径和匹配行 | `tests/integration/test_tools.py` | `test_ac_tl_032` |
 | AC-TL-033 | F-TL-020 | `read_skill` 读到 `.dsh/skills` 的正文，同名时不读 `.agents/skills`，也不读 `.claude/skills`。指向区外的技能目录、其他隐藏路径被拒绝 | 工作区 worker：写入两处技能、旧目录、区外目录符号链接和隐藏文件后调用 `read_skill` | `tests/integration/test_tools.py` | `test_ac_tl_033` |
@@ -58,6 +58,8 @@
 | AC-TL-044 | F-TL-025 | 第一次模型请求在技能目录之后出现工作区指令。顺序是用户全局、项目根、工作区。会话消息不含这段说明。没有指令文件时不出现该段 | 单测：写入家目录与项目指令后跑一轮，再在空工作区跑一轮 | `tests/unit/test_agent_instructions.py` | `test_ac_tl_044` |
 | AC-TL-045 | F-TL-025 | 工作区是仓库子目录时读到项目根指令。同目录 `AGENTS.local.md` 出现在 `AGENTS.md` 之后。家目录根是符号链接、家目录文件指向当前工作区、项目文件指向项目根外时，这些文件不进入 | 单测：构造子目录工作区、本地 overlay 和三类越界链接后跑一轮 | `tests/unit/test_agent_instructions.py` | `test_ac_tl_045` |
 | AC-TL-046 | F-TL-026 | 同组后一份与前一份去掉首尾空白后相同则不重复。用户全局或项目链超过 65536 字节时，更宽泛的整文件先省略，仍超出则截断最具体的一份 | 单测：写入重复正文和超预算文件后渲染指令 | `tests/unit/test_agent_instructions.py` | `test_ac_tl_046` |
+| AC-TL-047 | F-TL-019 | `glob` 的 `docs/**` 列出嵌套普通文件；`path` 为 `.` 或 `./` 时与省略 `path` 一样从工作区根查找；`path` 为 `./docs` 时与 `docs` 列出同一组嵌套文件 | 单测：写入嵌套文件后分别用 `docs/**`、`path=.`、`path=./` 和 `path=./docs` 调用 `glob` | `tests/unit/test_workspace_files.py` | `test_ac_tl_047` |
+| AC-TL-048 | F-TL-027 | 第一次模型请求在工作区指令之后出现工具用法。正文含阅读文本用 `read_file`、查找文件用 `glob`、搜索正文用 `grep`，并写明不要用 bash 的 cat、sed、head、tail、find、ls、grep 或 rg，需要上下文时再用 `read_file`。会话用户消息不含这段 | 单测：写入工作区 `AGENTS.md` 后跑一轮，检查指令段与工具用法段的先后、正文和会话消息 | `tests/unit/test_agent_instructions.py` | `test_ac_tl_048` |
 
 ## 本次控制工具验收
 
@@ -98,3 +100,6 @@ AC-TL-026：2026-12-04，独立非编辑uv wheel的真实worker／发信前后�
 | 2026-12-15 | AC-TL-043 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py::test_ac_tl_043 tests/unit/test_user_agents.py::test_ac_tl_035 tests/unit/test_user_agents.py::test_ac_tl_036 tests/unit/test_user_agents.py::test_ac_tl_037 -q` 4 通过。成对 YAML 头不进开发者说明，正文仍在。未闭合的头整篇进入，只有头的文件不进入。未重跑安装包，未在 4117 复验 |
 | 2026-12-15 | AC-TL-039 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_user_agents.py::test_ac_tl_039 -q` 1 通过。目录框内说明为简体中文，标签仍是 `<available_skills>` 与 `read_skill`。未在 4117 复验 |
 | 2026-12-22 | AC-TL-044–046 | 通过 | `feat_check.sh . TL` 46/46。可编辑环境 `.venv/bin/python -m pytest tests/unit/test_agent_instructions.py tests/unit/test_user_agents.py -q --import-mode=importlib` 13 通过。用户全局、项目根、工作区按序进入独立 `<system-reminder>`，会话用户消息不含这段。子目录工作区读到根指令和 `.local.md`。家目录根符号链接、指向当前工作区的家目录文件、指向项目根外的项目文件不进入。同组重复正文只留先一份。超预算时先省略更宽文件再截断最具体一份。未重跑安装包，未在 4117 复验 |
+| 2026-12-23 | AC-TL-030、AC-TL-047、AC-TL-048 | 通过 | `feat_check.sh . TL` 48/48。可编辑环境 `.venv/bin/python -m pytest tests/unit/test_workspace_files.py tests/unit/test_agent_instructions.py tests/unit/test_user_agents.py tests/integration/test_tools.py::test_ac_tl_030 tests/integration/test_tools.py::test_ac_tl_031 tests/integration/test_tools.py::test_ac_tl_032 -q --import-mode=importlib` 19 通过。`docs/**` 列出嵌套文件，`path=.` 从根查找。模型请求含工具用法。未重跑安装包 |
+| 2026-12-23 | 工作台随机探索 | 通过 | 重启后的 4117，模型 `gpt-6.2-sol[1m]`，只读。提示未点名工具。会话 `b8857b265e554f978e22b23b70da1855` 用 grep/glob/read_file 共 14 次、bash 0 次。会话 `835a5ef4101a4240bc6c039bb01036f8` 用 grep/glob/read_file 共 8 次、bash 0 次。会话 `eef03398d93247509180282bf674342a` 用 grep/glob/read_file 共 17 次、bash 0 次。三次请求都带工具用法说明 |
+| 2026-12-23 | AC-TL-030、AC-TL-047、AC-TL-048 | 通过 | `feat_check.sh . TL` 48/48。可编辑环境 `.venv/bin/python -m pytest tests/unit/test_workspace_files.py tests/unit/test_agent_instructions.py tests/integration/test_tools.py::test_ac_tl_030 tests/integration/test_tools.py::test_ac_tl_031 tests/integration/test_tools.py::test_ac_tl_032 -q --import-mode=importlib` 9 通过。`docs/**` 与 `path=.` 由集成测试列出嵌套文件。`path=./` 与 `path=./docs` 由单测覆盖。写入 `AGENTS.md` 后工具用法出现在工作区指令之后。未重跑安装包 |
