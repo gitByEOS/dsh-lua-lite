@@ -1,11 +1,17 @@
 import json
+import ssl
 import unittest
 from itertools import product
+from pathlib import Path
 
 import httpx
+import pytest
 
 from dsh_lua.api import ApplicationError
-from dsh_lua.host.model_http import ModelGatewayError, make_transport, model_client_timeout, responses_endpoint
+from dsh_lua.channels.cli import _parser
+from dsh_lua.host.model_http import (
+    ModelGatewayError, bind_tls_trust, make_transport, model_client_timeout, responses_endpoint, tls_verify,
+)
 
 
 class ModelTimeoutTest(unittest.TestCase):
@@ -393,3 +399,71 @@ def test_ac_cl_038():
     assert "prompt_cache_key" not in plain
     assert "x-conversation-id" not in _outbound_headers({}, {"session_id": "bad\nid"})
     assert _conversation_id({"session_id": ""}) is None
+
+
+def _write_self_signed(directory):
+    import subprocess
+    cert = directory / "cert.pem"
+    key = directory / "key.pem"
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key),
+        "-out", str(cert), "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1",
+        "-addext", "subjectAltName=IP:127.0.0.1",
+    ], check=True, capture_output=True)
+    return cert, key
+
+
+def _serve_https(handler, cert, key):
+    from http.server import ThreadingHTTPServer
+    import threading
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+def test_ac_cl_047(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler
+
+    monkeypatch.delenv("DSH_TLS_TRUST", raising=False)
+    assert tls_verify() is True
+    with pytest.raises(ApplicationError) as missing:
+        tls_verify(tmp_path / "missing.pem")
+    assert missing.value.code == "invalid_tls_trust"
+
+    cert, key = _write_self_signed(tmp_path)
+
+    class Ok(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            return
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    server, thread = _serve_https(Ok, cert, key)
+    url = f"https://127.0.0.1:{server.server_port}/"
+    try:
+        with pytest.raises(httpx.ConnectError):
+            httpx.get(url, trust_env=False, timeout=2)
+        verify = tls_verify(cert)
+        assert verify is not True
+        default = ssl.create_default_context()
+        assert len(verify.get_ca_certs()) >= len(default.get_ca_certs())
+        assert httpx.get(url, verify=verify, trust_env=False, timeout=2).text == "ok"
+        monkeypatch.setenv("DSH_TLS_TRUST", str(tmp_path / "missing.pem"))
+        bind_tls_trust(cert)
+        assert tls_verify() is not True
+        args = _parser().parse_args([
+            "run", "--workspace", str(tmp_path), "--tls-trust", str(cert), "你好",
+        ])
+        assert args.tls_trust == Path(cert)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

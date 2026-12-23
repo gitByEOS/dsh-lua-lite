@@ -20,7 +20,10 @@ from dsh_lua import ApplicationError, ApplicationSpec, ImageInput, RunInput, ope
 from dsh_lua.api import MAX_CONTEXT
 from dsh_lua.channels.sidebar import project_event, project_session_events
 from dsh_lua.host.configuration import disable_team_overlay
-from dsh_lua.host.model_http import EFFORTS, make_transport, model_client_timeout, responses_endpoint, validate_endpoint
+from dsh_lua.host.model_http import (
+    EFFORTS, bind_tls_trust, make_transport, model_client_timeout, responses_endpoint, tls_context,
+    tls_verify, validate_endpoint,
+)
 
 PAGE = Path(__file__).resolve().parent / "static"
 SIDEBAR = Path(__file__).resolve().parents[1] / "sidebar" / "static"
@@ -111,9 +114,11 @@ def advertised_context(model, base_url):
     for target in targets:
         try:
             request = Request(target, data=body, headers={"Content-Type": "application/json"})
-            with urlopen(request, timeout=2) as response:
+            context = tls_context()
+            opened = urlopen(request, timeout=2) if context is None else urlopen(request, timeout=2, context=context)
+            with opened as response:
                 payload = json.loads(response.read().decode())
-        except (URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+        except (ApplicationError, URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
             continue
         length = _context_length(payload, model)
         if length is not None:
@@ -530,6 +535,7 @@ def _parser():
     parser.add_argument("--extra-writable-dir", type=Path, action="append", default=[],
                         help="可写档额外允许写入的目录，可重复指定")
     parser.add_argument("--disable-team-mode", action="store_true", help="关闭团队模式，已存开启的会话也关掉")
+    parser.add_argument("--tls-trust", type=Path, default=None, help="额外 TLS CA 文件，覆盖 DSH_TLS_TRUST")
     parser.add_argument("--approval-policy", choices=("ask", "never"), default="ask", help="待审操作，默认询问")
     parser.add_argument("--model", default=os.environ.get("MODEL"), help="模型名称，默认读取 MODEL")
     parser.add_argument("--effort", default=os.environ.get("EFFORT") or "high", help="推理档位，默认 high")
@@ -679,12 +685,15 @@ def main(argv=None):
         import httpx
         model, _maximum = parse_model(args.model)
         effort = chosen_effort(args.effort)
+        bind_tls_trust(args.tls_trust)
         endpoint = responses_endpoint(os.environ.get("DSH_BASE_URL"))
         loop = asyncio.new_event_loop()
         threading.Thread(target=loop.run_forever, name="dsh-lua-web", daemon=True).start()
 
         async def boot():
-            client = httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=model_client_timeout())
+            client = httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, timeout=model_client_timeout(), verify=tls_verify(),
+            )
             transport = make_transport(
                 client, endpoint, model, os.environ.get("DSH_API_KEY"), effort=effort,
             )

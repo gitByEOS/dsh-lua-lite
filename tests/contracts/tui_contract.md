@@ -236,6 +236,7 @@
 | AC-UI-162 | F-UI-052 | 思考预览 | 思考摘要在底带以「思考」开头实时更新，不写成回复。提交后的正文不含这段摘要。内部回归，不代替已安装入口 | `tests/unit/test_thinking_preview.py` | `test_ac_ui_162` |
 | AC-UI-163 | F-UI-053 | 执行模式收下 `--disable-team-mode`；`--project` 同时带该旗帜时退出码 2，标准错误说明只读历史不关闭团队模式，不打开界面 | 解析参数；管道启动 TUI | `tests/unit/test_tui_disable_team.py` | `test_ac_ui_163` |
 | AC-UI-164 | F-UI-053 | 带该旗帜装配后，调用方覆盖把 `agent-team` 设为 `defaultEnabled` false 且 `forceDisabled` true；按该覆盖开一轮后模型请求不含四个 `team_task_*` | 读取合并后的装配，并用假模型跑一轮 | `tests/unit/test_tui_disable_team.py` | `test_ac_ui_164` |
+| AC-UI-165 | F-UI-054 | 执行模式解析到 `--tls-trust`；`--project` 不因该旗帜在打开界面前失败 | 解析参数 | `tests/unit/test_tui_disable_team.py` | `test_ac_ui_165` |
 | AC-UI-150 | F-UI-048 | 查看 git diff 不上色 | 已安装入口的真实 PTY。假模型调用 Bash 打印一段 unified diff。画面里 `⎿` 前景 `#858585`，增减行没有文件补丁的行底，`Exit code` 仍在 | `tests/integration/test_tui_scrollback.py` | `test_ac_ui_150` |
 
 ### 执行记录
@@ -244,6 +245,7 @@
 |---|---|---|---|
 | 2026-12-11 | AC-UI-162 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_thinking_preview.py::test_ac_ui_162 -q --import-mode=importlib` 通过。底带出现「思考」，提交正文不含摘要。未用已安装入口复验 |
 | 2026-12-23 | AC-UI-163、AC-UI-164 | 通过 | 官方 UI 锚点 155/155。`pytest tests/unit/test_tui_disable_team.py` 通过。`--project` 带旗帜退出码 2。按关闭覆盖开一轮后模型请求不含四个 `team_task_*`。未跑已安装 TUI 的真实 PTY |
+| 2026-12-23 | AC-UI-165 | 通过 | 官方 UI 锚点 156/156。`test_ac_ui_165` 通过。执行模式和 `--project` 都能解析 `--tls-trust`。未跑已安装 TUI 的真实 PTY |
 | 2026-12-10 | AC-UI-147 | 作废 | 当时锁的是「你：」。对照 Claude 后这条可观测结果已改，那次通过不再覆盖现行 AC |
 | 2026-12-10 | AC-UI-146 | 通过 | 可编辑环境 `.venv/bin/python -m pytest tests/unit/test_tui_style.py::test_ac_ui_146 tests/unit/test_tui_printer.py tests/unit/test_tui_statusline.py --import-mode=importlib -q` 为 9 passed |
 | 2026-12-10 | AC-UI-147、AC-UI-148 | 通过 | 非可编辑 wheel SHA256 `d86567cf7e9ccea796518388718ff6d114fed84cd171653fc97f9e4a1355c952`。`/tmp/dsh-lua-verify-ui008` 上两项通过。用户底 `#373737`，回复 `⏺` 为 `#dddddd`，成功后灰色 `✻ 用时`。不复制技能附件行和 shift+tab |

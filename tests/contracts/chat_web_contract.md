@@ -1,6 +1,6 @@
 # 验收契约：本机聊天网页
 
-功能来源：[本机聊天网页](../../docs/features/chat-web.md)；设计：[D-CW-001](../../docs/designs/D-CW-001-local-chat-web.md)、[D-CW-002](../../docs/designs/D-CW-002-lan-listen.md)、[D-CW-003](../../docs/designs/D-CW-003-toolbar-model-usage.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)、[D-TM-003](../../docs/designs/D-TM-003-disable-team-mode.md)。
+功能来源：[本机聊天网页](../../docs/features/chat-web.md)；设计：[D-CW-001](../../docs/designs/D-CW-001-local-chat-web.md)、[D-CW-002](../../docs/designs/D-CW-002-lan-listen.md)、[D-CW-003](../../docs/designs/D-CW-003-toolbar-model-usage.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)、[D-TM-003](../../docs/designs/D-TM-003-disable-team-mode.md)、[D-CL-007](../../docs/designs/D-CL-007-tls-trust.md)。
 
 | 编号 | 功能 | 验收结果 | 方法 | 文件 | 测试 |
 |---|---|---|---|---|---|
@@ -25,6 +25,7 @@
 | AC-CW-019 | F-CW-016 | 未声明窗口时，网关 `/api/show` 给出的 `context_length` 进入快照 `max_context`；显式 `模型名[窗口]` 覆盖网关值。网关窗口不写入应用压缩阈值 | 本地假网关返回 context_length 后读快照和应用窗口 | `tests/unit/test_chat_web.py` | `test_ac_cw_019` |
 | AC-CW-020 | F-CW-018 | 侧栏脚本在输入框粘贴时接收 JPEG／PNG，并走与截图相同的预览；纯文本粘贴不拦截 | 读侧栏脚本 | `tests/unit/test_chat_web.py` | `test_ac_cw_020` |
 | AC-CW-021 | F-CW-019 | 解析到 `--disable-team-mode`；带该旗帜启动后，新会话和已存开启会话的模型请求都不含四个 `team_task_*` | 解析参数，假模型读请求工具名单 | `tests/unit/test_chat_web.py` | `test_ac_cw_021` |
+| AC-CW-022 | F-CW-020 | 解析到 `--tls-trust`；未配置时自签 HTTPS `/api/show` 读不到窗口；配置额外 CA 后读到 `context_length` | 解析参数，对本机自签 HTTPS 假网关读窗口 | `tests/unit/test_chat_web.py` | `test_ac_cw_022` |
 
 ## 执行记录
 
@@ -47,3 +48,4 @@
 | 2026-12-22 | AC-CW-017–018 | 通过 | 官方 CW 锚点 19/19。`pytest tests/unit/test_chat_web.py` 19 通过。环旁不再写百分比。`http://127.0.0.1:4181/` 先读到 `qwen3.8-flash high`、环 `10, 100`、无 `model-percent`。指向圆环后气泡为「已使用 10% 上下文」和「33.7k / 353k token」。新会话空环气泡为「窗口 353k」。随后选回原会话。静态资源刷新，未重启。未跑独立安装包 |
 | 2026-12-22 | AC-CW-017、AC-CW-020 | 通过 | 官方 CW 锚点 20/20。`pytest tests/unit/test_chat_web.py` 20 通过。`http://127.0.0.1:4181/` 先读到原会话用量 `33688`、缓存读取 `32768`。指向圆环后气泡三行：「已使用 10% 上下文」「33.7k / 353k token」「缓存命中 97.3%」。输入框粘贴 PNG 后出现预览，发送按钮仍在。验收后刷新清掉预览，会话仍是原会话。静态资源刷新，未重启。文档附件未做。未跑独立安装包 |
 | 2026-12-23 | AC-CW-021 | 通过 | 官方 CW 锚点 21/21。`pytest tests/unit/test_chat_web.py` 21 通过。带 `--disable-team-mode` 后新会话和已存开启会话的模型请求都不含四个 `team_task_*`。未重跑独立安装包，未重启 4183 |
+| 2026-12-23 | AC-CW-022 | 通过 | 官方 CW 锚点 22/22。`test_ac_cw_022` 通过。可编辑聊天页连 `https://10.90.0.2:11432`，`/api/show` 给出窗口 `1000000`，真实回复 `TLS_OK`。策划 vendor wheel SHA256 `1becd0ebd75381a0eace4c80d1bc0afaa9c26ed72ce1ea1ea994275434793d25` 启动 `http://10.90.0.2:4180/`，真实回复 `PLANNER_TLS_OK`。Playwright Chromium 未安装，未做浏览器点击。未跑 dsh-lua 独立安装包验收环境 |

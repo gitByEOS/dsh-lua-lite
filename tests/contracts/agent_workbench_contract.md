@@ -1,6 +1,6 @@
 # 验收契约：Agent工作台
 
-功能来源：[Agent工作台](../../docs/features/agent-workbench.md)；设计：[D-AW-001](../../docs/designs/D-AW-001-agent-workbench.md)、[D-AW-003](../../docs/designs/D-AW-003-model-catalog.md)、[D-AW-004](../../docs/designs/D-AW-004-session-runs.md)、[D-AW-005](../../docs/designs/D-AW-005-persisted-roots.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)、[D-TM-003](../../docs/designs/D-TM-003-disable-team-mode.md)
+功能来源：[Agent工作台](../../docs/features/agent-workbench.md)；设计：[D-AW-001](../../docs/designs/D-AW-001-agent-workbench.md)、[D-AW-003](../../docs/designs/D-AW-003-model-catalog.md)、[D-AW-004](../../docs/designs/D-AW-004-session-runs.md)、[D-AW-005](../../docs/designs/D-AW-005-persisted-roots.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)、[D-CL-007](../../docs/designs/D-CL-007-tls-trust.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)、[D-TM-003](../../docs/designs/D-TM-003-disable-team-mode.md)
 
 先运行官方`feat_check.sh . AW`，通过后按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后手动运行`python -m pytest tests/e2e/test_agent_workbench.py --import-mode=importlib -v`；真实CLI节点必须指定非可编辑安装命令`DSH_LUA_EXECUTABLE`及匹配解释器，浏览器使用本机Chromium。缺失、跳过和环境阻塞均非通过，不进入常规产品目录。
 
@@ -36,6 +36,7 @@
 | AC-AW-025 | F-AW-022 | 段满后封存并打开下一段，帧顺序保持，运行不停止。分段标记不进时间线。放不进一段的单帧拒绝写入 | 直接调用分段写入；Node 执行网页内投影 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_025` |
 | AC-AW-026 | F-AW-023 | 重复额外目录进入每次 CLI 命令；缺失目录在工作台打开前拒绝 | 桩 CLI 记下参数；非法目录构造 Manager | `tests/unit/test_agent_workbench.py` | `test_ac_aw_026` |
 | AC-AW-027 | F-AW-024 | 带 `--disable-team-mode` 启动后，每次 CLI 命令含该旗帜 | 桩 CLI 记下参数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_027` |
+| AC-AW-028 | F-AW-025 | 解析到 `--tls-trust`；配置额外 CA 后能从自签 HTTPS 读到模型名；每次 CLI 命令带同一 `--tls-trust` | 解析参数，对本机自签 HTTPS 读名单，桩 CLI 记下参数 | `tests/unit/test_agent_workbench.py` | `test_ac_aw_028` |
 
 ## 执行记录
 
@@ -68,6 +69,7 @@
 | 2026-12-15 | AC-AW-025 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_agent_workbench.py::test_ac_aw_025 -q --import-mode=importlib` 为 1 passed。段满后换文件，帧序保持，超长单帧不写入。分段标记不进时间线。未在 4117 复验 |
 | 2026-12-23 | AC-AW-026 | 通过 | 官方 AW 锚点 27/27。`test_ac_aw_026` 通过。重启后的 4117 带物理额外目录，运行 `fdc8a216399d4b759375c5151f7f0951` 的 CLI 收到 `--extra-writable-dir`，会话 `e48721b364db4637b9fe01ed2e29b859` 写入 `probe.txt`。未重跑独立安装包 |
 | 2026-12-23 | AC-AW-027 | 通过 | `test_ac_aw_027` 通过。桩 CLI 收到 `--disable-team-mode`。未在 4117 再跑关闭团队的真实模型轮 |
+| 2026-12-23 | AC-AW-028 | 通过 | 官方 AW 锚点 28/28。`test_ac_aw_028` 通过：自签 HTTPS `/api/tags` 在配置额外 CA 后读到模型名，桩 CLI 收到 `--tls-trust`。未在 4117 用 HTTPS 网关拉名单 |
 
 工作台wheel SHA256 `42a10814422d97cefb2035a74880d1c38f74c12c944dd7ce5ceca65cfb15186d`，85个Python／Lua／HTML文件与源码及独立安装包一致；解释器`/tmp/dsh-lua-agent-workbench-verify/bin/python`，完整证据`.claude/agent-workbench-acceptance/README.md`。下方旧安装与原始日志路径是历史证据，不改写为新入口。
 

@@ -3,8 +3,11 @@
 import asyncio
 import hashlib
 import json
+import os
+import ssl
 from contextlib import AsyncExitStack, asynccontextmanager
 from ipaddress import ip_address
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from dsh_lua.api import MAX_CONTEXT, ApplicationError, Value
@@ -42,6 +45,45 @@ def validate_endpoint(endpoint: str | None) -> None:
     except ValueError:
         pass
     raise ApplicationError("invalid_endpoint")
+
+
+def tls_verify(override=None):
+    """默认信任库；有额外 CA 时追加，不替换。"""
+    raw = override if override is not None else os.environ.get("DSH_TLS_TRUST")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return True
+    if isinstance(raw, Path):
+        text = str(raw)
+    elif isinstance(raw, str):
+        text = raw
+    else:
+        raise ApplicationError("invalid_tls_trust")
+    if "\x00" in text:
+        raise ApplicationError("invalid_tls_trust")
+    try:
+        path = Path(text).expanduser()
+    except RuntimeError:
+        raise ApplicationError("invalid_tls_trust") from None
+    if not path.is_file():
+        raise ApplicationError("invalid_tls_trust")
+    try:
+        context = ssl.create_default_context()
+        context.load_verify_locations(cafile=str(path))
+    except (OSError, ssl.SSLError, ValueError):
+        raise ApplicationError("invalid_tls_trust") from None
+    return context
+
+
+def bind_tls_trust(override=None):
+    """参数覆盖环境，供同进程后续请求读取。"""
+    if override is not None:
+        os.environ["DSH_TLS_TRUST"] = str(Path(override))
+    return tls_verify()
+
+
+def tls_context():
+    verify = tls_verify()
+    return None if verify is True else verify
 
 
 def responses_endpoint(base_url):

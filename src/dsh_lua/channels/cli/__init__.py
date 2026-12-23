@@ -15,7 +15,9 @@ from dsh_lua.api import MAX_CONTEXT
 from dsh_lua.channels.cli.output import Output, OutputError, output_mode
 from dsh_lua.host.configuration import disable_team_overlay, read_configuration
 from dsh_lua.host.image_input import read_images
-from dsh_lua.host.model_http import EFFORTS, make_transport, model_client_timeout, responses_endpoint
+from dsh_lua.host.model_http import (
+    EFFORTS, bind_tls_trust, make_transport, model_client_timeout, responses_endpoint, tls_verify,
+)
 
 
 _MESSAGES = {
@@ -26,6 +28,7 @@ _MESSAGES = {
     "application_service_missing": "装配缺少应用服务，请保留后端应用插件",
     "turn_backend_missing": "装配不支持执行轮次，请保留后端轮次插件",
     "invalid_endpoint": "模型端点必须是 HTTPS 或回环 HTTP 地址",
+    "invalid_tls_trust": "额外 TLS 证书必须是可读取的 CA 文件",
     "invalid_model": "请指定有效的模型名称",
     "invalid_max_context": "上下文上限必须是有效的正整数，例如 [128k] 或 [1m]",
     "invalid_max_steps": "模型步骤上限必须是正整数",
@@ -107,6 +110,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--workspace", type=Path, required=True, help="工作区目录")
     run.add_argument("--config", type=Path, help="显式 JSON 插件装配覆盖文件")
     run.add_argument("--disable-team-mode", action="store_true", help="关闭团队模式，已存开启的会话也关掉")
+    run.add_argument("--tls-trust", type=Path, default=None, help="额外 TLS CA 文件，覆盖 DSH_TLS_TRUST")
     run.add_argument("--model", default=os.environ.get("MODEL"), help="模型名称，可附加上下文上限（如 [128k]），默认读取 MODEL")
     run.add_argument("--effort", choices=EFFORTS, default=os.environ.get("EFFORT"), help="推理档位，默认读取 EFFORT")
     run.add_argument("--session", help="已有会话标识")
@@ -190,6 +194,7 @@ def _validate(args) -> None:
         raise ApplicationError("invalid_max_parallel_tool_calls")
     if args.effort is not None and args.effort not in EFFORTS:
         raise ApplicationError("invalid_effort")
+    bind_tls_trust(args.tls_trust)
 
 
 async def _cancel_on_interrupt(interrupted, app, handle) -> None:
@@ -456,7 +461,9 @@ async def _run(args, output) -> int:
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, interrupted.set)
     try:
-        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=model_client_timeout()) as client:
+        async with httpx.AsyncClient(
+            trust_env=False, follow_redirects=False, timeout=model_client_timeout(), verify=tls_verify(),
+        ) as client:
             result, status = await _turn(args, client, output, interrupted)
         if status != 0:
             code = result.get("cleanup_code", result["code"])

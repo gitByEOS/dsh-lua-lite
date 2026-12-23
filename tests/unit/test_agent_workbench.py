@@ -881,3 +881,61 @@ def test_ac_aw_027(tmp_path):
         assert "--disable-team-mode" in argv
     finally:
         manager.close()
+
+
+def test_ac_aw_028(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import json
+    import ssl
+    import threading
+
+    cert = tmp_path / "cert.pem"
+    key = tmp_path / "key.pem"
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key),
+        "-out", str(cert), "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1",
+        "-addext", "subjectAltName=IP:127.0.0.1",
+    ], check=True, capture_output=True)
+    args = agent_workbench._parser().parse_args(["--tls-trust", str(cert)])
+    assert args.tls_trust == cert
+
+    class Tags(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"models": [{"name": "gpt-6.1-terra"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Tags)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.delenv("DSH_TLS_TRUST", raising=False)
+        with pytest.raises(agent_workbench.RequestError):
+            agent_workbench.fetch_model_names(f"https://127.0.0.1:{server.server_port}")
+        monkeypatch.setenv("DSH_TLS_TRUST", str(cert))
+        names = agent_workbench.fetch_model_names(f"https://127.0.0.1:{server.server_port}")
+        assert names == ["gpt-6.1-terra"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+    cli, workspace, stub_dir = _stub_cli(tmp_path)
+    manager = agent_workbench.Manager(
+        cli, workspace, tmp_path / "logs",
+        environment={"PATH": os.environ["PATH"], "STUB_DIR": str(stub_dir)},
+        tls_trust=cert,
+    )
+    try:
+        argv = _await_argv(manager, stub_dir)
+        assert argv[argv.index("--tls-trust") + 1] == str(cert)
+    finally:
+        manager.close()

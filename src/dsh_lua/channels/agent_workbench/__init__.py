@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 import uuid
 
 from dsh_lua.api import ApplicationError
-from dsh_lua.host.model_http import EFFORTS
+from dsh_lua.host.model_http import EFFORTS, bind_tls_trust, tls_context
 from dsh_lua.host.project_store import workspace_project_id
 from dsh_lua.host.sandbox import freeze_extra_writable_dirs
 
@@ -91,7 +91,11 @@ def fetch_model_names(base):
     if url.scheme == "http" and url.hostname == "localhost":
         port = f":{url.port}" if url.port is not None else ""
         targets = [url._replace(netloc=host + port) for host in ("[::1]", "127.0.0.1")]
-    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler({}))
+    handlers = [_NoRedirect(), urllib.request.ProxyHandler({})]
+    context = tls_context()
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    opener = urllib.request.build_opener(*handlers)
     for target in targets:
         request = urllib.request.Request(urlunsplit(target), method="GET")
         try:
@@ -156,6 +160,8 @@ class Run:
             command += ["--config", str(manager.config)]
         if manager.disable_team_mode:
             command += ["--disable-team-mode"]
+        if manager.tls_trust:
+            command += ["--tls-trust", str(manager.tls_trust)]
         for directory in manager.extra_writable_dirs:
             command += ["--extra-writable-dir", str(directory)]
         read_fd, write_fd = os.pipe()
@@ -357,7 +363,7 @@ class Run:
 
 class Manager:
     def __init__(self, cli, workspace, logs, config=None, environment=None,
-                 extra_writable_dirs=(), disable_team_mode=False):
+                 extra_writable_dirs=(), disable_team_mode=False, tls_trust=None):
         self.cli = Path(cli).expanduser().resolve(strict=True)
         self.workspace = Path(workspace).expanduser().resolve(strict=True)
         if not self.cli.is_file() or not os.access(self.cli, os.X_OK) or not self.workspace.is_dir():
@@ -370,6 +376,7 @@ class Manager:
         except ApplicationError:
             raise ValueError("额外可写目录必须是已存在的物理目录") from None
         self.disable_team_mode = bool(disable_team_mode)
+        self.tls_trust = Path(tls_trust).expanduser() if tls_trust else None
         self.logs = Path(logs).expanduser().resolve()
         self.logs.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.environment = dict(os.environ if environment is None else environment)
@@ -646,6 +653,7 @@ def _parser():
     parser.add_argument("--extra-writable-dir", type=Path, action="append", default=[],
                         help="可写档额外允许写入的目录，可重复指定")
     parser.add_argument("--disable-team-mode", action="store_true", help="关闭团队模式，已存开启的会话也关掉")
+    parser.add_argument("--tls-trust", type=Path, default=None, help="额外 TLS CA 文件，覆盖 DSH_TLS_TRUST")
     parser.add_argument("--logs", type=Path, default=Path(".claude/agent-workbench"), help="公开日志保存目录")
     parser.add_argument("--port", type=int, default=0, help="本机监听端口，默认自动分配")
     return parser
@@ -655,15 +663,19 @@ def main(argv=None):
     parser = _parser()
     args = parser.parse_args(argv)
     try:
+        bind_tls_trust(args.tls_trust)
         manager = Manager(args.cli, args.workspace, args.logs, args.config,
                           extra_writable_dirs=args.extra_writable_dir,
-                          disable_team_mode=args.disable_team_mode)
+                          disable_team_mode=args.disable_team_mode,
+                          tls_trust=args.tls_trust)
         with WorkbenchServer(manager, args.port) as server:
             print(f"打开 http://127.0.0.1:{server.server_port}/", flush=True)
             print("默认只读；模型及凭据继承启动环境，Ctrl+C停止本工作台启动的运行", flush=True)
             server.serve_forever(poll_interval=.2)
     except KeyboardInterrupt:
         return 0
+    except ApplicationError as error:
+        parser.error(error.code)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     return 0

@@ -9,7 +9,9 @@ import sys
 
 from dsh_lua import ApplicationError, ApplicationSpec
 from dsh_lua.host.configuration import disable_team_overlay, read_configuration
-from dsh_lua.host.model_http import make_transport, model_client_timeout, responses_endpoint
+from dsh_lua.host.model_http import (
+    bind_tls_trust, make_transport, model_client_timeout, responses_endpoint, tls_verify,
+)
 from dsh_lua.channels.tui.startup import ModelChoice, load_choices, parse_model, resolve_api_key
 
 
@@ -25,6 +27,7 @@ def _parser():
     target.add_argument("--project", help="仅查看已有项目历史，无需模型配置")
     parser.add_argument("--config", type=Path, help="显式 JSON 插件装配覆盖文件")
     parser.add_argument("--disable-team-mode", action="store_true", help="关闭团队模式，已存开启的会话也关掉")
+    parser.add_argument("--tls-trust", type=Path, default=None, help="额外 TLS CA 文件，覆盖 DSH_TLS_TRUST")
     parser.add_argument("--session", help="首先查看的会话标识")
     parser.add_argument("--models-file", type=Path, help="显式UTF-8模型候选文件")
     parser.add_argument("--model", help="初始模型意向，默认MODEL；仍需确认")
@@ -70,6 +73,7 @@ async def _run(args):
     from dsh_lua.channels.tui.selector import StartupApp
     if not args.workspace.is_dir():
         raise ApplicationError("invalid_workspace")
+    bind_tls_trust(args.tls_trust)
     choices = load_choices(args)
     hint = args.model or os.environ.get("MODEL")
     if hint:
@@ -88,7 +92,9 @@ async def _run(args):
             "op": "replace", "id": "permission-policy", "plugin": "permission-policy",
             "config": {"tools": {name: "requires_approval" for name in args.approval_tool}},
         }]
-    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=model_client_timeout()) as client:
+    async with httpx.AsyncClient(
+        trust_env=False, follow_redirects=False, timeout=model_client_timeout(), verify=tls_verify(),
+    ) as client:
         transport = make_transport(client, endpoint, selected.model, api_key, effort=selected.effort)
         transport.request_options = {"model": selected.model, "provider": selected.provider,
                                      "effort": selected.effort, "max_context": selected.max_context}
@@ -166,6 +172,7 @@ def _main(args):
                     "invalid_model_id": "模型候选ID只允许1至128个字母、数字、下划线或横线",
                     "models_file_effort_conflict": "候选文件不能与--effort同时使用，请在候选项中指定档位",
                     "invalid_endpoint": "请配置HTTPS或回环HTTP网关根地址，不能带认证信息或查询参数",
+                    "invalid_tls_trust": "额外 TLS 证书必须是可读取的 CA 文件",
                     "invalid_model": "请通过--model、MODEL或候选文件指定模型",
                     "invalid_max_context": "窗口声明无效，请使用模型名[128k]或[1m]格式",
                     "invalid_effort": "推理档位无效，请使用none、minimal、low、medium、high或xhigh",

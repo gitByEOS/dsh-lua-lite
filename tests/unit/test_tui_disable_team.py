@@ -50,3 +50,11 @@ def test_ac_ui_164(tmp_path):
 
     asyncio.run(asyncio.wait_for(run(), 15))
     assert seen and not seen[0] & team
+
+
+def test_ac_ui_165(tmp_path):
+    args = tui._parser().parse_args(["--workspace", str(tmp_path), "--tls-trust", str(tmp_path / "ca.pem")])
+    assert args.tls_trust == tmp_path / "ca.pem"
+    history = tui._parser().parse_args(["--project", "closed-history", "--tls-trust", str(tmp_path / "ca.pem")])
+    assert history.project == "closed-history"
+    assert history.tls_trust == tmp_path / "ca.pem"

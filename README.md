@@ -33,7 +33,7 @@ dsh-lua-web --workspace "$PWD"
 tools/launch_tui.sh
 ```
 
-`dsh-lua-web` 打开本机聊天页，默认只读、只听 `127.0.0.1`。`--permission-mode` 可选 `read-only`、`workspace-write`、`danger-full-access`。`workspace-write` 可用 `--extra-writable-dir` 重复点名额外可写目录。`--disable-team-mode` 关闭团队模式，已存开启的会话也关掉。需要局域网访问时加 `--listen 0.0.0.0`。工作台仍用于逐步检查运行与上下文，同样可传 `--extra-writable-dir` 和 `--disable-team-mode`。
+`dsh-lua-web` 打开本机聊天页，默认只读、只听 `127.0.0.1`。`--permission-mode` 可选 `read-only`、`workspace-write`、`danger-full-access`。`workspace-write` 可用 `--extra-writable-dir` 重复点名额外可写目录。`--disable-team-mode` 关闭团队模式，已存开启的会话也关掉。需要局域网访问时加 `--listen 0.0.0.0`。自签 HTTPS 网关把额外 CA 文件交给 `DSH_TLS_TRUST` 或 `--tls-trust`，在默认信任库上追加，不替换。工作台仍用于逐步检查运行与上下文，同样可传 `--extra-writable-dir`、`--disable-team-mode` 和 `--tls-trust`。
 
 `tools/launch_tui.sh` 用本仓库的 `uv run --extra tui` 启动。工作区默认是仓库根。数据目录是 `DSH_LUA_HOME`，未设置时为 `~/.dsh-lua`。已设置 `DSH_BASE_URL` 且没有自带 `--models-file` 时，只在 `tui-models.json` 还没有或端点变了时请求一次 `/api/tags`。选择页最后一行是 `refresh`，Enter 才再请求。额外参数原样传给 `dsh-lua-tui`。
 

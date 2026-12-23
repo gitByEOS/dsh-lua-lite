@@ -782,3 +782,49 @@ def test_ac_cw_021(tmp_path):
         assert not seen[-1] & team
 
     asyncio.run(run())
+
+
+def test_ac_cw_022(tmp_path, monkeypatch):
+    import ssl
+    from http.server import ThreadingHTTPServer
+
+    args = web._parser().parse_args(["--tls-trust", str(tmp_path / "ca.pem")])
+    assert args.tls_trust == tmp_path / "ca.pem"
+    cert = tmp_path / "cert.pem"
+    key = tmp_path / "key.pem"
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key),
+        "-out", str(cert), "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1",
+        "-addext", "subjectAltName=IP:127.0.0.1",
+    ], check=True, capture_output=True)
+
+    class Show(web.BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            body = json.dumps({"model_info": {"fake.context_length": 353000}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Show)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"https://127.0.0.1:{server.server_port}"
+    try:
+        monkeypatch.delenv("DSH_TLS_TRUST", raising=False)
+        assert web.advertised_context("fake", base) is None
+        monkeypatch.setenv("DSH_TLS_TRUST", str(cert))
+        assert web.advertised_context("fake", base) == 353000
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

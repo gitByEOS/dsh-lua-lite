@@ -1,6 +1,6 @@
 # 验收契约：命令行
 
-> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-CL-004](../../docs/designs/D-CL-004-session-cache-key.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)、[D-TM-003](../../docs/designs/D-TM-003-disable-team-mode.md)
+> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-CL-004](../../docs/designs/D-CL-004-session-cache-key.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)、[D-CL-007](../../docs/designs/D-CL-007-tls-trust.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)、[D-TM-003](../../docs/designs/D-TM-003-disable-team-mode.md)
 > 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`。进程用例启动已安装的 `dsh-lua`；工具计时用例通过安装包嵌入后端运行真实 worker。模型请求只发往回环夹具，不需要真实凭据。
 
 ## 验收清单
@@ -57,6 +57,7 @@
 | AC-CL-044 | F-CL-022 | 思考摘要按增量单独流出，不进入正文，也不包含密文 | 宿主流：请求带 `summary=auto`，摘要增量与正文分开，密文不出现在流出文本 | `tests/unit/test_model_http.py` | `test_ac_cl_044` |
 | AC-CL-045 | F-CL-023 | 重复的 `--extra-writable-dir` 被收成数组；非法目录在模型请求前拒绝 | 解析参数，并用非法目录打开应用 | `tests/unit/test_sandbox.py` | `test_ac_cl_045` |
 | AC-CL-046 | F-CL-024 | `run --disable-team-mode` 后模型请求不含四个 `team_task_*`；已存开启的会话续跑同样不含，并写下关闭 | 可编辑 CLI 与回环模型：新会话和续跑各看一次工具名单 | `tests/integration/test_cli_planning_tools.py` | `test_ac_cl_046` |
+| AC-CL-047 | F-CL-025 | 省略配置时 `verify` 为真；给出额外 CA 后上下文仍含默认证书且能校验该自签服务；`--tls-trust` 覆盖环境；缺失路径得到 `invalid_tls_trust` | 构造默认与追加上下文，并对本机自签 HTTPS 发请求 | `tests/unit/test_model_http.py` | `test_ac_cl_047` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
@@ -125,3 +126,4 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-12-22 | AC-CL-045 | 通过 | 官方 CL 锚点 44/44。可编辑环境解析重复参数得到两项；缺失目录打开应用得到 `invalid_writable_root`。未重跑安装包 CLI |
 | 2026-12-22 | AC-CL-045 | 通过 | 旗帜改为 `--extra-writable-dir` 后重跑。官方 CL 锚点 44/44。`pytest tests/unit/test_sandbox.py tests/unit/test_chat_web.py` 30 通过。`dsh-lua run --help` 只列出新旗帜。未重跑安装包 CLI |
 | 2026-12-23 | AC-CL-046 | 通过 | 官方 CL 锚点 45/45。可编辑 CLI `tests/integration/test_cli_planning_tools.py` 4 通过。`--disable-team-mode` 新会话不含四工具；已存开启会话续跑不含四工具并写下关闭。未重跑独立安装包 |
+| 2026-12-23 | AC-CL-047 | 通过 | 官方 CL 锚点 46/46。`test_ac_cl_047` 通过：省略时 `verify` 为真；追加 CA 后仍含默认证书并能访问自签 HTTPS；`--tls-trust` 覆盖无效环境。缺失路径 CLI 退出 2。未重跑独立安装包 CLI |

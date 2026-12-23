@@ -23,7 +23,7 @@ import httpx
 
 import dsh_lua.channels.sidebar as sidebar_channel
 from dsh_lua import ApplicationError, ApplicationSpec, ImageInput, RunInput, open_application
-from dsh_lua.host.model_http import make_transport, model_client_timeout, responses_endpoint
+from dsh_lua.host.model_http import make_transport, model_client_timeout, responses_endpoint, tls_verify
 
 ROOT = Path(__file__).resolve().parent
 PAGE = ROOT / "static"
@@ -139,7 +139,9 @@ async def open_desk(workspace):
     home = workspace / ".dsh-home"
     try:
         home.mkdir(mode=0o700, exist_ok=True)
-        desk.client = httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=model_client_timeout())
+        desk.client = httpx.AsyncClient(
+            trust_env=False, follow_redirects=False, timeout=model_client_timeout(), verify=tls_verify(),
+        )
         transport = make_transport(
             desk.client, responses_endpoint(base), _model_name(model), os.environ.get("DSH_API_KEY"),
             effort=os.environ.get("EFFORT") or None,
