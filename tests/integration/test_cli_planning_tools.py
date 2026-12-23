@@ -150,3 +150,45 @@ async def test_ac_tm_036(tmp_path):
         modes = [event for event in continued if event["kind"] == "team/mode"]
         assert len(modes) == 1 and modes[0]["enabled"] is True
         assert history["events"] == before
+
+
+@bounded
+async def test_ac_cl_046(tmp_path):
+    from dsh_lua import ApplicationSpec, open_application
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    home = tmp_path / "home"
+
+    async def reply(writer):
+        await send(writer, complete("看到工具"))
+
+    async with endpoint(reply) as (url, requests):
+        gateway = {"DSH_BASE_URL": url.removesuffix("/v1/responses"), "MODEL": "关闭团队模型"}
+        async with command(home, "run", "--workspace", str(workspace), "--disable-team-mode",
+                           "--format", "jsonl", "--", "新会话关闭", env=gateway) as first:
+            stdout, stderr = await first.communicate()
+            assert first.returncode == 0, (stdout.decode(), stderr.decode())
+        assert names_of(requests[0]) >= ALWAYS
+        assert not names_of(requests[0]) & TEAM
+        accepted = frames_from(stdout)[0]
+        project, session = accepted["project_id"], accepted["session_id"]
+        async with command(home, "run", "--workspace", str(workspace),
+                           "--format", "jsonl", "--", "默认开启", env=gateway) as opened:
+            stdout, stderr = await opened.communicate()
+            assert opened.returncode == 0, stderr.decode()
+        stored = frames_from(stdout)[0]["session_id"]
+        stored_project = frames_from(stdout)[0]["project_id"]
+        assert names_of(requests[-1]) >= TEAM
+        async with command(home, "run", "--workspace", str(workspace), "--session", stored,
+                           "--disable-team-mode", "--format", "jsonl", "--", "续跑关闭", env=gateway) as closed:
+            stdout, stderr = await closed.communicate()
+            assert closed.returncode == 0, stderr.decode()
+        assert not names_of(requests[-1]) & TEAM
+        async with open_application(ApplicationSpec(profile="history", project_home=home)) as app:
+            events = await persistence.tree_events(app, stored_project, stored)
+        modes = [event for event in events if event["kind"] == "team/mode"]
+        assert modes[-1]["enabled"] is False
+        async with open_application(ApplicationSpec(profile="history", project_home=home)) as app:
+            fresh = await persistence.tree_events(app, project, session)
+        assert not any(event["kind"] == "team/mode" and event.get("enabled") is True for event in fresh)

@@ -14,7 +14,7 @@ local function items(...)
     return Values.array({ ... })
 end
 
-local function fixture(max_tasks, default_enabled)
+local function fixture(max_tasks, default_enabled, force_disabled)
     local agents = {
         root = { session_id = "root", root_session_id = "root", depth = 0, state = "idle", name = "lead" },
         coder = { session_id = "coder", root_session_id = "root", parent_session_id = "root", depth = 1, state = "idle", name = "coder" },
@@ -135,7 +135,9 @@ local function fixture(max_tasks, default_enabled)
         error("未处理宿主操作：" .. operation)
     end
     environment = state
-    require("plugins.agent_team").setup(context, { maxTasks = max_tasks, defaultEnabled = default_enabled })
+    require("plugins.agent_team").setup(context, {
+        maxTasks = max_tasks, defaultEnabled = default_enabled, forceDisabled = force_disabled,
+    })
     require("plugins.tool_agent_team").setup(context)
     local turns = {}
     for id, agent in pairs(agents) do
@@ -249,6 +251,21 @@ local function test_ac_tm_034()
     assert(#fx.tools:prepare(fx.turns.root).tools == 4)
     local child = fx.tools:prepare(fx.turns.coder)
     assert(#child.tools == 4 and child.policy:find("多成员", 1, true))
+end
+
+local function test_ac_tm_039()
+    local fresh = fixture(nil, false, true)
+    assert(fresh.team:apply_default(fresh.turns.root) == false)
+    assert(fresh.team:is_enabled(fresh.turns.root) == false and count_kind(fresh, "team/mode") == 0)
+    assert(#fresh.tools:prepare(fresh.turns.root).tools == 0)
+    local stored = fixture(nil, false, true)
+    stored.state.events[1] = { kind = "team/mode", session_id = "root", version = 2, enabled = true }
+    assert(stored.team:apply_default(stored.turns.root) == false)
+    assert(stored.team:is_enabled(stored.turns.root) == false)
+    assert(count_kind(stored, "team/mode") == 2)
+    assert(#stored.tools:prepare(stored.turns.root).tools == 0)
+    assert(stored.team:apply_default(stored.turns.root) == false)
+    assert(count_kind(stored, "team/mode") == 2)
 end
 
 local function test_ac_tm_036()
@@ -935,6 +952,7 @@ end
 test_ac_tm_037()
 test_ac_tm_034()
 test_ac_tm_035()
+test_ac_tm_039()
 test_ac_tm_036()
 test_ac_tm_002()
 test_ac_tm_003()

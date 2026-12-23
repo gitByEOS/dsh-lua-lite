@@ -19,6 +19,7 @@ from urllib.request import Request, urlopen
 from dsh_lua import ApplicationError, ApplicationSpec, ImageInput, RunInput, open_application
 from dsh_lua.api import MAX_CONTEXT
 from dsh_lua.channels.sidebar import project_event, project_session_events
+from dsh_lua.host.configuration import disable_team_overlay
 from dsh_lua.host.model_http import EFFORTS, make_transport, model_client_timeout, responses_endpoint, validate_endpoint
 
 PAGE = Path(__file__).resolve().parent / "static"
@@ -528,6 +529,7 @@ def _parser():
                         default="read-only", help="文件权限，默认只读")
     parser.add_argument("--extra-writable-dir", type=Path, action="append", default=[],
                         help="可写档额外允许写入的目录，可重复指定")
+    parser.add_argument("--disable-team-mode", action="store_true", help="关闭团队模式，已存开启的会话也关掉")
     parser.add_argument("--approval-policy", choices=("ask", "never"), default="ask", help="待审操作，默认询问")
     parser.add_argument("--model", default=os.environ.get("MODEL"), help="模型名称，默认读取 MODEL")
     parser.add_argument("--effort", default=os.environ.get("EFFORT") or "high", help="推理档位，默认 high")
@@ -540,6 +542,9 @@ async def open_desk(args, *, model_transport=None, project_home_path=None, calle
         raise ApplicationError("invalid_workspace")
     model, maximum = parse_model(getattr(args, "model", None))
     effort = chosen_effort(getattr(args, "effort", None))
+    overlay = caller_overlay
+    if getattr(args, "disable_team_mode", False):
+        overlay = disable_team_overlay({"caller_overlay": list(overlay or ())})["caller_overlay"]
     spec = ApplicationSpec(
         workspace=workspace,
         project_home=project_home_path or project_home(),
@@ -547,7 +552,7 @@ async def open_desk(args, *, model_transport=None, project_home_path=None, calle
         permission_mode=args.permission_mode,
         approval_policy=args.approval_policy,
         extra_writable_dirs=tuple(args.extra_writable_dir),
-        caller_overlay=caller_overlay,
+        caller_overlay=overlay,
         max_context=maximum,
     )
     stack = open_application(spec)

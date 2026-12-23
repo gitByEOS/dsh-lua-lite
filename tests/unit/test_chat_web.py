@@ -735,3 +735,50 @@ def test_ac_cw_020():
     assert '["image/png", "image/jpeg"]' in script
     assert "5 * 1024 * 1024" in script
     assert "if (!files.length) return" in script
+
+
+def test_ac_cw_021(tmp_path):
+    args = web._parser().parse_args(["--disable-team-mode"])
+    assert args.disable_team_mode is True
+    team = {"team_task_create", "team_task_get", "team_task_list", "team_task_update"}
+    seen = []
+
+    async def model(request):
+        seen.append({item["name"] for item in request.get("tools") or []})
+        yield "看到工具"
+
+    async def run():
+        workspace = tmp_path / "workspace"
+        workspace.mkdir()
+        home = tmp_path / "home"
+        opened, _ = _args(workspace, home)
+        desk = await web.open_desk(opened, model_transport=model, project_home_path=home)
+        try:
+            first = await desk.say("先开启", None)
+            await _idle(desk)
+            session = first["session_id"]
+        finally:
+            await desk._stack.__aexit__(None, None, None)
+        assert seen[-1] >= team
+        closed, _ = _args(workspace, home)
+        closed.disable_team_mode = True
+        desk = await web.open_desk(closed, model_transport=model, project_home_path=home)
+        try:
+            await desk.say("再关掉", session)
+            await _idle(desk)
+        finally:
+            await desk._stack.__aexit__(None, None, None)
+        assert not seen[-1] & team
+        fresh_dir = tmp_path / "fresh"
+        fresh_dir.mkdir()
+        fresh, _ = _args(fresh_dir, tmp_path / "fresh-home")
+        fresh.disable_team_mode = True
+        desk = await web.open_desk(fresh, model_transport=model, project_home_path=tmp_path / "fresh-home")
+        try:
+            await desk.say("新会话关闭", None)
+            await _idle(desk)
+        finally:
+            await desk._stack.__aexit__(None, None, None)
+        assert not seen[-1] & team
+
+    asyncio.run(run())

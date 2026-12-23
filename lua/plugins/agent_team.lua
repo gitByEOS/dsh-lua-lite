@@ -198,11 +198,11 @@ local function has_dependent(state, id)
 end
 
 local function read_config(config)
-    local max_tasks, default_enabled = 256, true
-    if config == nil then return max_tasks, default_enabled end
+    local max_tasks, default_enabled, force_disabled = 256, true, false
+    if config == nil then return max_tasks, default_enabled, force_disabled end
     if not is_record(config) then fail("invalid_team_config") end
     for key in pairs(config) do
-        if key ~= "maxTasks" and key ~= "defaultEnabled" then fail("invalid_team_config") end
+        if key ~= "maxTasks" and key ~= "defaultEnabled" and key ~= "forceDisabled" then fail("invalid_team_config") end
     end
     if config.maxTasks ~= nil then
         max_tasks = config.maxTasks
@@ -212,11 +212,15 @@ local function read_config(config)
         if type(config.defaultEnabled) ~= "boolean" then fail("invalid_team_config") end
         default_enabled = config.defaultEnabled
     end
-    return max_tasks, default_enabled
+    if config.forceDisabled ~= nil then
+        if type(config.forceDisabled) ~= "boolean" then fail("invalid_team_config") end
+        force_disabled = config.forceDisabled
+    end
+    return max_tasks, default_enabled, force_disabled
 end
 
 return { inject = { session = true, agent = true }, setup = function(ctx, config)
-    local max_tasks, default_enabled = read_config(config)
+    local max_tasks, default_enabled, force_disabled = read_config(config)
     local service, queues = {}, {}
 
     local function replay(root_id)
@@ -669,10 +673,17 @@ return { inject = { session = true, agent = true }, setup = function(ctx, config
     end
 
     -- 无已存选择的根在执行准备时初始化，包括旧根；历史明确选择始终优先。
+    -- forceDisabled 时已存开启也关掉。
     function service:apply_default(turn)
-        if not default_enabled or type(turn) ~= "table" then return false end
+        if type(turn) ~= "table" then return false end
         local agent = ctx.agent:get(turn.session_id)
         if type(agent) ~= "table" or agent.depth ~= 0 or agent.session_id ~= agent.root_session_id then return false end
+        if force_disabled then
+            if not service:is_enabled(turn) then return false end
+            service:set_enabled(turn, false)
+            return false
+        end
+        if not default_enabled then return false end
         if has_mode(agent.session_id) then return false end
         return service:set_enabled(turn, true)
     end

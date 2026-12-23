@@ -10,6 +10,7 @@ from dsh_lua.api import ApplicationError
 
 
 _MAX_BYTES = 1024 * 1024
+_TEAM_OFF = {"defaultEnabled": False, "forceDisabled": True}
 
 
 def _record(pairs):
@@ -60,3 +61,23 @@ def read_configuration(path: Path | None) -> dict:
         return value
     except (OSError, ValueError, RecursionError):
         raise ApplicationError("invalid_cli_config") from None
+
+
+def disable_team_overlay(assembly):
+    """把关闭团队写进调用方覆盖。已有 agent-team 替换时改它的配置。"""
+    result = dict(assembly or {})
+    overlay = [dict(item) for item in result.get("caller_overlay") or ()]
+    for item in overlay:
+        if item.get("op") == "replace" and item.get("id") == "agent-team":
+            config = dict(item.get("config") or {})
+            config.update(_TEAM_OFF)
+            item["config"] = config
+            item.setdefault("plugin", "agent-team")
+            result["caller_overlay"] = overlay
+            return result
+    overlay.append({
+        "op": "replace", "id": "agent-team", "plugin": "agent-team",
+        "config": dict(_TEAM_OFF),
+    })
+    result["caller_overlay"] = overlay
+    return result

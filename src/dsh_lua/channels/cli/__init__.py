@@ -13,7 +13,7 @@ from pathlib import Path
 from dsh_lua import ApplicationError, ApplicationSpec, RunInput, open_application
 from dsh_lua.api import MAX_CONTEXT
 from dsh_lua.channels.cli.output import Output, OutputError, output_mode
-from dsh_lua.host.configuration import read_configuration
+from dsh_lua.host.configuration import disable_team_overlay, read_configuration
 from dsh_lua.host.image_input import read_images
 from dsh_lua.host.model_http import EFFORTS, make_transport, model_client_timeout, responses_endpoint
 
@@ -106,6 +106,7 @@ def _parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="在工作区运行一轮")
     run.add_argument("--workspace", type=Path, required=True, help="工作区目录")
     run.add_argument("--config", type=Path, help="显式 JSON 插件装配覆盖文件")
+    run.add_argument("--disable-team-mode", action="store_true", help="关闭团队模式，已存开启的会话也关掉")
     run.add_argument("--model", default=os.environ.get("MODEL"), help="模型名称，可附加上下文上限（如 [128k]），默认读取 MODEL")
     run.add_argument("--effort", choices=EFFORTS, default=os.environ.get("EFFORT"), help="推理档位，默认读取 EFFORT")
     run.add_argument("--session", help="已有会话标识")
@@ -435,6 +436,8 @@ async def _run(args, output) -> int:
     try:
         _validate(args)
         args.assembly = read_configuration(args.config)
+        if args.disable_team_mode:
+            args.assembly = disable_team_overlay(args.assembly)
         args.image_inputs = read_images(args.image)
     except ApplicationError as error:
         _diagnose(_MESSAGES[error.code])

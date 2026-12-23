@@ -5,7 +5,7 @@
 | 字段 | 说明 |
 |---|---|
 | 业务目标 | 一棵子代理树共享一块可选任务板，用 `blockedBy` 表示必须先完成谁 |
-| 边界 | Team默认开；无已存`team/mode`的根在执行准备时按`defaultEnabled`初始化，包括旧根，已有选择不覆盖。显式false关闭；只读历史不初始化。任务板在根会话，DAG就是`blockedBy`，`ready`只在读时计算；子代理深度1，TUI `/tasks`仍是Job。Lua承担业务，Python只做平台原语 |
+| 边界 | Team默认开；无已存`team/mode`的根在执行准备时按`defaultEnabled`初始化，包括旧根，已有选择不覆盖。显式false关闭；只读历史不初始化。`--disable-team-mode` 带上后已存 true 也关掉。任务板在根会话，DAG就是`blockedBy`，`ready`只在读时计算；子代理深度1，TUI `/tasks`仍是Job。Lua承担业务，Python只做平台原语 |
 | 关键概念 | `team/mode`、根上的 `team/task` 完整快照、`blockedBy`、读时 `ready`、修订、Lead 与所有者 |
 
 ## 功能清单
@@ -49,6 +49,7 @@
 | ✓ | F-TM-035 | 显式defaultEnabled=false时，无模式选择的根不提供团队工具或提示；已存true／false不被默认配置覆盖 | D-TM-001 |
 | ✓ | F-TM-036 | 无模式选择的旧根执行续轮时按当前默认初始化一次，只读历史查询不追加模式或任务事件 | D-TM-001 |
 | ✓ | F-TM-037 | 团队开启时，同一会话连续两次对话请求都以同一段固定说明开头；后一次完整包含前一次的消息，说明不占末尾。空说明不插入。说明仍不写入会话 | D-TM-002 |
+| ✓ | F-TM-038 | `forceDisabled` 为 true 时，无模式根不提供团队工具；已存 true 的根在准备步骤写成关闭，随后不再露出团队工具 | D-TM-003 |
 
 ## 状态解释
 

@@ -1,6 +1,6 @@
 # 验收契约：团队任务板
 
-> 功能来源：[团队任务板](../../docs/features/team.md)；设计：[D-TM-001](../../docs/designs/D-TM-001-team-task-dag.md)、[D-TM-002](../../docs/designs/D-TM-002-stable-policy-prefix.md)
+> 功能来源：[团队任务板](../../docs/features/team.md)；设计：[D-TM-001](../../docs/designs/D-TM-001-team-task-dag.md)、[D-TM-002](../../docs/designs/D-TM-002-stable-policy-prefix.md)、[D-TM-003](../../docs/designs/D-TM-003-disable-team-mode.md)
 > 测试名含 `ac_tm_00x`。在仓库根执行 `LUA_PATH='./lua/?.lua;./lua/?/init.lua;;' lua5.4 tests/unit/test_team.lua`
 
 ## 验收清单
@@ -45,6 +45,7 @@
 | AC-TM-035 | F-TM-035 | 显式false不提供工具；已有true／false在相反默认下均不覆盖 | Lua单元＋安装CLI | `tests/unit/test_team.lua`、`tests/integration/test_cli_planning_tools.py` | `test_ac_tm_035` |
 | AC-TM-036 | F-TM-036 | 无模式旧根初始化一次，历史只读查询前后无新增事实 | Lua单元＋安装CLI | `tests/unit/test_team.lua`、`tests/integration/test_cli_planning_tools.py` | `test_ac_tm_036` |
 | AC-TM-037 | F-TM-037 | 连续两次请求以同一说明开头，后一次以前一次为前缀，说明不在末尾；空说明不插入、不改原数组 | Lua单元 | `tests/unit/test_team.lua` | `test_ac_tm_037` |
+| AC-TM-039 | F-TM-038 | `forceDisabled` 时无模式根不露团队工具；已存 true 的根准备后写成关闭且工具收起 | Lua单元 | `tests/unit/test_team.lua` | `test_ac_tm_039` |
 
 ## 退役清单
 
@@ -62,6 +63,7 @@
 | 2026-12-04 | AC-TM-002–036，001退役不计 | 通过 | Team Lua完整回归及全部15个Lua文件退出0；非编辑最终wheel上新034／035／036与CLI／AP／SA／TL／PM／TUI／ED共163项通过、0skip、212.76秒；默认无配置提供四工具，显式false关闭，历史选择保留，无模式旧根执行初始化一次，只读历史零新增 |
 | 2026-12-08 | AC-TM-037 | 通过 | `LUA_PATH='./lua/?.lua;./lua/?/init.lua;;' lua5.4 tests/unit/test_team.lua` 退出码 0，输出「团队任务板内部测试通过」。连续两次放置后第二次以前一次为前缀，空说明返回原数组 |
 | 2026-12-15 | AC-TM-038 | 通过 | 同上命令退出码 0。`claim` 带 `coder`/`lead` 成功，带 `reviewer` 得到 `TEAM_INVALID_ARGUMENT` 且修订仍为 1 |
+| 2026-12-23 | AC-TM-039 | 通过 | `LUA_PATH='./lua/?.lua;./lua/?/init.lua;;' lua5.4 tests/unit/test_team.lua` 退出码 0。`forceDisabled` 时无模式根不露工具；已存 true 写成关闭且不再追加 |
 
 ## 本轮安装证据
 

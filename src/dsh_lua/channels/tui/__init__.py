@@ -8,13 +8,14 @@ import signal
 import sys
 
 from dsh_lua import ApplicationError, ApplicationSpec
-from dsh_lua.host.configuration import read_configuration
+from dsh_lua.host.configuration import disable_team_overlay, read_configuration
 from dsh_lua.host.model_http import make_transport, model_client_timeout, responses_endpoint
 from dsh_lua.channels.tui.startup import ModelChoice, load_choices, parse_model, resolve_api_key
 
 
 _INVALID_CONFIG = "装配文件必须是有效的 JSON 覆盖配置，且不超过 1 MiB"
 _HISTORY_CONFIG = "只读历史不加载装配文件"
+_HISTORY_TEAM = "只读历史不关闭团队模式"
 
 
 def _parser():
@@ -23,6 +24,7 @@ def _parser():
     target.add_argument("--workspace", type=Path, help="执行所在工作区")
     target.add_argument("--project", help="仅查看已有项目历史，无需模型配置")
     parser.add_argument("--config", type=Path, help="显式 JSON 插件装配覆盖文件")
+    parser.add_argument("--disable-team-mode", action="store_true", help="关闭团队模式，已存开启的会话也关掉")
     parser.add_argument("--session", help="首先查看的会话标识")
     parser.add_argument("--models-file", type=Path, help="显式UTF-8模型候选文件")
     parser.add_argument("--model", help="初始模型意向，默认MODEL；仍需确认")
@@ -78,8 +80,9 @@ async def _run(args):
         return 0
     endpoint = responses_endpoint(selected.base_url)
     api_key = resolve_api_key(selected)
-    user_overlay = args.assembly.get("user_overlay")
-    caller_overlay = args.assembly.get("caller_overlay")
+    assembly = disable_team_overlay(args.assembly) if args.disable_team_mode else args.assembly
+    user_overlay = assembly.get("user_overlay")
+    caller_overlay = assembly.get("caller_overlay")
     if args.approval_tool:
         caller_overlay = [*(caller_overlay or ()), {
             "op": "replace", "id": "permission-policy", "plugin": "permission-policy",
@@ -124,6 +127,9 @@ def main(argv=None):
     # 装配失败必须先于交互终端门槛，否则非法文件会被终端提示盖住。
     if args.project and args.config is not None:
         print(_HISTORY_CONFIG, file=sys.stderr)
+        return 2
+    if args.project and args.disable_team_mode:
+        print(_HISTORY_TEAM, file=sys.stderr)
         return 2
     try:
         args.assembly = read_configuration(args.config)

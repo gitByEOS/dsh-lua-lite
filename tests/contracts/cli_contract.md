@@ -1,6 +1,6 @@
 # 验收契约：命令行
 
-> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-CL-004](../../docs/designs/D-CL-004-session-cache-key.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)
+> 功能来源：[命令行](../../docs/features/cli.md)；设计：[D-CL-001](../../docs/designs/D-CL-001-standalone-streaming-cli.md)、[D-CL-002](../../docs/designs/D-CL-002-time-trace.md)、[D-CL-003](../../docs/designs/D-CL-003-image-input.md)、[D-CL-004](../../docs/designs/D-CL-004-session-cache-key.md)、[D-CL-005](../../docs/designs/D-CL-005-cache-identity.md)、[D-PM-001](../../docs/designs/D-PM-001-sandbox-presets.md)、[D-PM-004](../../docs/designs/D-PM-004-extra-writable-dirs.md)、[D-TM-003](../../docs/designs/D-TM-003-disable-team-mode.md)
 > 先运行 `feat-verify check`；通过后，在项目根目录按[独立安装包流程](../../README.md#独立安装包验收)准备并激活验收环境后执行`python -m pytest --import-mode=importlib` 加表中 `文件::测试名`。进程用例启动已安装的 `dsh-lua`；工具计时用例通过安装包嵌入后端运行真实 worker。模型请求只发往回环夹具，不需要真实凭据。
 
 ## 验收清单
@@ -56,6 +56,7 @@
 | AC-CL-043 | F-CL-021 | `history list` 返回该会话的输入标题，项目标识与目录名不变 | 可编辑 CLI：先写入一条输入，再 `history list` 核对标题和项目标识 | `tests/integration/test_cli.py` | `test_ac_cl_043` |
 | AC-CL-044 | F-CL-022 | 思考摘要按增量单独流出，不进入正文，也不包含密文 | 宿主流：请求带 `summary=auto`，摘要增量与正文分开，密文不出现在流出文本 | `tests/unit/test_model_http.py` | `test_ac_cl_044` |
 | AC-CL-045 | F-CL-023 | 重复的 `--extra-writable-dir` 被收成数组；非法目录在模型请求前拒绝 | 解析参数，并用非法目录打开应用 | `tests/unit/test_sandbox.py` | `test_ac_cl_045` |
+| AC-CL-046 | F-CL-024 | `run --disable-team-mode` 后模型请求不含四个 `team_task_*`；已存开启的会话续跑同样不含，并写下关闭 | 可编辑 CLI 与回环模型：新会话和续跑各看一次工具名单 | `tests/integration/test_cli_planning_tools.py` | `test_ac_cl_046` |
 
 AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果只含启动回执，完成通知另带run_id／子来源，不改写旧结果。
 
@@ -123,3 +124,4 @@ AC-CL-011沿用创建call_id与来源关联的原目标；委派原调用结果�
 | 2026-12-11 | AC-CL-044 | 源码单测通过 | `.venv/bin/python -m pytest tests/unit/test_model_http.py::ModelHTTPTest::test_ac_cl_044 -q --import-mode=importlib` 通过。摘要增量与正文分开，密文不在流出文本。未重跑独立安装包 |
 | 2026-12-22 | AC-CL-045 | 通过 | 官方 CL 锚点 44/44。可编辑环境解析重复参数得到两项；缺失目录打开应用得到 `invalid_writable_root`。未重跑安装包 CLI |
 | 2026-12-22 | AC-CL-045 | 通过 | 旗帜改为 `--extra-writable-dir` 后重跑。官方 CL 锚点 44/44。`pytest tests/unit/test_sandbox.py tests/unit/test_chat_web.py` 30 通过。`dsh-lua run --help` 只列出新旗帜。未重跑安装包 CLI |
+| 2026-12-23 | AC-CL-046 | 通过 | 官方 CL 锚点 45/45。可编辑 CLI `tests/integration/test_cli_planning_tools.py` 4 通过。`--disable-team-mode` 新会话不含四工具；已存开启会话续跑不含四工具并写下关闭。未重跑独立安装包 |

@@ -38,7 +38,7 @@
 
 工作台是本机观察入口，默认调用同一安装环境的 `dsh-lua`。页面随包安装。它保留 CLI 桥接，权限与停止沿 CLI。用法见[工作台指南](../../tests/e2e/README.md)。
 
-Team 默认开启。没有已存模式选择的根在执行准备时初始化。多成员需要认领、依赖或统一进度时，模型使用 `team_task_*`。开启不等于自动建任务或派成员。要让无模式会话默认不提供团队工具，在显式装配里把 `agent-team` 的 `defaultEnabled` 设为 false。工作台里的「团队任务」只读公开快照。TUI `/tasks` 仍是后台 Job。
+Team 默认开启。没有已存模式选择的根在执行准备时初始化。多成员需要认领、依赖或统一进度时，模型使用 `team_task_*`。开启不等于自动建任务或派成员。要让无模式会话默认不提供团队工具，在显式装配里把 `agent-team` 的 `defaultEnabled` 设为 false。要连已存开启的会话一起关掉，四个入口加 `--disable-team-mode`，见 [D-TM-003](D-TM-003-disable-team-mode.md)。工作台里的「团队任务」只读公开快照。TUI `/tasks` 仍是后台 Job。
 
 `bash` 前台交回退出码与有界输出，后台立即交回任务标识。同一所有者的前台共享持久 Shell。后台继承启动时目录和已 export 变量后独立运行。普通 turn 结束不取消后台。释放、树关闭和应用关闭会收口。活任务和环境不跨重启。一次性 CLI 不等全部后台工作。见[Jobs 契约](../../tests/contracts/jobs_contract.md)。
 
@@ -83,7 +83,7 @@ Lua Cordis 语义与上游对照 → Lua 后端切片与 Python 嵌入 → 项�
 | 权限 | [D-PM-001](D-PM-001-sandbox-presets.md)、[D-PM-002](D-PM-002-worktree-gitdir.md)、[D-PM-003](D-PM-003-temp-write.md)、[D-PM-004](D-PM-004-extra-writable-dirs.md) | [权限](../features/permission.md) | [权限契约](../../tests/contracts/permission_contract.md) |
 | 后台与 Shell | [D-JB-001](D-JB-001-in-process-jobs.md)、[D-JB-002](D-JB-002-persistent-shell.md)、[D-JB-003](D-JB-003-jobs-and-shell-batch.md)、[D-JB-004](D-JB-004-background-shell-isolation.md) | [后台任务](../features/jobs.md) | [Jobs 契约](../../tests/contracts/jobs_contract.md) |
 | 子代理 | [D-SA-001](D-SA-001-local-delegation.md)、[D-SA-002](D-SA-002-continuable-subagents.md)、[D-SA-003](D-SA-003-subagent-model-selection.md)、[D-SA-004](D-SA-004-inbox-claim.md) | [子代理](../features/subagents.md) | [子代理契约](../../tests/contracts/subagents_contract.md) |
-| 团队 | [D-TM-001](D-TM-001-team-task-dag.md)、[D-TM-002](D-TM-002-stable-policy-prefix.md) | [团队](../features/team.md) | |
+| 团队 | [D-TM-001](D-TM-001-team-task-dag.md)、[D-TM-002](D-TM-002-stable-policy-prefix.md)、[D-TM-003](D-TM-003-disable-team-mode.md) | [团队](../features/team.md) | |
 | 目标与待办 | [D-GL-001](D-GL-001-same-session-goal.md)、[D-GL-002](D-GL-002-goal-team-gate.md)、[D-TD-001](D-TD-001-session-todo.md) | [目标](../features/goal.md)、[待办](../features/todo.md) | |
 | 终端 | [D-UI-001](D-UI-001-event-driven-tui.md) 至 [D-UI-009](D-UI-009-session-model-selection.md) | [终端界面](../features/tui.md) | [终端契约](../../tests/contracts/tui_contract.md) |
 | 工作台 | [D-AW-001](D-AW-001-agent-workbench.md) 至 [D-AW-007](D-AW-007-project-catalog.md) | [工作台](../features/agent-workbench.md) | [工作台契约](../../tests/contracts/agent_workbench_contract.md) |

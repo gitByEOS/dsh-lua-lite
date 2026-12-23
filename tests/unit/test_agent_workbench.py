@@ -863,3 +863,21 @@ def test_ac_aw_026(tmp_path):
     missing = tmp_path / "missing"
     with pytest.raises(ValueError, match="额外可写目录"):
         agent_workbench.Manager(cli, workspace, tmp_path / "logs-missing", extra_writable_dirs=[missing])
+
+
+def test_ac_aw_027(tmp_path):
+    cli, workspace, stub_dir = _stub_cli(tmp_path)
+    args = agent_workbench._parser().parse_args([
+        "--cli", str(cli), "--workspace", str(workspace), "--disable-team-mode",
+    ])
+    assert args.disable_team_mode is True
+    manager = agent_workbench.Manager(
+        cli, workspace, tmp_path / "logs",
+        environment={"PATH": os.environ["PATH"], "STUB_DIR": str(stub_dir)},
+        disable_team_mode=True,
+    )
+    try:
+        argv = _await_argv(manager, stub_dir)
+        assert "--disable-team-mode" in argv
+    finally:
+        manager.close()
