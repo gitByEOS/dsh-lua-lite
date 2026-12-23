@@ -100,8 +100,23 @@ end
 
 local function display(call)
     if type(call.arguments) ~= "table" then return nil end
-    local field = call.name == "bash" and "command" or file_tools[call.name]
-    local value = field and call.arguments[field]
+    local value
+    if call.name == "bash" then
+        value = call.arguments.command
+    elseif call.name == "glob" or call.name == "grep" then
+        local path, pattern = call.arguments.path, call.arguments.pattern
+        local rooted = type(path) == "string" and path ~= "" and path ~= "." and path ~= "./"
+        if rooted and type(pattern) == "string" and pattern ~= "" and pattern ~= path then
+            value = path .. " 中 " .. pattern
+        elseif rooted then
+            value = path
+        else
+            value = pattern
+        end
+    else
+        local field = file_tools[call.name]
+        value = field and call.arguments[field]
+    end
     if type(value) ~= "string" or not utf8.len(value) then return nil end
     return utf8.len(value) > 1024 and value:sub(1, utf8.offset(value, 1025) - 1) .. "…" or value
 end

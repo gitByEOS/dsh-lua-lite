@@ -39,6 +39,7 @@
 | ✓ | F-TL-025 | 每次模型请求在技能目录之后另有一段工作区指令 `<system-reminder>`。内容来自用户全局 `AGENTS.md`，以及项目根到工作区各目录的 `AGENTS.md`、`CLAUDE.md` 与对应 `.local.md`。没有可读文件时不出现这段。这段说明不写入会话消息 | D-TL-007 |
 | ✓ | F-TL-026 | 同一候选组里内容相同的后一份指令不重复出现。用户全局与项目指令各受 65536 字节限制：先省略更宽泛的整文件，再截断剩下最具体的一份 | D-TL-007 |
 | ✓ | F-TL-027 | 每次模型请求在工作区指令之后另有一段工具用法 `<system-reminder>`。可见 `read_file` 时写明阅读文本用 `read_file`，不要用 bash 的 cat、sed、head 或 tail。可见 `glob` 时写明查找文件用 `glob`，不要用 bash 的 find 或 ls。可见 `grep` 时写明搜索正文用 `grep`，不要用 bash 的 grep 或 rg，需要上下文时再用 `read_file`。这段说明不写入会话消息 | D-TL-003 |
+| ✓ | F-TL-028 | `glob` 与 `grep` 的开始和结果事件里，具体 `path` 且 `pattern` 非空又不同于该路径时，`display` 为 `path 中 pattern`；没有可用 `pattern` 时等于该 `path`。`path` 省略、空串、`.` 或 `./` 时 `display` 等于 `pattern` | D-TL-003 |
 
 F-TL-010–014 已通过安装包切片验收，证据见工具契约；持久唯一终态 F-TL-004 仍未执行，归 TASK-011。
 

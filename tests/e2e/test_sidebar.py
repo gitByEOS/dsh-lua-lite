@@ -335,6 +335,25 @@ def test_ac_sb_008(tmp_path):
         ]
 
 
+def test_ac_sb_010(tmp_path):
+    with browser_page(tmp_path) as page:
+        page.evaluate('''() => {
+          window.view = Sidebar.mount(document.querySelector('#one'), {onSay: async () => ({ok:true})});
+          view.update(snapshot([
+            event('u','user','t',{text:'检索'}),
+            event('g1','tool','t',{call_id:'c1', name:'glob', display:'docs/designs 中 **/*.md', phase:'tool_started'}),
+            event('g2','tool','t',{call_id:'c2', name:'grep', display:'src/Controllers/OinkyControl_v2.lua 中 Oinky', phase:'tool_result'}),
+            event('g3','tool','t',{call_id:'c3', name:'glob', display:'**/*workbench*', phase:'tool_result'}),
+          ], 'session', true));
+        }''')
+        lines = page.locator('#one .turn-process .process').all_text_contents()
+        assert lines == [
+            '正在检索 docs/designs 中 **/*.md',
+            '已检索 src/Controllers/OinkyControl_v2.lua 中 Oinky',
+            '已检索 **/*workbench*',
+        ]
+
+
 def test_ac_sb_007(tmp_path):
     png = (
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="

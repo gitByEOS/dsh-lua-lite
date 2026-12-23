@@ -741,6 +741,55 @@ def test_ac_tl_032(tmp_path):
     asyncio.run(asyncio.wait_for(run(), 15))
 
 
+def test_ac_tl_049(tmp_path, monkeypatch):
+    async def run():
+        directory = tmp_path / "pkg"
+        directory.mkdir()
+        (directory / "note.txt").write_text("anchor-line\n", encoding="utf-8")
+        events = []
+        from dsh_lua.application.turn import TurnDriver
+        publish = TurnDriver.publish
+
+        def capture(self, frame):
+            events.append(frame.copy())
+            return publish(self, frame)
+
+        monkeypatch.setattr(TurnDriver, "publish", capture)
+        seen = []
+
+        async def model(request):
+            seen.append(request)
+            if len(seen) == 1:
+                yield {"kind": "tool_calls", "calls": [
+                    {"id": "list", "name": "glob", "arguments": {"pattern": "pkg/*.txt", "path": "pkg"}},
+                    {"id": "all", "name": "glob", "arguments": {"pattern": "pkg/*.txt"}},
+                    {"id": "dot", "name": "glob", "arguments": {"pattern": "**/*.txt", "path": "."}},
+                    {"id": "slash", "name": "glob", "arguments": {"pattern": "**/*.txt", "path": "./"}},
+                    {"id": "empty", "name": "grep", "arguments": {"pattern": "anchor-line", "path": ""}},
+                    {"id": "find", "name": "grep", "arguments": {"pattern": "anchor-line", "path": "pkg/note.txt"}},
+                ]}
+                return
+            yield "找到了"
+
+        async with open_application(ApplicationSpec(model_transport=model, workspace=tmp_path)) as app:
+            handle = await app.start_turn(RunInput("查找"))
+            assert (await handle.result())["state"] == "succeeded"
+        expected = {
+            "list": "pkg 中 pkg/*.txt",
+            "all": "pkg/*.txt",
+            "dot": "**/*.txt",
+            "slash": "**/*.txt",
+            "empty": "anchor-line",
+            "find": "pkg/note.txt 中 anchor-line",
+        }
+        started = {event["call_id"]: event["display"] for event in events if event.get("kind") == "tool_started"}
+        finished = {event["call_id"]: event["display"] for event in events if event.get("kind") == "tool_result"}
+        assert started == expected
+        assert finished == expected
+
+    asyncio.run(asyncio.wait_for(run(), 15))
+
+
 def test_ac_tl_033(tmp_path):
     workspace = tmp_path / "workspace"
     project = workspace / ".dsh" / "skills" / "demo"

@@ -12,7 +12,7 @@ const VERBS = {
   job_kill: ["正在停止", "已停止"],
 }
 
-const FILES = new Set(["read_file", "read_skill", "read_image", "create_file", "edit_file", "grep", "glob"])
+const FILES = new Set(["read_file", "read_skill", "read_image", "create_file", "edit_file"])
 
 const CD_PREFIX = /^(?:builtin\s+)?cd\s+(?:--\s+)?(?:'[^']*'|"[^"]*"|\S+)\s*(?:&&|;)\s*/
 

@@ -13,6 +13,7 @@
 | AC-SB-007 | F-SB-006 | 输入框粘贴 PNG 后出现预览；发送时宿主收到该图片。纯文本粘贴进入草稿 | 真实 Chromium 向输入框派发粘贴 | `tests/e2e/test_sidebar.py` | `test_ac_sb_007` |
 | AC-SB-008 | F-SB-005 | 成功读取后过程行是 `已读取 文件名:起始-结束`；读取中和失败仍只显示文件名 | 真实 Chromium 看过程行 | `tests/e2e/test_sidebar.py` | `test_ac_sb_008` |
 | AC-SB-009 | F-SB-004 | 历史投影留下已答提问和已结算审批；未结算提问不重放 | Python 纯投影 | `tests/unit/test_sidebar_project.py` | `test_ac_sb_009` |
+| AC-SB-010 | F-SB-007 | `glob` 检索中过程行是 `正在检索` 加 `路径 中 pattern`；`grep` 完成后是 `已检索` 加文件与模式。没有具体路径时显示 pattern 原文 | 真实 Chromium 看过程行 | `tests/e2e/test_sidebar.py` | `test_ac_sb_010` |
 
 ## 执行记录
 
@@ -23,6 +24,9 @@
 | 2026-12-22 | AC-SB-006 | 通过 | `test_ac_sb_006` 投影通过：成功读取 `display` 带 `1-3`，读取中和失败不加行号。未跑非编辑 wheel |
 | 2026-12-22 | AC-SB-007 | 通过 | 官方 SB 锚点 7/7。`test_ac_sb_007` 在 Chromium 1228 通过：粘贴 PNG 后出现预览，发送时宿主收到该图；纯文本粘贴不拦截。未跑非编辑 wheel |
 | 2026-12-22 | AC-SB-008、AC-SB-009 | 通过 | 官方 SB 锚点 9/9。`test_ac_sb_008` 过程行显示 `已读取 文件名:起始-结束`；`test_ac_sb_009` 历史投影留下已答提问和已允许审批，未结算提问不重放。未跑非编辑 wheel |
+| 2026-12-23 | AC-SB-010 | 通过 | 官方 SB 锚点 10/10。Chromium 1228 下 `test_ac_sb_010` 通过：过程行是 `正在检索 tools/slotsagent/skills`、`已检索 src/Controllers/OinkyControl_v2.lua`、`已检索 **/*workbench*`。本仓库聊天页 `http://127.0.0.1:4181/` 展开后看到 `已检索 docs/designs` 和 `已检索 lua/plugins/tool_batch.lua`。未跑非编辑 wheel。`4180` 仍是另一份安装，未在该进程复验 |
+| 2026-12-23 | AC-SB-010 | 通过 | `test_ac_sb_010` 过程行改为 `正在检索 docs/designs · **/*.md`、`已检索 src/Controllers/OinkyControl_v2.lua · Oinky`、`已检索 **/*workbench*`。聊天页 `4181` 模型 `qwen3.8-flash`，会话 `cd6465b2762140b9a61e183e8bd397b8` 展开后看到 `已检索 docs/designs · *.md` 和 `已检索 docs/designs · **`。未跑非编辑 wheel |
+| 2026-12-23 | AC-SB-010 | 通过 | 分隔改为 `中`。`test_ac_sb_010` 过程行是 `正在检索 docs/designs 中 **/*.md`、`已检索 src/Controllers/OinkyControl_v2.lua 中 Oinky`、`已检索 **/*workbench*`。聊天页 `4181` 会话 `6329669001d6425f94cc86abb1673f8b` 展开后看到 `已检索 docs/designs 中 *.md` 和 `已检索 docs/designs 中 **`。未跑非编辑 wheel |
 
 wheel `/tmp/dsh-sidebar-dist/dsh_lua-0.1.0-py3-none-any.whl`，SHA256 `11427a48b595cd4a611f807317b652705bea80cd3907e999b15a4c3219f4db72`；安装来源 `/tmp/dsh-sidebar-verify/lib/python3.13/site-packages`，侧栏9个文件与源码、wheel逐字节一致，不含examples。浏览器为缓存Chromium headless shell 1228；没有调用真实外部模型，没有验收模型截图理解或像素级屏幕捕获。
 
